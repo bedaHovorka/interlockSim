@@ -308,9 +308,11 @@ class MeasuringPlanAdapterTest {
 				callCount++
 				when (callCount) {
 					1 -> emptyList() // cycle 1, silent cycle -> TIMEOUT_NOOP (an empty plan, Issue #1413)
+
 					// cycle 2's initial attempt AND its bounded retry (Issue #1058) both fail, so the
 					// cycle as a whole still ends in LLM_EXCEPTION rather than the retry masking it.
 					2, 3 -> throw RuntimeException("boom")
+
 					else -> listOf(HighLevelCommand.NoOp()) // cycle 3's initial attempt -> LLM_ACTIONS
 				}
 			}

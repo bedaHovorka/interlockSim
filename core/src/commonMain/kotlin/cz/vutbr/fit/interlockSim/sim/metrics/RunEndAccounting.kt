@@ -106,29 +106,39 @@ internal class RunEndAccounting(
 		when (event) {
 			is TrainJourneyEvent.Queued -> {
 				trainsEntered++
-				ordinals.getOrPut(event.trainId) { ordinals.size + 1 }
+				val _ = ordinals.getOrPut(event.trainId) { ordinals.size + 1 }
 				plannedExits[event.trainId] = event.plannedExit
 				usedTimetablePairs += RoutePair(event.entryInOut, event.plannedExit)
 			}
+
 			is TrainJourneyEvent.Admitted -> {
 				onNetwork += event.trainId
 				if (onNetwork.size > maxConcurrent) maxConcurrent = onNetwork.size
 			}
+
 			is TrainJourneyEvent.Exited -> {
 				trainsExited++
 				onNetwork -= event.trainId
 				val planned = plannedExits.remove(event.trainId)
 				if (planned != null && planned != event.actualExitInOut) wrongExits++
 			}
-			is TrainJourneyEvent.StoodOnStationTrack ->
+
+			is TrainJourneyEvent.StoodOnStationTrack -> {
 				stationTrackUses += StationTrackUse(event.number, event.trainId, event.plannedTrack, event.usedTrack)
+			}
 		}
 	}
 
 	fun onAccounting(event: RunAccountingEvent) {
 		when (event) {
-			is RunAccountingEvent.RouteGranted -> blockTransitions++
-			is RunAccountingEvent.ReservationRefused -> failedByKind.increment(event.kind)
+			is RunAccountingEvent.RouteGranted -> {
+				blockTransitions++
+			}
+
+			is RunAccountingEvent.ReservationRefused -> {
+				failedByKind.increment(event.kind)
+			}
+
 			is RunAccountingEvent.EntryFailed -> {
 				entryFailuresByKind.increment(event.failure.kind)
 				val name = event.failure.trainName
@@ -136,20 +146,41 @@ internal class RunEndAccounting(
 					capsReached += name to RetryCap.MAX_ENTRY_ATTEMPTS
 				}
 			}
-			is RunAccountingEvent.EntryAttempted -> entryAttempts.increment(event.trainId)
-			is RunAccountingEvent.RetryCapReached -> capsReached += event.trainId to event.cap
-			is RunAccountingEvent.RefusedEntryWaitStarted -> onRefusedEntryWaitStarted(event)
-			is RunAccountingEvent.RefusedEntryWaitEnded -> onRefusedEntryWaitEnded(event)
-			is RunAccountingEvent.Stalled -> onStalled(event)
-			is RunAccountingEvent.SweeperReleased ->
+
+			is RunAccountingEvent.EntryAttempted -> {
+				entryAttempts.increment(event.trainId)
+			}
+
+			is RunAccountingEvent.RetryCapReached -> {
+				capsReached += event.trainId to event.cap
+			}
+
+			is RunAccountingEvent.RefusedEntryWaitStarted -> {
+				onRefusedEntryWaitStarted(event)
+			}
+
+			is RunAccountingEvent.RefusedEntryWaitEnded -> {
+				onRefusedEntryWaitEnded(event)
+			}
+
+			is RunAccountingEvent.Stalled -> {
+				onStalled(event)
+			}
+
+			is RunAccountingEvent.SweeperReleased -> {
 				when (event.kind) {
 					SweeperReleaseKind.STALE -> staleReleases++
 					SweeperReleaseKind.PARTIAL -> partialReleases++
 				}
-			// Carried to the run end by RunEnded.endTimeReached, which the context derives from it.
-			is RunAccountingEvent.EndTimeReached -> Unit
-			// Performance facts (Issue #1306): counted by RunPerformanceAccounting, not run-end figures.
-			is RunAccountingEvent.ReservePathCalled, is RunAccountingEvent.RouteSearchBudgetExceeded -> Unit
+			}
+
+			is RunAccountingEvent.EndTimeReached -> {
+				// Carried to the run end by RunEnded.endTimeReached, which the context derives from it.
+			}
+
+			is RunAccountingEvent.ReservePathCalled, is RunAccountingEvent.RouteSearchBudgetExceeded -> {
+				// Performance facts (Issue #1306): counted by RunPerformanceAccounting, not run-end figures.
+			}
 		}
 	}
 

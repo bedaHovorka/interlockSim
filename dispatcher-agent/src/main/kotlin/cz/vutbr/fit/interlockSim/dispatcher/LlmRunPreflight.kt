@@ -85,24 +85,35 @@ object LlmRunPreflight {
 	): PreflightVerdict {
 		val tag = reply.profile.tag
 		return when (val availability = reply.availability) {
-			is ModelAvailability.Unreachable ->
+			is ModelAvailability.Unreachable -> {
 				failed(
 					"Ollama is not reachable at $endpoint ($BASE_URL_VARIABLE): ${availability.reason}. " +
 						"Start Ollama or set $BASE_URL_VARIABLE to a running Ollama."
 				)
-			is ModelAvailability.Failed ->
+			}
+
+			is ModelAvailability.Failed -> {
 				failed(
 					"Ollama at $endpoint ($BASE_URL_VARIABLE) could not describe the model '$tag': " +
 						"${availability.reason}. Start Ollama or set $BASE_URL_VARIABLE to a running Ollama."
 				)
-			ModelAvailability.NotMeasured ->
+			}
+
+			ModelAvailability.NotMeasured -> {
 				failed(
 					"The availability of the model '$tag' was not measured; the run cannot be checked. Check that " +
 						"`ollama show $tag` answers on the Ollama at $endpoint ($BASE_URL_VARIABLE), " +
 						"then start the run again."
 				)
-			ModelAvailability.NotPulled -> toolVerdict(tag, endpoint, null, think)
-			is ModelAvailability.Shown -> toolVerdict(tag, endpoint, availability.capabilities, think)
+			}
+
+			ModelAvailability.NotPulled -> {
+				toolVerdict(tag, endpoint, null, think)
+			}
+
+			is ModelAvailability.Shown -> {
+				toolVerdict(tag, endpoint, availability.capabilities, think)
+			}
 		}
 	}
 
@@ -117,14 +128,18 @@ object LlmRunPreflight {
 				if (ModelAvailability.TOOLS in names) listOf<LLMCapability>(LLMCapability.Tools) else emptyList()
 			}
 		return when (OllamaConnectivityChecker.evaluate(koogCapabilities)) {
-			OllamaConnectivityResult.ModelNotPulled ->
+			OllamaConnectivityResult.ModelNotPulled -> {
 				failed("The model '$tag' is not pulled on the Ollama at $endpoint. Pull the model with `ollama pull $tag`.")
-			OllamaConnectivityResult.ModelLacksToolSupport ->
+			}
+
+			OllamaConnectivityResult.ModelLacksToolSupport -> {
 				failed(
 					"The model '$tag' does not report the '${ModelAvailability.TOOLS}' capability, so it cannot call " +
 						"the dispatcher's tools. Pull a tool-capable model with `ollama pull <tag>` and select it."
 				)
-			OllamaConnectivityResult.Available ->
+			}
+
+			OllamaConnectivityResult.Available -> {
 				if (think == true && ModelAvailability.THINKING !in capabilities.orEmpty()) {
 					failed(
 						"The model '$tag' does not report the '${ModelAvailability.THINKING}' capability, but its " +
@@ -134,6 +149,7 @@ object LlmRunPreflight {
 				} else {
 					PreflightVerdict.Passed
 				}
+			}
 		}
 	}
 

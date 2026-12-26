@@ -89,7 +89,10 @@ class MockOllamaServer : AutoCloseable {
 		var chatIndex = 0
 		var chatBody = ""
 		when (request.path) {
-			SHOW_PATH -> showCount.incrementAndGet()
+			SHOW_PATH -> {
+				showCount.incrementAndGet()
+			}
+
 			CHAT_PATH -> {
 				chatBody = request.body.readUtf8()
 				bodies += chatBody
@@ -99,13 +102,29 @@ class MockOllamaServer : AutoCloseable {
 		}
 		val dropFrom = dropChatFrom
 		return when {
-			dropping -> MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START)
-			request.path == CHAT_PATH && dropFrom != null && chatIndex >= dropFrom ->
+			dropping -> {
+				MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START)
+			}
+
+			request.path == CHAT_PATH && dropFrom != null && chatIndex >= dropFrom -> {
 				MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
-			request.path == SHOW_PATH && !pulled -> json("""{"error":"model not found"}""").setResponseCode(NOT_FOUND)
-			request.path == SHOW_PATH -> json(showBody())
-			request.path == CHAT_PATH -> json(chatReply(chatBody))
-			else -> json("{}")
+			}
+
+			request.path == SHOW_PATH && !pulled -> {
+				json("""{"error":"model not found"}""").setResponseCode(NOT_FOUND)
+			}
+
+			request.path == SHOW_PATH -> {
+				json(showBody())
+			}
+
+			request.path == CHAT_PATH -> {
+				json(chatReply(chatBody))
+			}
+
+			else -> {
+				json("{}")
+			}
 		}
 	}
 

@@ -204,13 +204,25 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 			val unentered = routes.firstOrNull { !it.entered }
 			val hop = active?.let { run.nextHopTarget(it) }
 			when {
-				active == null && queued != null -> toolCall("approve_train", """{"trainId":"$queued"}""")
-				routes.isNotEmpty() && !drained(HighLevelCommand.RenewRoute::class.java) ->
+				active == null && queued != null -> {
+					toolCall("approve_train", """{"trainId":"$queued"}""")
+				}
+
+				routes.isNotEmpty() && !drained(HighLevelCommand.RenewRoute::class.java) -> {
 					toolCall("renew_route", """{"route":"${routes.first().routeId}"}""")
-				unentered != null && !drained(HighLevelCommand.CancelRoute::class.java) ->
+				}
+
+				unentered != null && !drained(HighLevelCommand.CancelRoute::class.java) -> {
 					toolCall("cancel_route", """{"route":"${unentered.routeId}"}""")
-				active != null && hop != null -> toolCall("set_route", """{"train":"$active","target":"$hop"}""")
-				else -> null
+				}
+
+				active != null && hop != null -> {
+					toolCall("set_route", """{"train":"$active","target":"$hop"}""")
+				}
+
+				else -> {
+					null
+				}
 			}
 		}
 
@@ -246,10 +258,17 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 					?.trainId
 			val hop = active?.let { run.nextHopTarget(it) }
 			when {
-				active == null && queued != null -> toolCall("approve_train", """{"trainId":"$queued"}""")
-				active != null && hop != null && !run.intruded() ->
+				active == null && queued != null -> {
+					toolCall("approve_train", """{"trainId":"$queued"}""")
+				}
+
+				active != null && hop != null && !run.intruded() -> {
 					toolCall("set_route", """{"train":"$active","target":"$hop"}""")
-				else -> null
+				}
+
+				else -> {
+					null
+				}
 			}
 		}
 
@@ -289,10 +308,22 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 					heldRef.set(hold.train)
 					toolCall("hold_train", """{"train":"${hold.train}","for_train":"${hold.forTrain}","clear_of":"${hold.clearOf}"}""")
 				}
-				held != null && holdDone && !released -> toolCall("release_hold", """{"train":"$held"}""")
-				queued != null && active.size < 2 -> toolCall("approve_train", """{"trainId":"$queued"}""")
-				mover?.second != null -> toolCall("set_route", """{"train":"${mover.first}","target":"${mover.second}"}""")
-				else -> null
+
+				held != null && holdDone && !released -> {
+					toolCall("release_hold", """{"train":"$held"}""")
+				}
+
+				queued != null && active.size < 2 -> {
+					toolCall("approve_train", """{"trainId":"$queued"}""")
+				}
+
+				mover?.second != null -> {
+					toolCall("set_route", """{"train":"${mover.first}","target":"${mover.second}"}""")
+				}
+
+				else -> {
+					null
+				}
 			}
 		}
 
@@ -341,9 +372,18 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 					heldRef.set(hold.train)
 					toolCall("hold_train", """{"train":"${hold.train}","for_train":"${hold.forTrain}","clear_of":"${hold.clearOf}"}""")
 				}
-				queued != null && active.size < 2 -> toolCall("approve_train", """{"trainId":"$queued"}""")
-				mover?.second != null -> toolCall("set_route", """{"train":"${mover.first}","target":"${mover.second}"}""")
-				else -> null
+
+				queued != null && active.size < 2 -> {
+					toolCall("approve_train", """{"trainId":"$queued"}""")
+				}
+
+				mover?.second != null -> {
+					toolCall("set_route", """{"train":"${mover.first}","target":"${mover.second}"}""")
+				}
+
+				else -> {
+					null
+				}
 			}
 		}
 
@@ -376,8 +416,14 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 					heldRef.set(hold.train)
 					toolCall("hold_train", """{"train":"${hold.train}","for_train":"${hold.forTrain}","clear_of":"${hold.clearOf}"}""")
 				}
-				active.isEmpty() && held == null && queued != null -> toolCall("approve_train", """{"trainId":"$queued"}""")
-				else -> null
+
+				active.isEmpty() && held == null && queued != null -> {
+					toolCall("approve_train", """{"trainId":"$queued"}""")
+				}
+
+				else -> {
+					null
+				}
 			}
 		}
 

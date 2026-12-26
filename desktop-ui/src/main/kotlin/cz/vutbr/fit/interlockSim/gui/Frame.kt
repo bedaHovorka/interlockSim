@@ -659,6 +659,7 @@ class Frame internal constructor(
 				// Clear PathPreviewPanel context (Issue #596)
 				pathPreviewPanel.setEditingContext(null)
 			}
+
 			is EditingContext -> {
 				currentSimulationContext = null
 				controlPanel.onStop = null
@@ -669,6 +670,7 @@ class Frame internal constructor(
 				// Bind PathPreviewPanel to new editing context (Issue #596)
 				pathPreviewPanel.setEditingContext(context)
 			}
+
 			else -> {
 				currentSimulationContext = null
 				controlPanel.onStop = null

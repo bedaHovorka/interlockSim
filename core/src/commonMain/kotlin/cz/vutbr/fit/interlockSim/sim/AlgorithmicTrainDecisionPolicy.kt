@@ -115,12 +115,14 @@ class AlgorithmicTrainDecisionPolicy : TrainDecisionPolicy {
 				logger.info { "AlgorithmicTrainDecisionPolicy: immediate hold directive received" }
 				holdActive = true
 			}
+
 			is TrainDirective.HoldAt -> {
 				logger.info {
 					"AlgorithmicTrainDecisionPolicy: hold-at directive received (signal: ${directive.signalName})"
 				}
 				holdActive = true
 			}
+
 			is TrainDirective.RouteGranted -> {
 				logger.info {
 					"AlgorithmicTrainDecisionPolicy: route granted, clearing hold " +
@@ -128,6 +130,7 @@ class AlgorithmicTrainDecisionPolicy : TrainDecisionPolicy {
 				}
 				holdActive = false
 			}
+
 			is TrainDirective.RouteDenied -> {
 				// RouteDenied does not activate a hold: the perception already shows no reserved path,
 				// so ReactiveTrainDecider will return (COAST, 0.0) naturally.  Log at debug level.

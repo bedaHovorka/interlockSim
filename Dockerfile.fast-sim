@@ -79,6 +79,7 @@ COPY --chown=builder:builder detekt-strict.yml /build/
 COPY --chown=builder:builder .editorconfig /build/
 COPY --chown=builder:builder core/build.gradle.kts /build/core/
 COPY --chown=builder:builder core-test/build.gradle.kts /build/core-test/
+COPY --chown=builder:builder dispatcher-agent/build.gradle.kts /build/dispatcher-agent/
 COPY --chown=builder:builder desktop-ui/build.gradle.kts /build/desktop-ui/
 COPY --chown=builder:builder fast-sim/build.gradle.kts /build/fast-sim/
 
@@ -104,9 +105,9 @@ RUN --mount=type=cache,target=/home/builder/.gradle/caches,id=fast-sim-gradle-v2
 COPY --chown=builder:builder core/src/ /build/core/src/
 COPY --chown=builder:builder core-test/src/ /build/core-test/src/
 COPY --chown=builder:builder fast-sim/src/ /build/fast-sim/src/
-# desktop-ui source needed for Gradle configuration resolution (settings.gradle.kts includes it)
-# but not compiled — only an empty placeholder is required.
-RUN mkdir -p /build/desktop-ui/src/main/kotlin
+# settings.gradle.kts includes desktop-ui and dispatcher-agent, and Gradle 9 fails on an included
+# project without a directory. They are configured but not compiled, so empty sources are enough.
+RUN mkdir -p /build/desktop-ui/src/main/kotlin /build/dispatcher-agent/src/main/kotlin
 
 # Layer 5: Build release native binary
 ENV GRADLE_OPTS="-Xmx2g"

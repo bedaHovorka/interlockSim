@@ -21,7 +21,7 @@ dependencies {
 	// Gradle's embedded Kotlin, so a convention plugin must not call KGP APIs directly without
 	// checking that the embedded compiler can read this KGP version.
 	implementation("org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlinVersion")
-	implementation("io.gitlab.arturbosch.detekt:detekt-gradle-plugin:$detektPluginVersion")
+	implementation("dev.detekt:detekt-gradle-plugin:$detektPluginVersion")
 	implementation("org.jlleitschuh.gradle:ktlint-gradle:$ktlintPluginVersion")
 	// interlocksim.sonar-module configures the SonarExtension, so the plugin has to be on
 	// this classpath. The root build.gradle.kts therefore applies org.sonarqube without a

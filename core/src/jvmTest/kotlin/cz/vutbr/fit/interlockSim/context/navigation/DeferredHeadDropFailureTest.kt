@@ -185,7 +185,7 @@ class DeferredHeadDropFailureTest : PathReservationServiceTestBase() {
 		fault.armed = false
 
 		// The failure is still reported to the caller (releaseAllBut logs it at WARN) ...
-		assertFailure { drop.getOrThrow() }.all {
+		assertFailure { val _ = drop.getOrThrow() }.all {
 			isInstanceOf<IllegalStateException>()
 			hasMessage(STORE_FAILURE)
 		}

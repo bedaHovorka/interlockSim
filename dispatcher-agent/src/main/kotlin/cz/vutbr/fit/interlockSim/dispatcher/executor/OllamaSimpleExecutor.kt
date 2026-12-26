@@ -27,12 +27,11 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  * backend with a local Ollama instance.
  *
  * **Why not Koog's `simpleOllamaAIExecutor()` convenience function:** it lives in module
- * `ai.koog:prompt-executor-llms-all`, which is not published as a standalone artifact at the
- * pinned `koogVersion` (1.0.0) — only pre-release `1.0.0-beta-preview*` versions exist on Maven
- * Central for that module. This class does exactly what that function does internally
- * (`MultiLLMPromptExecutor` over an Ollama client on `LLMProvider.Ollama`), using only
+ * `ai.koog:prompt-executor-llms-all`, which has no stable 1.x release: for the pinned
+ * `koogVersion` (1.5.0) Maven Central has only `1.5.0-beta`. This class does exactly what that
+ * function does internally (`MultiLLMPromptExecutor` over an Ollama client on `LLMProvider.Ollama`), using only
  * `prompt-executor-model` / `prompt-executor-ollama-client` / `prompt-llm`, which are already
- * transitive dependencies of `koog-agents` at 1.0.0.
+ * transitive dependencies of `koog-agents`.
  *
  * - Creates one shared [PromptExecutor] per application (singleton), backed by an [OllamaClient]
  *   at [OllamaExecutorConfig.ollamaEndpoint]
@@ -101,7 +100,7 @@ class OllamaSimpleExecutor(
 			}
 
 			// Warn once at startup about any no-op settings a maintainer may have tuned expecting an
-			// effect (maxTokens/topP are not forwarded to Ollama under Koog 1.1.1 — see
+			// effect (maxTokens/topP are not forwarded to Ollama under Koog 1.5.0 — see
 			// OllamaExecutorConfig.noOpSettingWarnings). Singleton-scoped, so this fires exactly once
 			// per application.
 			config.noOpSettingWarnings().forEach { logger.warn { it } }
@@ -129,6 +128,7 @@ class OllamaSimpleExecutor(
 			when (config.toolMode) {
 				// A JSON-plan run (Issue #1632) sends no tool call through this executor; it keeps the inlined default.
 				ToolMode.INLINED_TOOL_CALLS, ToolMode.JSON_PLAN -> ToolResultInliningPromptExecutor(ollama)
+
 				ToolMode.NATIVE_TOOL_RESULTS -> NativeToolResultPromptExecutor(ollama)
 			}
 		}

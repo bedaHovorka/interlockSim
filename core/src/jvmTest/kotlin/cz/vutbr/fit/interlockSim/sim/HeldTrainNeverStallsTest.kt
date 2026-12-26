@@ -69,12 +69,21 @@ class HeldTrainNeverStallsTest : CommonKoinTestBase() {
 			HighLevelCommandSource { observation ->
 				val scripted = planner.commandsAt(observation)
 				when {
-					holdTick == null -> scripted
-					observation.tick == holdTick ->
+					holdTick == null -> {
+						scripted
+					}
+
+					observation.tick == holdTick -> {
 						scripted + HighLevelCommand.HoldTrain(trains.nameOf(1), trains.nameOf(2), "doB2")
-					observation.tick == holdTick + HELD_TICKS ->
+					}
+
+					observation.tick == holdTick + HELD_TICKS -> {
 						scripted + HighLevelCommand.ReleaseHold(trains.nameOf(1))
-					else -> scripted
+					}
+
+					else -> {
+						scripted
+					}
 				}
 			}
 		var releasedAt: Double? = null

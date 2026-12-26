@@ -389,10 +389,15 @@ class ExpiredRouteRegrantCycleTest : DispatcherKoinTestBase() {
 		service.addBlockOccupancyListener { event ->
 			when (event.type) {
 				// The duplicate-ReservePath guard, evicted as ExampleRegistry.wireDispatcherAgent evicts it.
-				BlockOccupancyEventType.BLOCK_RELEASED -> event.trainId?.let(applier::evictReservationsFor)
-				BlockOccupancyEventType.BLOCK_RESERVED ->
+				BlockOccupancyEventType.BLOCK_RELEASED -> {
+					event.trainId?.let(applier::evictReservationsFor)
+				}
+
+				BlockOccupancyEventType.BLOCK_RESERVED -> {
 					event.trainId?.let { record.reservations += Reservation(currentSimulationTime(), it, event.block) }
-				else -> Unit
+				}
+
+				else -> {}
 			}
 		}
 	}

@@ -136,21 +136,30 @@ internal class RunRecordPersistence(
 	): PersistOutcome {
 		val record = env.getMetricsServices().getRunRecordSource().runRecord()
 		return when {
-			interrupted() -> PersistOutcome.Interrupted
-			record == null -> PersistOutcome.NoRecord
-			!claim.compareAndSet(CLAIM_FREE, CLAIM_RUN) && claim.value != CLAIM_RUN -> PersistOutcome.AlreadyWritten
+			interrupted() -> {
+				PersistOutcome.Interrupted
+			}
+
+			record == null -> {
+				PersistOutcome.NoRecord
+			}
+
+			!claim.compareAndSet(CLAIM_FREE, CLAIM_RUN) && claim.value != CLAIM_RUN -> {
+				PersistOutcome.AlreadyWritten
+			}
+
 			else -> {
 				val twin = NativeExampleRegistry.jvmTwinOf(example)
 				val run =
 					RecordedRun(
-						record,
-						runId,
-						twin,
-						endTime.toDouble(),
-						processFailure,
-						engineRetryBound,
-						watchdogStop,
-						NATIVE_TRAFFIC
+						record = record,
+						runId = runId,
+						example = twin,
+						requestedEndTime = endTime.toDouble(),
+						processFailure = processFailure,
+						engineRetryBound = engineRetryBound,
+						watchdogStop = watchdogStop,
+						traffic = NATIVE_TRAFFIC
 					)
 				PersistOutcome.Written(RunRecordJsonWriter.write(runsRoot, run, timestamp))
 			}
@@ -177,12 +186,12 @@ internal class RunRecordPersistence(
 		val metrics = env.getMetricsServices().getMetricsCollectionService()
 		val run =
 			StalledRun(
-				runId,
-				NativeExampleRegistry.jvmTwinOf(example),
-				simTime,
-				metrics.latestSnapshot(),
-				metrics.capacityShownToDispatcher(),
-				NATIVE_TRAFFIC
+				runId = runId,
+				example = NativeExampleRegistry.jvmTwinOf(example),
+				simTime = simTime,
+				latest = metrics.latestSnapshot(),
+				capacityShownToDispatcher = metrics.capacityShownToDispatcher(),
+				traffic = NATIVE_TRAFFIC
 			)
 		return RunRecordJsonWriter.writeEngineStalled(runsRoot, run, timestamp)
 	}

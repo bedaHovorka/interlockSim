@@ -315,9 +315,18 @@ class DefaultCollisionDetectionService(
 				"unresolved at run end: ${warning.trainId} queued behind ${warning.conflictingTrainId} " +
 					"for block $block at t=${warning.time}"
 			}
-			is CollisionWarning.EmergencyAct -> warning.describe()
-			is CollisionWarning.RunNotice -> warning.text
-			else -> warning.toString()
+
+			is CollisionWarning.EmergencyAct -> {
+				warning.describe()
+			}
+
+			is CollisionWarning.RunNotice -> {
+				warning.text
+			}
+
+			else -> {
+				warning.toString()
+			}
 		}
 
 	private fun handleSimulationEvent(event: SimulationEvent) {
@@ -355,7 +364,11 @@ class DefaultCollisionDetectionService(
 				trainReservedBlocks.getOrPut(event.trainId) { mutableSetOf() }.add(event.block)
 				evaluatePredictiveTtc(event.time)
 			}
-			is BlockEvent.ReservationConflictDetected -> handleReservationConflictDetected(event)
+
+			is BlockEvent.ReservationConflictDetected -> {
+				handleReservationConflictDetected(event)
+			}
+
 			is BlockEvent.OccupancySet -> {
 				// SP3 rule (#613): the entering train must match the block's reservation.
 				// An unreserved block does not fire — only a mismatch with an existing
@@ -373,6 +386,7 @@ class DefaultCollisionDetectionService(
 					)
 				}
 			}
+
 			is BlockEvent.BlockReleased -> {
 				// SP4: update reservation count; remove train when all blocks released.
 				val remaining = (trainReservationCount[event.trainId] ?: 1) - 1
@@ -388,6 +402,7 @@ class DefaultCollisionDetectionService(
 				// changing the separation distance.
 				evaluatePredictiveTtc(event.time)
 			}
+
 			is BlockEvent.OccupancyCleared -> {
 				// Occupancy-cleared events do not by themselves indicate a hazard.
 			}

@@ -332,6 +332,13 @@ tasks.shadowJar {
             "Build-Commit" to buildCommit,
         )
     }
+    // Shadow 9 drops duplicates before the transformers see them, so mergeServiceFiles() needs
+    // every copy of a service file. Without this, entries are lost with only a warning.
+    // Do not add META-INF/*.kotlin_module here: nothing merges those files, so the last copy would
+    // win: two libraries (xmlutil and OpenTelemetry) ship a core.kotlin_module. Shadow's warning is harmless.
+    filesMatching("META-INF/services/**") {
+        duplicatesStrategy = DuplicatesStrategy.INCLUDE
+    }
     mergeServiceFiles()
     exclude("META-INF/*.SF")
     exclude("META-INF/*.DSA")
@@ -585,11 +592,10 @@ detekt {
     )
 }
 
-tasks.withType<io.gitlab.arturbosch.detekt.Detekt>().configureEach {
+tasks.named<dev.detekt.gradle.Detekt>("detekt") {
     reports {
-        html.outputLocation.set(file("${layout.buildDirectory.get()}/reports/detekt/detekt.html"))
-        xml.outputLocation.set(file("${layout.buildDirectory.get()}/reports/detekt/detekt.xml"))
-        txt.outputLocation.set(file("${layout.buildDirectory.get()}/reports/detekt/detekt.txt"))
+        html.outputLocation.set(layout.buildDirectory.file("reports/detekt/detekt.html"))
+        checkstyle.outputLocation.set(layout.buildDirectory.file("reports/detekt/detekt.xml"))
     }
 }
 
@@ -753,4 +759,16 @@ configurations {
 
 tasks.named("jmhCompileGeneratedClasses") {
     dependsOn("compileTestKotlin")
+}
+
+// The benchmark jar (jmhJar) is a shadow jar like the app jar: its runtime set overlaps the fat
+// jar's libraries, so its META-INF/services files duplicate too. Same handling as shadowJar above
+// (Shadow 9 drops duplicates before the transformers see them, so service entries would be lost
+// with only a warning). Do not run the benchmark jar with "java -jar": JMH nests the dependency
+// jars inside it, so the classloader cannot reach them — run benchmarks via ":desktop-ui:jmh".
+tasks.jmhJar {
+    filesMatching("META-INF/services/**") {
+        duplicatesStrategy = DuplicatesStrategy.INCLUDE
+    }
+    mergeServiceFiles()
 }

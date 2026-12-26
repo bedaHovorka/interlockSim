@@ -187,4 +187,4 @@ data class SimulationSnapshot(
 
 /** Like [associateBy], but the first element wins on a duplicate key instead of the last. */
 private inline fun <T> List<T>.associateFirstBy(key: (T) -> String): Map<String, T> =
-	buildMap(size) { this@associateFirstBy.forEach { getOrPut(key(it)) { it } } }
+	buildMap(size) { this@associateFirstBy.forEach { val _ = getOrPut(key(it)) { it } } }

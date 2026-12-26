@@ -83,7 +83,7 @@ class PathIteratorTest : KoinTestBase() {
 			val iterator = path.iterator()
 
 			// Act & Assert
-			assertFailure { iterator.next() }
+			assertFailure { val _ = iterator.next() }
 				.isInstanceOf(NoSuchElementException::class)
 		}
 
@@ -288,8 +288,8 @@ class PathIteratorTest : KoinTestBase() {
 
 			// Act - use mutable iterator to remove track
 			val iterator = path.iterator()
-			iterator.next() // end1
-			iterator.next() // track
+			val _ = iterator.next() // end1
+			val _ = iterator.next() // track
 			iterator.remove() // remove track
 
 			// Assert
@@ -393,11 +393,11 @@ class PathIteratorTest : KoinTestBase() {
 			path.addLast(end1)
 
 			val iterator = path.iterator()
-			iterator.next() // consume the only element
+			val _ = iterator.next() // consume the only element
 
 			// Act & Assert
 			assertThat(iterator.hasNext()).isFalse()
-			assertFailure { iterator.next() }
+			assertFailure { val _ = iterator.next() }
 				.isInstanceOf(NoSuchElementException::class)
 		}
 

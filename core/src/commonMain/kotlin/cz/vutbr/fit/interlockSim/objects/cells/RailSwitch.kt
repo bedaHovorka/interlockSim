@@ -31,9 +31,9 @@ class RailSwitch : NodeCell {
 		SIMPLE(setOf(Conf.BRANCH, Conf.MAIN)),
 
 		/**
-		 * not specified
+		 * not specified, not implemented yet (extension)
 		 */
-		DUAL(emptySet()); // NOT IMLEMENTED YET - EXTENSION
+		DUAL(emptySet());
 
 		@Suppress("UNCHECKED_CAST")
 		private val possibleConfs: Set<Conf> = confs

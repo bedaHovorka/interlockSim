@@ -292,11 +292,18 @@ internal class ReplayCommand(
 		 */
 		fun dispatcherModeRefusal(recording: CommandStreamRecording): String? =
 			when (recording.dispatcherModeAlwaysAuto) {
-				true -> null
-				false ->
+				true -> {
+					null
+				}
+
+				false -> {
 					"the dispatcher mode left AUTO during the run (an operator switched to MANUAL or SEMI_AUTO); " +
 						"a replay runs in AUTO with no approver"
-				null -> "the recording does not say whether the dispatcher mode stayed AUTO (unrecorded)"
+				}
+
+				null -> {
+					"the recording does not say whether the dispatcher mode stayed AUTO (unrecorded)"
+				}
 			}
 
 		/**

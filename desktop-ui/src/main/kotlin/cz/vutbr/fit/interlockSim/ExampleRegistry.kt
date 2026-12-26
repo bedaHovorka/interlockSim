@@ -642,7 +642,7 @@ class ExampleRegistry {
 	 * and a [cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder] cap respectively), so they
 	 * are now recorded as what the run was given.
 	 *
-	 * `seed` stays `null`, and that is not an oversight: Koog 1.1.1 has no path from
+	 * `seed` stays `null`, and that is not an oversight: Koog 1.5.0 has no path from
 	 * [OllamaExecutorConfig] to Ollama's `seed` option, so pinning one is impossible here and
 	 * recording a value would claim a reproducibility guarantee the run does not have.
 	 *
@@ -1136,7 +1136,7 @@ class ExampleRegistry {
 		// Fan out to both instead of choosing.
 		val runRecorder = context.scope.getOrNull<DispatcherRunRecorder>()
 		val actionOutcomeSink =
-			CompositeActionOutcomeSink.of(actionOutcomeAggregator, runRecorder?.let { it::onActionOutcome })
+			CompositeActionOutcomeSink.of(actionOutcomeAggregator, runRecorder?.let { ActionOutcomeSink(it::onActionOutcome) })
 		val replay = stream?.replay
 		val idleWatchdog = if (plannerOverride != null || replay != null) idleWorkWatchdogOf(context, stream) else null
 		// Issue #1481: the LLM arm (the arm with a tick source) leaves the old command queue. Its cycles go
@@ -1344,6 +1344,7 @@ class ExampleRegistry {
 		when (routed) {
 			// Issue #1585 (#1571 path 4): one per context, published so a test reaches it.
 			null -> DirectDecisionHandOff(correlationMap).also { context.scope.publish(it) }
+
 			else -> NoDecisionChannel
 		}
 
@@ -1506,18 +1507,34 @@ class ExampleRegistry {
 		seed: Long
 	): Pair<String, LoopTraffic>? =
 		when (example) {
-			ExampleNames.SHUNTING_LOOP_AI -> BuiltinNetworks.VYHYBNA_XML_PATH to LoopTraffic.DEFAULT.copy(seed = seed)
-			ExampleNames.CERVENY_UJEZD_AI -> BuiltinNetworks.CERVENY_UJEZD_XML_PATH to LoopTraffic.DEFAULT.copy(seed = seed)
-			ExampleNames.PRAHA_HLAVNI_NADRAZI_AI ->
+			ExampleNames.SHUNTING_LOOP_AI -> {
+				BuiltinNetworks.VYHYBNA_XML_PATH to LoopTraffic.DEFAULT.copy(seed = seed)
+			}
+
+			ExampleNames.CERVENY_UJEZD_AI -> {
+				BuiltinNetworks.CERVENY_UJEZD_XML_PATH to LoopTraffic.DEFAULT.copy(seed = seed)
+			}
+
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_AI -> {
 				BuiltinNetworks.PRAHA_HLAVNI_NADRAZI_STATION_XML_PATH to
 					prahaTraffic(arrayOf("example", example, "0", seed.toString()))
-			ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI ->
+			}
+
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_PEAK_AI -> {
 				BuiltinNetworks.PRAHA_HLAVNI_NADRAZI_STATION_XML_PATH to prahaPeakTraffic(seed, ArrivalDisturbance.Normal(seed))
-			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI ->
+			}
+
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_AI -> {
 				BuiltinNetworks.PRAHA_HLAVNI_NADRAZI_STATION_XML_PATH to prahaLevel16Traffic(seed, ArrivalDisturbance.Normal(seed))
-			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI ->
+			}
+
+			ExampleNames.PRAHA_HLAVNI_NADRAZI_LEVEL_16_LATE_BUNCHED_AI -> {
 				BuiltinNetworks.PRAHA_HLAVNI_NADRAZI_STATION_XML_PATH to prahaLevel16LateBunchedTraffic(seed)
-			else -> null
+			}
+
+			else -> {
+				null
+			}
 		}
 
 	/**

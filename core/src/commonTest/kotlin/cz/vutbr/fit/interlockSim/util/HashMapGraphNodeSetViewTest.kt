@@ -40,7 +40,7 @@ class HashMapGraphNodeSetViewTest {
 		val nodes = graph.nodeSet()
 		val iterator = nodes.iterator()
 		assertThat(iterator.hasNext()).isEqualTo(true)
-		iterator.next()
+		val _ = iterator.next()
 		assertThat(iterator).isInstanceOf(Iterator::class)
 	}
 }

@@ -27,7 +27,7 @@ import kotlinx.serialization.Serializable
  *
  * [schemaVersion] is incremented whenever fields are added or removed, or when an enum
  * vocabulary used by a stored field changes, so that the SP2c.23 aggregator can detect and
- * handle old JSON files without crashing. Current version: **22** (version 2 added
+ * handle old JSON files without crashing. Current version: **56** (version 2 added
  * [railwayOutcome], Issue #834/SP2c.11; version 3 added [loggedFatalSimExceptionCount] and
  * [loggedFatalSimExceptionFirstMessage] under the now-superseded names; version 5 renamed those
  * fields to their current names, Issue #913; version 6 added [actionableTickRate], Issue #927;
@@ -490,7 +490,13 @@ data class DispatcherRunSnapshot(
 	 * [silentCyclesByCause] key; [cyclesTimedOut] counts its deadline miss and [llmSuccessRate] does not count it as a
 	 * success. `null` for an arm without an LLM and in files before schema 54.
 	 */
-	val cyclesFailedAfterEmissionByCause: Map<String, Long>? = null
+	val cyclesFailedAfterEmissionByCause: Map<String, Long>? = null,
+	/**
+	 * The `java.runtime.version` of the JVM that ran the run (Issue #1823). Run identity for reading a result, not a
+	 * parameter: it neither splits report cells nor enters the replay header. `null` for a native run, for the
+	 * snapshot the sweep driver writes for a child JVM it had to stop, and for files before schema 56.
+	 */
+	val javaRuntimeVersion: String? = null
 ) {
 	/**
 	 * The traffic seed the run recorded, wherever its file recorded it (Issue #1792): [trafficSeed], or - for a file
@@ -777,9 +783,17 @@ data class DispatcherRunSnapshot(
 		 *   every version 1-54 file still decodes; a replay accepts a version 54 (and 53, 52) recording, since none of
 		 *   these is a figure the replay compares.
 		 *
+		 * - Version 56 (Issue #1823), the Java runtime: added [javaRuntimeVersion], written by every JVM run and
+		 *   `null` from a native run and in the sweep's snapshot of a stopped child. A nullable field with a default,
+		 *   so every version 1-55 file still decodes; a replay accepts a version 55 (to 52) recording, since the
+		 *   replay does not compare it.
+		 *
 		 * A bump also changes `RunRecordJsonWriter.SCHEMA_VERSION` (`:core`) and its keys (Issue #1327).
 		 */
-		const val CURRENT_SCHEMA_VERSION: Int = 55
+		const val CURRENT_SCHEMA_VERSION: Int = 56
+
+		/** Schema version that introduced [javaRuntimeVersion] (Issue #1823). Pinned: the #1485 renumbering recipe. */
+		const val SCHEMA_VERSION_INTRODUCING_JAVA_RUNTIME_VERSION: Int = 56
 
 		/**
 		 * Schema version that introduced [operatorApproved] and its three companions (Issue #1729).

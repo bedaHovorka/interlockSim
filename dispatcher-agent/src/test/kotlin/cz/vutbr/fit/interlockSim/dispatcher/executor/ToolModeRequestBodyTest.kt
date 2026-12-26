@@ -163,7 +163,7 @@ class ToolModeRequestBodyTest {
 		val config = configOf(DEFAULT_PROFILE).copy(toolMode = ToolMode.NATIVE_TOOL_RESULTS)
 		val messages = messagesOf(bodyOf(OllamaSimpleExecutor(config).getExecutor(), config))
 
-		// Koog 1.1.1 emits a user message for every Message.User, so a tool-result-only turn keeps its empty user turn.
+		// Koog 1.5.0 emits a user message for every Message.User, so a tool-result-only turn keeps its empty user turn.
 		assertThat(messages.map { it.getValue("role").jsonPrimitive.content })
 			.containsExactly("system", "user", "assistant", "user", "tool")
 		assertThat(

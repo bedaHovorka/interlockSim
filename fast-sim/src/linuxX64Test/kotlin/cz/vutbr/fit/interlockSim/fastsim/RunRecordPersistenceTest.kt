@@ -187,6 +187,8 @@ class RunRecordPersistenceTest {
 			val json = readTextFile(path)
 			assertThat(json).contains("\"capturedFatalSimExceptionCount\": null")
 			assertThat(json).contains("\"capturedFatalSimExceptionFirstMessage\": null")
+			// Issue #1823: a native run has no Java runtime.
+			assertThat(json).contains("\"javaRuntimeVersion\": null")
 			// Issue #1624: a native run has no routing thread, so no queue depths.
 			assertThat(json).contains("\"queueDepthHighDistribution\": null")
 			assertThat(json).contains("\"queueDepthLowDistribution\": null")

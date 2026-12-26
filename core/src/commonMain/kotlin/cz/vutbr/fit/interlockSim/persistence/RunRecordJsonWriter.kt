@@ -58,6 +58,8 @@ import kotlin.uuid.Uuid
  * @property endedEarly Whether the host knows the run stopped before its main loop reached its end time, for a
  *   cause none of the specific fields above names (an `errorStop`, a drained event queue). It stands in for the
  *   horizon of a run started without one (the JVM `sim` mode, Issue #1625): the run is then `TERMINATED_EARLY`.
+ * @property javaRuntimeVersion The `java.runtime.version` of the JVM that ran the run (Issue #1823); `null` on the
+ *   native `fast-sim`, which has no JVM.
  */
 data class RecordedRun(
 	val record: RunRecord,
@@ -70,7 +72,8 @@ data class RecordedRun(
 	val traffic: TrafficIdentity? = null,
 	val capturedFatalSimExceptionCount: Long? = null,
 	val capturedFatalSimExceptionFirstMessage: String? = null,
-	val endedEarly: Boolean = false
+	val endedEarly: Boolean = false,
+	val javaRuntimeVersion: String? = null
 )
 
 /**
@@ -91,6 +94,7 @@ data class RecordedRun(
  *   review); `null` (not measured) on native.
  * @property capturedFatalSimExceptionFirstMessage The first text the capture matched, as
  *   [RecordedRun.capturedFatalSimExceptionFirstMessage].
+ * @property javaRuntimeVersion The JVM that ran the run, as [RecordedRun.javaRuntimeVersion].
  */
 data class StalledRun(
 	val runId: String,
@@ -100,7 +104,8 @@ data class StalledRun(
 	val capacityShownToDispatcher: Int?,
 	val traffic: TrafficIdentity? = null,
 	val capturedFatalSimExceptionCount: Long? = null,
-	val capturedFatalSimExceptionFirstMessage: String? = null
+	val capturedFatalSimExceptionFirstMessage: String? = null,
+	val javaRuntimeVersion: String? = null
 )
 
 /**
@@ -176,13 +181,14 @@ object RunRecordJsonWriter {
 		listOf("capturedFatalSimExceptionCount", "capturedFatalSimExceptionFirstMessage")
 
 	/** The run JSON schema this writer produces; equal to `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION`. */
-	const val SCHEMA_VERSION: Int = 55
+	const val SCHEMA_VERSION: Int = 56
 
 	/**
 	 * The oldest run JSON schema whose recordings a replay under [SCHEMA_VERSION] accepts (`ReplayHeader`, Issues
 	 * #1616, #1714): every bump since only added figures the replay comparison takes as not recorded (53: the R40
-	 * count) or does not compare (54: the counters of cycles that failed after an emission; 55: the operator row counts). Next to [SCHEMA_VERSION]
-	 * so a join renumbers both; a later bump that changes what a recording means sets it to [SCHEMA_VERSION].
+	 * count) or does not compare (54: the counters of cycles that failed after an emission; 55: the operator row counts;
+	 * 56: the Java runtime version). Next to [SCHEMA_VERSION] so a join renumbers both;
+	 * a later bump that changes what a recording means sets it to [SCHEMA_VERSION].
 	 */
 	const val REPLAYABLE_OLDER_SCHEMA_VERSION: Int = 52
 
@@ -522,6 +528,8 @@ object RunRecordJsonWriter {
 			putAbsent(*QUEUE_DEPTH_KEYS.toTypedArray())
 			// Schema 54 (Issue #1714): a run without an LLM has no LLM cycle that failed after an emission.
 			putAbsent("cyclesFailedAfterEmissionByCause")
+			// Schema 56 (Issue #1823): the JVM that ran the run, null on native.
+			put("javaRuntimeVersion", run.javaRuntimeVersion)
 		}
 	}
 
@@ -601,6 +609,7 @@ object RunRecordJsonWriter {
 			put("capturedFatalSimExceptionFirstMessage", run.capturedFatalSimExceptionFirstMessage)
 			putAbsent(*QUEUE_DEPTH_KEYS.toTypedArray())
 			putAbsent("cyclesFailedAfterEmissionByCause")
+			put("javaRuntimeVersion", run.javaRuntimeVersion)
 		}
 	}
 

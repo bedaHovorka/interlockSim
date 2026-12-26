@@ -131,10 +131,14 @@ data class TrialOutcome(
 			val legalNoOp = next.tool == NO_OP && next.legal
 			return when {
 				next.lost -> DenialAnswer.LOST_CALL
+
 				correctedAfterDenial == true -> if (legalNoOp) DenialAnswer.NO_OP else DenialAnswer.ACTION
+
 				// No denial was read (null), so there is nothing a no_op could correct.
 				legalNoOp && correctedAfterDenial == false && asksForAction == false -> DenialAnswer.NO_OP
+
 				legalNoOp -> DenialAnswer.MISSED_NO_OP
+
 				else -> DenialAnswer.WRONG_CALL
 			}
 		}

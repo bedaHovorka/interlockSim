@@ -66,9 +66,12 @@ class LlmUnreachableMidRunTest {
 				override fun dispatch(request: RecordedRequest): MockResponse =
 					when {
 						dropping -> MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START)
+
 						request.path != "/api/chat" -> json("{}")
+
 						// The inference timeout is 25 times shorter than the throttled body.
 						slow -> json(TEXT_ANSWER).setBodyDelay(5, TimeUnit.SECONDS)
+
 						else -> json(TEXT_ANSWER)
 					}
 			}

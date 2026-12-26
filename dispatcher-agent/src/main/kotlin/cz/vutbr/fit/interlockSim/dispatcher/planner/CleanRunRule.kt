@@ -220,10 +220,17 @@ object CleanRunRule {
 	private fun schemaViolation(snapshot: DispatcherRunSnapshot): Violation? {
 		val counted = snapshot.countedAutomatics
 		return when {
-			snapshot.schemaVersion < DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_CLEAN_RUN_RULE || counted == null ->
+			snapshot.schemaVersion < DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_CLEAN_RUN_RULE || counted == null -> {
 				Violation.SCHEMA_BEFORE_CLEAN_RUN_RULE
-			incomplete(snapshot, counted) -> Violation.INCOMPLETE_COUNTERS
-			else -> null
+			}
+
+			incomplete(snapshot, counted) -> {
+				Violation.INCOMPLETE_COUNTERS
+			}
+
+			else -> {
+				null
+			}
 		}
 	}
 

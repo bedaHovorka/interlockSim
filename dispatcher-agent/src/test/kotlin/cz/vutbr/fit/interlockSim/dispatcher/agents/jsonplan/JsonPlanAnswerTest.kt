@@ -121,6 +121,13 @@ class JsonPlanAnswerTest {
 		assertRejected("""{"actions":[{"action":"typed","side":$value}]}""")
 	}
 
+	/** kotlinx.serialization stops at 400 levels; without that limit this answer ends in a StackOverflowError. */
+	@Test
+	fun `a very deeply nested answer is rejected and does not overflow the stack`() {
+		val depth = 100_000
+		assertRejected("""{"actions":${"[".repeat(depth)}${"]".repeat(depth)}}""")
+	}
+
 	@Test
 	fun `numbers and enum entries of their own type are accepted`() {
 		assertThat(argsOf("""{"actions":[{"action":"typed","count":3,"ratio":2.5,"side":"left"}]}"""))

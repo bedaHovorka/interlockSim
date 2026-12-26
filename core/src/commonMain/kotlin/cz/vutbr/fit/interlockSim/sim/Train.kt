@@ -627,7 +627,7 @@ class Train :
 					return true
 				}
 			}
-			/**
+			/*
 			 * Polling Mechanism Trade-off (Issue #291, PR #358)
 			 *
 			 * Conservative 5-second retry so the train does not freeze silently. Also covers the
@@ -718,7 +718,10 @@ class Train :
 				carriedPathResult = null
 				val path =
 					when (pathResult) {
-						is PathResult.Available -> pathResult.path
+						is PathResult.Available -> {
+							pathResult.path
+						}
+
 						is PathResult.NoTopologicalPath -> {
 							// Permanent condition - no path exists in network topology.
 							// Note: the destination case (where is DynamicInOut && current != null)
@@ -754,6 +757,7 @@ class Train :
 							}
 							null
 						}
+
 						is PathResult.OwnershipConflict -> {
 							// Temporary condition - blocks reserved for different train, or the
 							// reserved path does not yet reach a forward-facing separator (PR #940:
@@ -782,7 +786,7 @@ class Train :
 					val stopped =
 						when {
 							pathResult is PathResult.OwnershipConflict -> {
-								/**
+								/*
 								 * Event-Driven Wait (Issue #582, Goal 1 SP3)
 								 *
 								 * Instead of polling with a fixed 5-second hold, suspend until the
@@ -801,9 +805,14 @@ class Train :
 								}
 								waitForPathOrReportStall(where)
 							}
-							pathResult is PathResult.NoTopologicalPath && where is DynamicInOut && current == null ->
+
+							pathResult is PathResult.NoTopologicalPath && where is DynamicInOut && current == null -> {
 								holdOrStopAtOriginWithoutPath(where)
-							else -> holdOrStopAfterNoUsablePath(pathResult, where)
+							}
+
+							else -> {
+								holdOrStopAfterNoUsablePath(pathResult, where)
+							}
 						}
 					markStand(null) // Issue #1675: each of the three branches marked its stand
 					if (stopped) return
@@ -1134,7 +1143,10 @@ class Train :
 			val pathResult = trainNavService.findReservedPathForTrain(name, separator)
 			val path: Path? =
 				when (pathResult) {
-					is PathResult.Available -> pathResult.path
+					is PathResult.Available -> {
+						pathResult.path
+					}
+
 					is PathResult.NoTopologicalPath -> {
 						logger.error {
 							"Train $number at semaphore $semaphoreName: No topological path exists. " +
@@ -1142,6 +1154,7 @@ class Train :
 						}
 						null
 					}
+
 					is PathResult.OwnershipConflict -> {
 						logger.debug {
 							"Train $number at semaphore $semaphoreName: Path blocked by ownership conflict"
@@ -1193,11 +1206,15 @@ class Train :
 				val resumeResult = trainNavService.findReservedPathForTrain(name, separator)
 				val resumePath: Path? =
 					when (resumeResult) {
-						is PathResult.Available -> resumeResult.path
+						is PathResult.Available -> {
+							resumeResult.path
+						}
+
 						is PathResult.NoTopologicalPath -> {
 							logger.error { formatNoTopologicalPathWhileResumingMessage(number, semaphoreName) }
 							null
 						}
+
 						is PathResult.OwnershipConflict -> {
 							logger.error { formatOwnershipConflictWhileResumingMessage(number, semaphoreName) }
 							null

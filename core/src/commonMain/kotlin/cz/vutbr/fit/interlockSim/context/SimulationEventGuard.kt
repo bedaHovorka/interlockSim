@@ -132,7 +132,9 @@ internal fun <T> deliverToEach(
 			val first = propagating
 			when {
 				t is Exception && !isProcessControl(t) -> onContained(t)
+
 				first == null -> propagating = t
+
 				// The same instance from two listeners (one shared cancellation) is not added to itself.
 				first !== t -> first.addSuppressed(t)
 			}

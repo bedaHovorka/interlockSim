@@ -146,7 +146,7 @@ object ScriptedPlannerScripts {
 							owners[partner]?.let { it != decision.train } == true
 						}
 					}
-				if (!crosses) sections.forEach { owners.getOrPut(it) { decision.train } }
+				if (!crosses) sections.forEach { val _ = owners.getOrPut(it) { decision.train } }
 				!crosses
 			}
 		}

@@ -91,13 +91,19 @@ internal class RouteSignalConfigurator(
 						"$trainId - the route passes it from behind"
 				}
 			}
-			start is DynamicRailSemaphore && ledger.withholdProceed(start, trainId) -> Unit
+
+			start is DynamicRailSemaphore && ledger.withholdProceed(start, trainId) -> {
+				// The ledger withheld the proceed aspect, so the signal is not cleared here.
+			}
+
 			start is DynamicRailSemaphore -> {
 				environment.configureSemaphoreSignal(start, blocks.first())
 				ledger.recordClearedSemaphore(trainId, start)
 			}
-			start is DynamicInOut ->
+
+			start is DynamicInOut -> {
 				configureInOutInSemaphore(trainId, start, blocks.first().maxSpeed(start))
+			}
 		}
 	}
 

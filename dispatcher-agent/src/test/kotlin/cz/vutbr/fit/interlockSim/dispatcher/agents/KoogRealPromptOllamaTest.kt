@@ -224,16 +224,25 @@ class KoogRealPromptOllamaTest : DispatcherKoinTestBase() {
 			if (result !is ToolResult.Error) return
 			val message = result.message
 			when (result.rejection) {
-				RejectionCode.UNKNOWN_ENDPOINT, RejectionCode.ENDPOINT_IS_BLOCK_ID ->
+				RejectionCode.UNKNOWN_ENDPOINT, RejectionCode.ENDPOINT_IS_BLOCK_ID -> {
 					unknownEndpointRejections.add(message)
-				RejectionCode.UNKNOWN_TRAIN -> unknownTrainRejections.add(message)
+				}
+
+				RejectionCode.UNKNOWN_TRAIN -> {
+					unknownTrainRejections.add(message)
+				}
+
 				RejectionCode.TRAIN_ALREADY_ACTIVE,
 				RejectionCode.TRAIN_NOT_QUEUED,
 				RejectionCode.TARGET_NOT_TRAIN_DESTINATION,
 				RejectionCode.ORIGIN_NOT_AT_TRAIN_POSITION,
-				RejectionCode.ACTION_LIMIT_EXCEEDED ->
+				RejectionCode.ACTION_LIMIT_EXCEEDED -> {
 					proceduralRejections.add(message)
-				else -> otherRejections.add(message)
+				}
+
+				else -> {
+					otherRejections.add(message)
+				}
 			}
 		}
 	}

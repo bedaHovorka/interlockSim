@@ -59,7 +59,7 @@ import java.time.Duration
  *   should not be relied on to mask. Revisit empirically once the §7 benchmark harness lands
  *   (tool-call success rate at 0.28 vs. higher).
  * @property topP Nucleus sampling parameter (0.0–1.0, default 0.9)
- * @property maxTokens Maximum tokens in response (default 1024). Has no effect under Koog 1.1.1; the
+ * @property maxTokens Maximum tokens in response (default 1024). Has no effect under Koog 1.5.0; the
  *   dispatcher's output cap is `PARAMETER num_predict` in a derived tag's Modelfile (Issue #1342)
  * @property inferenceTimeout Maximum wall-clock time for inference (the default profile's 30 seconds, per the #532
  *   latency constraint)
@@ -76,8 +76,8 @@ import java.time.Duration
  *   more often than intended. 20 gives the model comfortable headroom while [inferenceTimeout]
  *   remains the real safety bound on total wall-clock time per cycle.
  *
- *   Confirmed directly against the pinned Koog 1.1.1 source
- *   (`ai.koog.agents.core.agent.entity.AIAgentSubgraph.executeWithInnerContext`): the iteration
+ *   Confirmed directly against the pinned Koog 1.5.0 source
+ *   (`ai.koog.agents.core.agent.entity.AIAgentSubgraphBase.executeWithInnerContext`): the iteration
  *   counter increments once per `while(true)` loop pass — i.e. once per node execution — and the
  *   `singleRunStrategy()` graph alternates an LLM-call node with a tool-execution node, so each
  *   tool call consumes roughly two iterations, not one. `20` is the correct production value; a
@@ -120,11 +120,11 @@ import java.time.Duration
  * @property toolMode The transport of the tool results ([OllamaSimpleExecutor] picks its decorator by it). Set from the
  *   model profile ([forProfile], Issue #1638).
  *
- * **`maxTokens`/`topP` limitation:** as of Koog 1.1.1, `OllamaClient.execute()` only forwards
+ * **`maxTokens`/`topP` limitation:** as of Koog 1.5.0, `OllamaClient.execute()` only forwards
  * `temperature` (plus the computed context length) to Ollama's `/api/chat` request `options` —
  * `maxTokens` and `topP` have no wiring path to the real Ollama backend in this Koog version.
- * They are kept here as forward-looking configuration (a future Koog release, or a
- * `LLMParams.additionalProperties` escape hatch, may pick them up) but currently have no effect.
+ * They are kept here for a future Koog release and have no effect today. `LLMParams.additionalProperties`
+ * cannot carry them either: Koog writes those entries beside `options`, not into it.
  */
 data class OllamaExecutorConfig(
 	val ollamaEndpoint: String = DEFAULT_OLLAMA_ENDPOINT,
@@ -247,7 +247,7 @@ data class OllamaExecutorConfig(
 		}
 
 		/**
-		 * Build the shared warning text for a setting that Koog 1.1.1 accepts but never forwards
+		 * Build the shared warning text for a setting that Koog 1.5.0 accepts but never forwards
 		 * to Ollama (see [noOpSettingWarnings] and the class KDoc's "`maxTokens`/`topP`
 		 * limitation").
 		 */
@@ -255,15 +255,14 @@ data class OllamaExecutorConfig(
 			settingName: String,
 			value: Any
 		): String =
-			"$settingName=$value has no effect under Koog 1.1.1 — OllamaClient.execute() does not " +
-				"forward it to Ollama. The value is retained for forward compatibility (a future Koog " +
-				"release or an LLMParams.additionalProperties escape hatch may pick it up)."
+			"$settingName=$value has no effect under Koog 1.5.0 — OllamaClient.execute() does not " +
+				"forward it to Ollama. The value is retained for a future Koog release."
 	}
 
 	/**
-	 * Warnings for settings that have no effect under the pinned Koog version (1.1.1).
+	 * Warnings for settings that have no effect under the pinned Koog version (1.5.0).
 	 *
-	 * As of Koog 1.1.1, `OllamaClient.execute()` only forwards `temperature` (plus the computed
+	 * As of Koog 1.5.0, `OllamaClient.execute()` only forwards `temperature` (plus the computed
 	 * context length) to Ollama's `/api/chat` `options` — [maxTokens] and [topP] have no wiring
 	 * path to the real backend (see the class KDoc's "`maxTokens`/`topP` limitation"). A maintainer
 	 * who tunes either expecting a behavior change gets none, and the silence is easily mistaken
