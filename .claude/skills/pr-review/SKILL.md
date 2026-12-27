@@ -24,9 +24,11 @@ fixes, and nobody knows later which change repaired what.
 ## Steps
 
 1. **Take the PR.** Read the PR text, its issue and the boxes in it. `git fetch origin`, then create your own
-   worktree under `.worktrees/` of the main checkout, on the remote head:
-   - The branch does not exist on this machine: `git worktree add -b <branch> .worktrees/<name> origin/<branch>`.
-   - It exists and equals `origin/<branch>`: `git worktree add .worktrees/<name> <branch>`.
+   worktree under `.worktrees/` of the main checkout, on the remote head. Run `git -C <main checkout> ...`: a
+   relative `.worktrees/` path from your own worktree would nest the new one inside it:
+   - The branch does not exist on this machine:
+     `git -C <main checkout> worktree add -b <branch> .worktrees/<name> origin/<branch>`.
+   - It exists and equals `origin/<branch>`: `git -C <main checkout> worktree add .worktrees/<name> <branch>`.
    - It exists and differs: ask the session that owns it. An old copy is not the PR: a review of a stale one
      called a real defect false (#853).
    - Another worktree holds it: ask its session to run `git checkout --detach` there. If that session no longer
@@ -51,8 +53,10 @@ fixes, and nobody knows later which change repaired what.
    | GUI | `qa-engineer` |
    | Code that the Java version also had, null safety | `java-senior-dev` |
 
-3. **Read every open review thread.** No open thread is old. Put the query into a file outside the worktree (a new
-   file in it makes the gate refuse); a long query on the command line fails:
+3. **Read every open review thread.** An open thread is never too old to decide, also one that a push made
+   outdated. Put the query into a file outside the worktree, with an absolute path (a new file in it makes the
+   gate refuse, and a relative path breaks when the shell comes back in another directory); a long query on the
+   command line fails:
 
    ```graphql
    query($n: Int!) { repository(owner: "bedaHovorka", name: "interlockSim") { pullRequest(number: $n) {
@@ -60,7 +64,7 @@ fixes, and nobody knows later which change repaired what.
        comments(first: 20) { nodes { author { login } body } } } } } } }
    ```
 
-   `gh api graphql -F query=@threads.graphql -F n=<PR>`. If `hasNextPage` is true, or a thread has 20 comments, get
+   `gh api graphql -F query=@<absolute path> -F n=<PR>`. If `hasNextPage` is true, or a thread has 20 comments, get
    the rest too (`pageInfo { hasNextPage endCursor }` and `after:`): an open thread or the last answer can be there.
    Read the normal PR comments too
    (`gh pr view <PR> --comments`).
@@ -82,7 +86,7 @@ fixes, and nobody knows later which change repaired what.
      `inline fun` can show as not covered although tests run it.
    - Duplication: use `/simplify`. It also looks for a helper that exists already. Not in `sim/` or
      `context/navigation/`: there, ask the `traffic-simulation-expert` first (`core/CLAUDE.md`, "sim/ Package
-     Rules").
+     Rules (Critical)").
 
 6. **Commit, gate, push, wait.** Put the fixes into a new commit; do not amend commits that were reviewed.
    If the commit changes production code in `sim/` or `context/navigation/`, or how `:core` uses kDisco, give its
@@ -123,7 +127,9 @@ same way. For a stack row, `stack-review` runs it once on the top row instead.
 
 After each review, ask which finding came late: from the owner, from Copilot, or after the merge. If a step
 here had to find it and did not, change that step and name the PR. If a kind of finding shows up in every
-review, it belongs into detekt, a hook or an agent file, not into this text. Changes go through a pull request.
+review, it belongs into detekt, a hook or an agent file, not into this text. The other two skills name the
+steps of this one by number, so renumbering a step needs a check of `pr-handover` and `stack-review`. Changes
+go through a pull request.
 
 ## Red flags
 

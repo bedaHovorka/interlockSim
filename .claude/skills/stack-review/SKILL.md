@@ -31,12 +31,15 @@ The approval covers pushes to the branches of this stack. Then work alone.
 
 ## Set up (after the approval)
 
-1. Create your own worktree: `git worktree add --detach .worktrees/<name> origin/<trunk>`, and stay in it. Never
+1. Create your own worktree:
+   `git -C <main checkout> worktree add --detach .worktrees/<name> origin/<trunk>`, and stay in it. Never
    use the main checkout: it belongs to the owner. One worktree is enough for the whole stack, because the
    `gh stack` commands switch branches in it. If another worktree holds a branch of the stack, free it as in
    step 1 of `pr-review`: `gh stack up` does not move to such a branch, it prints a note and stays.
-2. `git config rerere.enabled true`, `git config remote.pushDefault origin`, then `gh stack checkout <stack>`
-   and `gh stack view --short`. `⚠` means "needs rebase".
+2. `git config rerere.enabled true` writes the shared config of the repo (there is no per-worktree config), so
+   the main checkout and every worktree read it too; the value is already on, the line is only insurance. Do not
+   set `remote.pushDefault`: every push of this skill names `origin`. Then `gh stack checkout <stack>` and
+   `gh stack view --short`. `⚠` means "needs rebase".
 3. Open the notes `~/.cache/stack-review-<stack>/progress.md` with the table. The head shas in it are the leases
    for the later pushes and the way back after a mistake.
 4. Only if the owner chose a rebase first: `gh stack rebase` moves the whole stack onto the trunk, on this
@@ -131,7 +134,8 @@ differ, do not force: fetch, find out who moved it, and take over the new head f
 
 It replaces the prompt that the owner pasted for stacks #1238 to #1865. After each campaign, compare the number
 of gates and of pushes with the number of rows. If rows were gated more than twice, find the cause and change the
-step. A review step that you miss here belongs into `pr-review`. Changes go through a pull request.
+step. A review step that you miss here belongs into `pr-review`. The other two skills name the steps of this one
+by number, so renumbering a step needs a check of `pr-handover` and `pr-review`. Changes go through a pull request.
 
 ## Red flags
 

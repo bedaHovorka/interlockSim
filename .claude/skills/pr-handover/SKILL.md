@@ -78,18 +78,21 @@ steps 2 to 4 and 6.
 
 6. **Wait until the remote is green.** All of these must hold for the head commit of the PR:
    - **CI:** the run of the Gradle build workflow for this head sha ended with `success`:
-     `gh run list --workflow gradle-build.yml --commit <sha> --json conclusion,updatedAt`. `gh pr checks <N>` also
-     lists the Copilot review. That is not CI, and you do not wait for it.
+     `gh run list --workflow gradle-build.yml --commit <sha> --json conclusion,updatedAt`. `gh pr checks <N>`
+     lists the CI checks. A Copilot review is not one of them: it arrives as review threads, which `pr-review`
+     step 3 reads. Do not wait for a Copilot run.
    - **A new Sonar analysis.** Sonar starts only after a successful CI run. The analysis is new when its
      `analysisDate` is later than the end of that CI run, and no CI run of an older commit of this PR ended in
-     between. If one did (a rerun, for example), its analysis can be the one you see: find the run in
-     `gh run list --workflow sonarqube.yml` that started right after the CI run of this head, and read its log. Do not compare the commit sha: Sonar shows the sha of
-     the default branch there.
+     between. If one did (a rerun, for example), this timestamp check proves nothing: the analysis you see can
+     belong to that older commit. Find the run in `gh run list --workflow sonarqube.yml` that started right
+     after the CI run of this head, and read its log: the scan step prints `PR analysis mode: PR #<N>
+     (<head branch> → <base>)`. Do not compare the commit sha: Sonar shows the sha of the default branch there.
    - **Gate status `OK`.** `NONE` means that there is no analysis, and then "0 issues" proves nothing. This
      happens when the PR did not exist yet when CI ended: `gh run rerun <run id>`, and Sonar follows.
    - **0 open issues and 0 hotspots to review.** The gate can be `OK` with an open issue.
-   - **New coverage at least 80 %, new duplication at most 3 %.** An empty `measures`
-     list means that the PR has no new code that Sonar measures: that is fine. The value is in
+   - **New coverage at least 80 %, new duplication at most 3 %.** The Sonar gate of this repo checks no
+     coverage or duplication condition; these two numbers are the session's stricter rule on top of it. An
+     empty `measures` list means that the PR has no new code that Sonar measures: that is fine. The value is in
      `periods[0].value`.
 
    The API answers without a login:
@@ -122,9 +125,10 @@ steps 2 to 4 and 6.
 ## Keep this skill current
 
 The evidence: a push without lint (#847), a PR stacked before its link (#1252, #1253, #1698), a bottom row on
-`develop` (stack #1563), a green gate with open issues (#1550, #1555). When a handover goes wrong in a way that
-no step covers, add the step with the PR number. When the guard or `scripts/gate.sh` starts to enforce a step,
-cut the text here to one line. Changes go through a pull request.
+`develop` (PR #1557, stack #1563 unstacked on 2026-12-03), a green gate with open issues (#1550, #1555). When a
+handover goes wrong in a way that no step covers, add the step with the PR number. When the guard or
+`scripts/gate.sh` starts to enforce a step, cut the text here to one line. `pr-review` and `stack-review` name
+the steps of this one by number, so renumbering a step needs a check of those two. Changes go through a pull request.
 
 ## Red flags
 
