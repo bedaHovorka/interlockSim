@@ -64,7 +64,7 @@ Relates to #292 - Path discovery architecture implementation
 
 ### Build Status
 
-- [x] ✓ Gradle Build (Java 21) - [View Workflow](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-java21.yml)
+- [x] ✓ Gradle Build - [View Workflow](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-build.yml)
   - [x] Compilation successful
   - [x] Unit tests passing (651/651)
   - [x] Integration tests passing (34/34)

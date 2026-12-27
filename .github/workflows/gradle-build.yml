@@ -1,4 +1,4 @@
-name: Gradle Build with Kotlin 2.0 and Java 21
+name: Gradle Build with Kotlin 2.5 and Java 25
 
 # Why `on: push` with no branch filter and no `pull_request` trigger (#1020): a
 # pull_request trigger would double-run each PR commit, so every commit runs CI exactly
@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  JAVA_VERSION: '21'
+  JAVA_VERSION: '25'  # same as javaVersion in gradle.properties
   GRADLE_OPTS: '-Xmx512m -XX:MaxMetaspaceSize=512m'
   KOTLIN_COMPILER_PARALLELISM: '4'  # Enable parallel Kotlin compilation for faster builds
 
@@ -190,6 +190,7 @@ jobs:
     # core-test has no @Timeout; its jvmTest XML is included so the artifact still holds
     # every JVM module the gate runs. if-no-files-found stays warn so a run that produced
     # no XML (compile failed before any test) does not fail this step on top of that.
+    # wire-actual/ exists only after a failed AgentWireBodyTest: the request bodies that were really sent.
     - name: Upload test results
       uses: actions/upload-artifact@v4
       if: always()
@@ -202,6 +203,7 @@ jobs:
           core/build/test-results/dtMaxSingleSiteCheck/
           dispatcher-agent/build/test-results/test/
           dispatcher-agent/build/test-results/integrationTest/
+          dispatcher-agent/build/wire-actual/
           desktop-ui/build/test-results/
           core-test/build/test-results/jvmTest/
         retention-days: 30
@@ -286,6 +288,7 @@ jobs:
   # `needs`, so a red JVM build does not hide a native failure; a red run here still makes the
   # whole workflow red, so sonarqube.yml waits for it as before.
   core-native:
+    name: Core native tests (linuxX64)
     runs-on: ubuntu-latest
     permissions:
       contents: read      # checkout

@@ -9,7 +9,7 @@ Add these badges to your PR description or documentation to show build status:
 ### Main Build Status
 
 ```markdown
-[![Gradle Build](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-java21.yml/badge.svg)](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-java21.yml)
+[![Gradle Build](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-build.yml/badge.svg)](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-build.yml)
 ```
 
 ### SonarQube Analysis Status
@@ -21,15 +21,15 @@ Add these badges to your PR description or documentation to show build status:
 ### All Badges Together
 
 ```markdown
-[![Gradle Build](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-java21.yml/badge.svg)](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-java21.yml)
+[![Gradle Build](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-build.yml/badge.svg)](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-build.yml)
 [![SonarQube](https://github.com/bedaHovorka/interlockSim/actions/workflows/sonarqube.yml/badge.svg)](https://github.com/bedaHovorka/interlockSim/actions/workflows/sonarqube.yml)
 ```
 
 ## CI Workflow Overview
 
-### 1. Gradle Build (Java 21)
+### 1. Gradle Build
 
-**File:** `.github/workflows/gradle-java21.yml`
+**File:** `.github/workflows/gradle-build.yml`
 
 | Step | Duration | Description |
 |------|----------|-------------|

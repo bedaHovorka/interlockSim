@@ -10,6 +10,8 @@
  * KMP targets: jvm (for :desktop-ui tests, :core jvmTest), linuxX64 (for :fast-sim)
  */
 
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
 	kotlin("multiplatform")
 	id("interlocksim.detekt")
@@ -19,6 +21,7 @@ plugins {
 val assertkVersion: String by project
 val logbackVersion: String by project
 val koinVersion: String by project
+val javaVersion: String by project
 val kotlinVersion: String by project
 val kdiscoVersion: String by project
 val junitJupiterVersion: String by project
@@ -31,6 +34,8 @@ version = "1.0"
 val isLinuxHost: Boolean by gradle.extra
 
 kotlin {
+	jvmToolchain(javaVersion.toInt())
+
 	// Applies to every compilation (metadata, jvm, linuxX64).
 	compilerOptions {
 		// Issue #713: the build is warning-free as of this commit. A new warning is a
@@ -41,7 +46,7 @@ kotlin {
 
 	jvm {
 		compilerOptions {
-			jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+			jvmTarget.set(JvmTarget.fromTarget(javaVersion))
 		}
 		testRuns["test"].executionTask.configure {
 			useJUnitPlatform {

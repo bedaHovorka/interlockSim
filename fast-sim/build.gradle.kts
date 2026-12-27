@@ -111,7 +111,7 @@ if (isLinuxHost) {
 // See CLAUDE.md: "detekt-strict.yml — strict rules for new Kotlin code written from scratch".
 // The rest of the setup (and all of ktlint) comes from the interlocksim.detekt and
 // interlocksim.ktlint convention plugins (buildSrc), except SARIF output (see below). Detekt
-// runs on the JVM regardless of the compilation target, so the plugin's jvmTarget = "21" is the
+// runs on the JVM regardless of the compilation target, so the plugin's jvmTarget is the
 // analysis engine's, not the binary's.
 detekt {
     config.setFrom(files("${rootProject.projectDir}/detekt-strict.yml"))

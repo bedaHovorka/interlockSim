@@ -32,6 +32,7 @@
  */
 
 import org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -63,20 +64,21 @@ val jacksonVersion: String by project
 val opentelemetryVersion: String by project
 val httpclient5Version: String by project
 val httpcore5Version: String by project
+val javaVersion: String by project
 
 group = "cz.vutbr.fit"
 version = "1.0"
 
 java {
     toolchain {
-        languageVersion.set(JavaLanguageVersion.of(21))
+        languageVersion.set(JavaLanguageVersion.of(javaVersion))
     }
 }
 
 kotlin {
-    jvmToolchain(21)
+    jvmToolchain(javaVersion.toInt())
     compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+        jvmTarget.set(JvmTarget.fromTarget(javaVersion))
         // Issue #713: the build is warning-free as of this commit. A new warning is a
         // regression, so fail on it. If a Kotlin version bump introduces a brand-new
         // warning kind, fix the warning — do not turn this flag back off.
