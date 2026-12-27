@@ -45,7 +45,7 @@ class WindowLifecycleTest {
 
 	@AfterEach
 	fun tearDown() {
-		prefNodes.forEach { node -> runCatching { node.removeNode() } }
+		prefNodes.forEach { node -> val _ = runCatching { node.removeNode() } }
 		prefNodes.clear()
 	}
 

@@ -60,7 +60,7 @@ import kotlinx.coroutines.Job
  * ## The reply observer (Issue #1342)
  *
  * The base client also carries [OllamaReplyObserver], which reads Ollama's `done_reason` (dropped
- * by Koog 1.1.1) from every `/api/chat` reply, so a cycle can tell a generation cut by `num_predict`.
+ * by Koog 1.5.0) from every `/api/chat` reply, so a cycle can tell a generation cut by `num_predict`.
  */
 internal fun cancellableOllamaHttpClientFactory(): Pair<KtorKoogHttpClient.Factory, HttpClient> {
 	// Issue #1342: the reply observer rides on the base client; `baseClient.config(...)` inside the

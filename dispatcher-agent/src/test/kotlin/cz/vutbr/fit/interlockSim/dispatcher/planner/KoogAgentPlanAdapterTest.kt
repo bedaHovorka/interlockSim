@@ -919,8 +919,10 @@ class KoogAgentPlanAdapterTest {
 				// Cycle 1: initial attempt and its bounded retry, both failing — opens a
 				// failureThreshold=1 breaker as one cycle-level failure.
 				1, 2 -> throw RuntimeException("boom")
+
 				// Cycle 2: the HALF_OPEN probe, cancelled from the outside mid-inference.
 				3 -> throw CancellationException("parent cancelled mid-probe")
+
 				// Cycle 3: the probe re-granted after abandonProbe, this time completing.
 				else -> listOf(HighLevelCommand.NoOp())
 			}

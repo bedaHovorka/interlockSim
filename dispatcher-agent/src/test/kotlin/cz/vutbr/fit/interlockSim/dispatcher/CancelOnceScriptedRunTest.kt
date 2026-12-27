@@ -75,18 +75,32 @@ class CancelOnceScriptedRunTest : DispatcherKoinTestBase() {
 		trains: GeneratedTrains
 	): List<HighLevelCommand> =
 		when (observation.tick) {
-			2L -> listOf(HighLevelCommand.ApproveTrain(trains.nameOf(1)))
-			3L -> listOf(HighLevelCommand.ReservePath(trains.nameOf(1), "zB", "doA1"))
-			7L -> listOf(HighLevelCommand.ReservePath(trains.nameOf(1), "doA1", "A"))
+			2L -> {
+				listOf(HighLevelCommand.ApproveTrain(trains.nameOf(1)))
+			}
+
+			3L -> {
+				listOf(HighLevelCommand.ReservePath(trains.nameOf(1), "zB", "doA1"))
+			}
+
+			7L -> {
+				listOf(HighLevelCommand.ReservePath(trains.nameOf(1), "doA1", "A"))
+			}
+
 			RESERVE_TICK -> {
 				waitingTrain = trains.nameOf(WAITING_TRAIN)
 				listOf(HighLevelCommand.ReservePath(trains.nameOf(WAITING_TRAIN), "A", "doB1"))
 			}
-			CANCEL_TICK ->
+
+			CANCEL_TICK -> {
 				observation.snapshot.routes
 					.filter { it.trainId == trains.nameOf(WAITING_TRAIN) }
 					.map { HighLevelCommand.CancelRoute(it.routeId) }
-			else -> emptyList()
+			}
+
+			else -> {
+				emptyList()
+			}
 		}
 
 	private fun runInline(): Run {

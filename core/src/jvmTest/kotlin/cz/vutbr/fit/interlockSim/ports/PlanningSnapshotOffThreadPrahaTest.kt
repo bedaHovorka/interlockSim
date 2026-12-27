@@ -338,7 +338,7 @@ class PlanningSnapshotOffThreadPrahaTest : KoinTestBase() {
 			)
 		readProblems(read, Recorded(empty.snapshot, empty.queuedTrains, Facets.of(empty)))
 		// Warms the recorded-map lookup the pairing scan performs.
-		recorded[0L]
+		val _ = recorded[0L]
 	}
 
 	private fun assertCoverage(
@@ -439,10 +439,17 @@ class PlanningSnapshotOffThreadPrahaTest : KoinTestBase() {
 				val reading = byId[sectionId]
 				val stableId = BlockIdentity.stableBlockId(block)
 				when {
-					reading == null -> collected += "tick $tick: no reading for section $sectionId"
-					reading.blockId != stableId -> collected += "tick $tick: $sectionId blockId ${reading.blockId} != live $stableId"
-					reading.state != block.getState() ->
+					reading == null -> {
+						collected += "tick $tick: no reading for section $sectionId"
+					}
+
+					reading.blockId != stableId -> {
+						collected += "tick $tick: $sectionId blockId ${reading.blockId} != live $stableId"
+					}
+
+					reading.state != block.getState() -> {
 						collected += "tick $tick: $sectionId state ${reading.state} != live ${block.getState()}"
+					}
 				}
 				comparedSectionReadings++
 			}

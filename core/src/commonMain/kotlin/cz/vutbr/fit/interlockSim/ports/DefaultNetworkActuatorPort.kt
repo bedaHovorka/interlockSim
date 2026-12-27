@@ -171,11 +171,15 @@ class DefaultNetworkActuatorPort(
 				.toRouteRequestResult(trainName, fromEndpointName, toEndpointName)
 		}
 		return when (val resolution = preconditionResolver.resolve(trainName, fromEndpointName, toEndpointName, recheck)) {
-			is PreconditionResolution.Refused -> resolution.result
-			is PreconditionResolution.Resolved ->
+			is PreconditionResolution.Refused -> {
+				resolution.result
+			}
+
+			is PreconditionResolution.Resolved -> {
 				pathReservationService
 					.reservePlannedPath(trainName, from, to, resolution.planned)
 					.toRouteRequestResult(trainName, fromEndpointName, toEndpointName)
+			}
 		}
 	}
 
@@ -249,10 +253,14 @@ class DefaultNetworkActuatorPort(
 		val chain = pathReservationService.releaseRouteChain(seq)
 		val chainRouteIds = chain.chainIds.map(RouteIds::format)
 		return when (chain.state) {
-			RouteChainState.UNKNOWN_ROUTE ->
+			RouteChainState.UNKNOWN_ROUTE -> {
 				RouteRelease(false, emptyList(), chainRouteIds = chainRouteIds, routeState = ReleasedRouteState.UNKNOWN)
-			RouteChainState.ENTERED ->
+			}
+
+			RouteChainState.ENTERED -> {
 				RouteRelease(false, emptyList(), chainRouteIds = chainRouteIds, routeState = ReleasedRouteState.ENTERED)
+			}
+
 			RouteChainState.LIVE -> {
 				val release = chain.release
 				RouteRelease(

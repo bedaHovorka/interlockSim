@@ -165,13 +165,25 @@ class DefaultTrainLifecyclePort internal constructor(
 	): HoldOutcome {
 		val refusal =
 			when {
-				trainId in holds -> "Train '$trainId' is already held"
-				release is HoldRelease.AfterTrainClears && release.trainId == trainId ->
+				trainId in holds -> {
+					"Train '$trainId' is already held"
+				}
+
+				release is HoldRelease.AfterTrainClears && release.trainId == trainId -> {
 					"Train '$trainId' cannot be held until it clears '${release.clearOfName}' itself"
-				!world.isActive(trainId) -> "Train '$trainId' is not an active train; nothing to hold"
-				release is HoldRelease.AfterTrainClears && !forTrainWillPass(drainState(), routeTable(), release) ->
+				}
+
+				!world.isActive(trainId) -> {
+					"Train '$trainId' is not an active train; nothing to hold"
+				}
+
+				release is HoldRelease.AfterTrainClears && !forTrainWillPass(drainState(), routeTable(), release) -> {
 					"Train '${release.trainId}' can no longer pass '${release.clearOfName}'; the hold would never end"
-				else -> null
+				}
+
+				else -> {
+					null
+				}
 			}
 		if (refusal != null) return dropped(refusal)
 		val signal = world.holdSignalOf(trainId) ?: return dropped("Train '$trainId' has no signal left ahead")
@@ -259,8 +271,14 @@ class DefaultTrainLifecyclePort internal constructor(
 	/** Whether [hold] ends now; for a give-way hold it first updates the hold's latch and its forTrainSeen flag. */
 	private fun isDue(hold: Hold): Boolean =
 		when (val release = hold.release) {
-			is HoldRelease.AtSimTime -> world.simTime() >= release.simTime
-			HoldRelease.OnRelease -> false
+			is HoldRelease.AtSimTime -> {
+				world.simTime() >= release.simTime
+			}
+
+			HoldRelease.OnRelease -> {
+				false
+			}
+
 			is HoldRelease.AfterTrainClears -> {
 				val forTrain = release.trainId
 				val active = world.isActive(forTrain)

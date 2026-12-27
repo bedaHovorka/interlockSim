@@ -92,14 +92,19 @@ class EngineLivenessWatchdog(
 					Verdict.RUNNING
 				}
 			}
-			State.FIRED ->
+
+			State.FIRED -> {
 				if ((nowNanos - firedAtNanos) / NANOS_PER_SECOND >= settings.graceSeconds) {
 					state = State.DONE
 					Verdict.GRACE_EXPIRED
 				} else {
 					Verdict.RUNNING
 				}
-			State.DONE -> Verdict.RUNNING
+			}
+
+			State.DONE -> {
+				Verdict.RUNNING
+			}
 		}
 	}
 

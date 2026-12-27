@@ -223,22 +223,37 @@ class LowLevelDrain(
 		val priorReleaseRouteId = (previous?.command as? LowLevelCommand.ReleaseRoute)?.routeId
 		val cause =
 			when {
-				priorReleaseRouteId != routeId -> "no completed cancellation of $routeId preceded it at this drain"
-				else ->
+				priorReleaseRouteId != routeId -> {
+					"no completed cancellation of $routeId preceded it at this drain"
+				}
+
+				else -> {
 					when (val priorResult = previous.result) {
-						is CommitResult.Refused -> "the cancellation of $routeId was refused: ${priorResult.denial.code.name}"
-						is CommitResult.RouteReleased ->
+						is CommitResult.Refused -> {
+							"the cancellation of $routeId was refused: ${priorResult.denial.code.name}"
+						}
+
+						is CommitResult.RouteReleased -> {
 							when {
-								priorResult.release.refused != null ->
+								priorResult.release.refused != null -> {
 									"the cancellation of $routeId was refused: ${priorResult.release.refused.code.name}"
+								}
+
 								// A deferral (the approach lock, *přibližovací závěr*) put the start signal to STOP
 								// and keeps the locked sections reserved: the replacement goes to the kernel, which
 								// grants it only if it needs none of them (RouteRecheck.replacesRouteId; the
 								// traffic-simulation-expert ruling, round 2, 2026-12-12, Issue #1639).
-								else -> return null
+								else -> {
+									return null
+								}
 							}
-						else -> "the cancellation of $routeId did not complete at this drain"
+						}
+
+						else -> {
+							"the cancellation of $routeId did not complete at this drain"
+						}
 					}
+				}
 			}
 		return notCarried(routeId, snapshotTick, drainTick, cause)
 	}

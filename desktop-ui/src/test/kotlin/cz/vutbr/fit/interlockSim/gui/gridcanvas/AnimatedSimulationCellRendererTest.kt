@@ -701,7 +701,7 @@ class AnimatedSimulationCellRendererTest {
 
 	private fun stateWithSwitch(switchState: SwitchState): AnimationState =
 		AnimationState.EMPTY.copy(switchStates = mapOf(switchState.railSwitch to switchState))
-	// (Mock factories moved to TrackTestMocks.kt - Phase 4, 2026-02-05)
+		// (Mock factories moved to TrackTestMocks.kt - Phase 4, 2026-02-05)
 
 	private fun renderTrainToImage(trainState: TrainState): BufferedImage {
 		val image = BufferedImage(80, 80, BufferedImage.TYPE_INT_ARGB)

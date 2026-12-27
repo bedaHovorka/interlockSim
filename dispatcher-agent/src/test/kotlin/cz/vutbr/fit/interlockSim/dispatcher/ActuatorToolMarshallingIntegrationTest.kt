@@ -90,7 +90,7 @@ class ActuatorToolMarshallingIntegrationTest : DispatcherKoinTestBase() {
 				EmittedActionSink { action ->
 					val decisions =
 						when (action) {
-							is DispatchAction.RequestRoute ->
+							is DispatchAction.RequestRoute -> {
 								listOf(
 									HighLevelCommand.RequestRoute(
 										train = action.trainId,
@@ -98,7 +98,11 @@ class ActuatorToolMarshallingIntegrationTest : DispatcherKoinTestBase() {
 										toName = action.toEndpointName
 									)
 								)
-							else -> error("Unexpected action in this test: $action")
+							}
+
+							else -> {
+								error("Unexpected action in this test: $action")
+							}
 						}
 					queue.postAll(decisions, ActionAuthor.LLM)
 				}

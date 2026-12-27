@@ -20,7 +20,7 @@ import kotlinx.serialization.Serializable
  * [DispatcherRunSnapshot.modelProfile] field, as the established `planner`-imports-`executor`
  * direction already does everywhere else.
  *
- * The dispatcher's output cap cannot be sent through Koog 1.1.1 (`maxTokens` never reaches the
+ * The dispatcher's output cap cannot be sent through Koog 1.5.0 (`maxTokens` never reaches the
  * wire), so it lives in the Modelfile of a derived local Ollama tag as `PARAMETER num_predict`.
  * This record names that tag and pins exactly which Modelfile ran, so two runs on the same tag name
  * but a rebuilt Modelfile are never pooled as one configuration.

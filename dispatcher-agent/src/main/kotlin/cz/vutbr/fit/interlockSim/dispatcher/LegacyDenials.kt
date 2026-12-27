@@ -24,9 +24,19 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialSubtype
  */
 fun DenialCode.bareDenial(detail: String = name): Denial =
 	when (subtype) {
-		DenialSubtype.CONTENTION -> Denial.Contention(this, detail)
-		DenialSubtype.GEOMETRIC -> Denial.Geometric(this, detail, reason = null, candidateIndex = null, count = 1)
-		DenialSubtype.PLAIN -> Denial.Plain(this, detail)
-		DenialSubtype.STALE, DenialSubtype.PRECONDITION_CHANGED ->
+		DenialSubtype.CONTENTION -> {
+			Denial.Contention(this, detail)
+		}
+
+		DenialSubtype.GEOMETRIC -> {
+			Denial.Geometric(this, detail, reason = null, candidateIndex = null, count = 1)
+		}
+
+		DenialSubtype.PLAIN -> {
+			Denial.Plain(this, detail)
+		}
+
+		DenialSubtype.STALE, DenialSubtype.PRECONDITION_CHANGED -> {
 			throw IllegalArgumentException("Denial code $this needs its ticks; it has no bare denial")
+		}
 	}

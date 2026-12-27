@@ -335,7 +335,7 @@ class DispatchDecisionApplier(
 		private const val INVALID_ARGUMENT_MESSAGE = "invalid argument"
 	}
 
-	/**
+	/*
 	 * Fails fast at wiring time when the apply-time cap is misconfigured. With a non-null
 	 * [activeTrainCountProvider], a `maxConcurrentTrains <= 0` would silently refuse every
 	 * `approve_train` (live count `>= 0` is always true) with only a debug log — mirroring
@@ -989,10 +989,15 @@ class DispatchDecisionApplier(
 		publishOutcome(correlation) {
 			when {
 				// Issue #1588: a V2 call's one outcome line, headed by the call as the model made it.
-				call != null -> AppliedOutcome.CommandOutcome(call, false, denial, id = it.id, tickIndex = it.tickIndex)
-				denial is Denial.Stale ->
+				call != null -> {
+					AppliedOutcome.CommandOutcome(call, false, denial, id = it.id, tickIndex = it.tickIndex)
+				}
+
+				denial is Denial.Stale -> {
 					AppliedOutcome.Stale(parent.commandTypeName(), parent.trainIdOf(), denial, it.id, it.tickIndex)
-				else ->
+				}
+
+				else -> {
 					AppliedOutcome.DroppedInvalid(
 						parent.commandTypeName(),
 						parent.trainIdOf(),
@@ -1000,6 +1005,7 @@ class DispatchDecisionApplier(
 						it.id,
 						it.tickIndex
 					)
+				}
 			}
 		}
 		reportActionOutcome(parent.recordedKindOf(), parent.subjectOf(), correlation, denial, refusedAt)
@@ -1141,11 +1147,17 @@ class DispatchDecisionApplier(
 		val state = modeState ?: return true
 		if (decision is HighLevelCommand.NoOp) return true
 		return when (state.getEffectiveMode()) {
-			DispatcherMode.AUTO -> true
-			DispatcherMode.MANUAL -> !manualDrops(author, decision::class.simpleName)
+			DispatcherMode.AUTO -> {
+				true
+			}
+
+			DispatcherMode.MANUAL -> {
+				!manualDrops(author, decision::class.simpleName)
+			}
+
 			// Issue #1619: an inline decision reaches here in SEMI_AUTO only when it holds no row (an approved row of
 			// author OPERATOR, an emergency command, a translator refusal); a routed one was decided at post time.
-			DispatcherMode.SEMI_AUTO ->
+			DispatcherMode.SEMI_AUTO -> {
 				if (routed || author == ActionAuthor.OPERATOR || semiAutoRows != null) {
 					true
 				} else {
@@ -1155,6 +1167,7 @@ class DispatchDecisionApplier(
 					}
 					false
 				}
+			}
 		}
 	}
 
@@ -1180,18 +1193,31 @@ class DispatchDecisionApplier(
 				val admitted = applyApproveTrain(command.train, correlation)
 				ApplyResult(admitted, if (!admitted) capExceededDenial(command.train) else null)
 			}
+
 			// Same decisionApplied convention as the RequestRoute branch below: the actuator was reached
 			// either way, only the denial — driving the actionOutcomeSink's phase/code — varies with the
 			// reservation result (Issue #1365). A translator refusal never reached it ([refusedV1Route]).
-			is HighLevelCommand.ReservePath -> applyReservePath(command, correlation)
-			is HighLevelCommand.NoOp -> ApplyResult(false)
+			is HighLevelCommand.ReservePath -> {
+				applyReservePath(command, correlation)
+			}
+
+			is HighLevelCommand.NoOp -> {
+				ApplyResult(false)
+			}
+
 			// Issue #1258: a refused release is this dispatcher-authored command's denial; a deferral is not.
-			is HighLevelCommand.CancelTrainRoutes -> ApplyResult(true, applyReleaseRoute(command, correlation))
+			is HighLevelCommand.CancelTrainRoutes -> {
+				ApplyResult(true, applyReleaseRoute(command, correlation))
+			}
+
 			// decisionApplied stays true regardless of RouteRequestResult: the actuator was reached and the
 			// attempt is surfaced to the GUI "Why this route?" observer either way. Only the denial — which
 			// drives actionOutcomeSink's phase/code — varies with the actual result. A translator refusal
 			// never reached the actuator, so it is not applied ([refusedV1Route]).
-			is HighLevelCommand.RequestRoute -> applyRequestRoute(command, correlation)
+			is HighLevelCommand.RequestRoute -> {
+				applyRequestRoute(command, correlation)
+			}
+
 			// V2 commands, carried out with their typed denial. A set_route the port answered is counted like a V1
 			// route request: a grant as a block transition, a refusal as a failed reservation ([countRouteRequest]).
 			is HighLevelCommand.SetRoute,
@@ -1531,6 +1557,7 @@ class DispatchDecisionApplier(
 				onBlockTransition(command.train)
 				null
 			}
+
 			is RouteRequestResult.AllPathsBlocked -> {
 				logger.warn {
 					"ReservePath: all paths blocked for ${command.train} " +
@@ -1540,6 +1567,7 @@ class DispatchDecisionApplier(
 				onFailedReservation(command.train, result)
 				result.denial
 			}
+
 			is RouteRequestResult.Conflict -> {
 				logger.warn {
 					"ReservePath: conflict for ${command.train} — " +
@@ -1548,6 +1576,7 @@ class DispatchDecisionApplier(
 				onFailedReservation(command.train, result)
 				result.denial
 			}
+
 			// Issue #1464: an over-budget search logs like no route but reports its own denial
 			// (ROUTE_SEARCH_INCONCLUSIVE, which has no legacy apply failure).
 			is RouteRequestResult.NoRouteExists,
@@ -1560,6 +1589,7 @@ class DispatchDecisionApplier(
 				onFailedReservation(command.train, result)
 				result.denial
 			}
+
 			is RouteRequestResult.UnresolvedEndpoint -> {
 				logger.warn {
 					"ReservePath: unresolved endpoint '${result.endpointName}' for ${command.train} " +
@@ -1568,6 +1598,7 @@ class DispatchDecisionApplier(
 				onFailedReservation(command.train, result)
 				result.denial
 			}
+
 			is RouteRequestResult.OriginNotContiguous -> {
 				logger.warn {
 					"ReservePath: origin '${command.fromSemaphoreName}' is not contiguous " +
@@ -1576,6 +1607,7 @@ class DispatchDecisionApplier(
 				onFailedReservation(command.train, result)
 				result.denial
 			}
+
 			is RouteRequestResult.GeometricallyImpossible -> {
 				logger.warn {
 					"ReservePath: geometrically impossible for ${command.train} " +
@@ -1584,6 +1616,7 @@ class DispatchDecisionApplier(
 				onFailedReservation(command.train, result)
 				result.denial
 			}
+
 			is RouteRequestResult.DivergesFromHeldRoute -> {
 				logger.warn {
 					"ReservePath: route diverges from the held route for ${command.train} " +
@@ -1593,7 +1626,11 @@ class DispatchDecisionApplier(
 				onFailedReservation(command.train, result)
 				result.denial
 			}
-			is RouteRequestResult.UnknownTrain -> reservePathForUnknownTrain(command, result)
+
+			is RouteRequestResult.UnknownTrain -> {
+				reservePathForUnknownTrain(command, result)
+			}
+
 			// Issue #1465: unreachable, ReservePath passes no precondition.
 			is RouteRequestResult.PreconditionChanged -> {
 				logger.warn { "ReservePath: precondition changed for ${command.train}: ${result.denial.detail}" }

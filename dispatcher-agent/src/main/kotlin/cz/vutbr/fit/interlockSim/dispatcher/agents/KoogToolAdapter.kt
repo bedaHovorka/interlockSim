@@ -59,8 +59,10 @@ class KoogToolAdapter(
 		logger.debug { "KoogToolAdapter(${domainTool.name}).execute: args=$args" }
 		val capture = currentCoroutineContext()[PromptCapture.CycleCapture]
 		return when (val result = domainTool.execute(args)) {
-			is ToolResult.Success ->
+			is ToolResult.Success -> {
 				formatSuccessData(result.data).also { capture?.recordToolResult(domainTool.name, args, it, ok = true) }
+			}
+
 			is ToolResult.Error -> {
 				capture?.recordToolResult(domainTool.name, args, result.message, ok = false)
 				throw ToolException.ValidationFailure(result.message)
@@ -134,10 +136,19 @@ private fun DomainToolParameterType.toKoogType(): ToolParameterType =
 /** Converts one raw [JSONElement] (an LLM tool-call argument) to a plain Kotlin value. */
 private fun JSONElement.toKotlinValue(): Any? =
 	when (this) {
-		is JSONObject -> entries.mapValues { (_, v) -> v.toKotlinValue() }
-		is JSONArray -> elements.map { it.toKotlinValue() }
-		JSONNull -> null
-		is JSONPrimitive ->
+		is JSONObject -> {
+			entries.mapValues { (_, v) -> v.toKotlinValue() }
+		}
+
+		is JSONArray -> {
+			elements.map { it.toKotlinValue() }
+		}
+
+		JSONNull -> {
+			null
+		}
+
+		is JSONPrimitive -> {
 			if (isString) {
 				content
 			} else {
@@ -153,6 +164,7 @@ private fun JSONElement.toKotlinValue(): Any? =
 					else -> content
 				}
 			}
+		}
 	}
 
 /** Inverse of [toKotlinValue], for [KoogToolAdapter.encodeArgs]. */

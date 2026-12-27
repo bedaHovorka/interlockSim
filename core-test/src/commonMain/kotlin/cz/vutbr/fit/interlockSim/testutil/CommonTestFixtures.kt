@@ -36,17 +36,15 @@ object CommonTestFixtures {
 	fun parseSimulationContext(
 		xml: String,
 		processFactory: SimulationProcessFactory,
-	): DefaultSimulationContext {
-		return reader.parse(xml).use { editingCtx ->
+	): DefaultSimulationContext =
+		reader.parse(xml).use { editingCtx ->
 			DefaultSimulationContext.fromEditingContext(editingCtx, processFactory)
 		}
-	}
 
 	fun createEmptySimulationContext(
 		processFactory: SimulationProcessFactory,
-	): DefaultSimulationContext {
-		return DefaultEditingContext(100, 100).use { editingCtx ->
+	): DefaultSimulationContext =
+		DefaultEditingContext(100, 100).use { editingCtx ->
 			DefaultSimulationContext.fromEditingContext(editingCtx, processFactory)
 		}
-	}
 }

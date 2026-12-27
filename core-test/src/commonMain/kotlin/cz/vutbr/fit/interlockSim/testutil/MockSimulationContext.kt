@@ -81,13 +81,9 @@ class MockSimulationContext(
 
 	fun time(): Double = currentTime
 
-	override fun getWorkerFor(inOut: DynamicInOut): InOutWorker {
-		return delegate.getWorkerFor(inOut)
-	}
+	override fun getWorkerFor(inOut: DynamicInOut): InOutWorker = delegate.getWorkerFor(inOut)
 
-	override fun getInOuts(): Collection<DynamicInOut> {
-		return delegate.getInOuts()
-	}
+	override fun getInOuts(): Collection<DynamicInOut> = delegate.getInOuts()
 
 	override fun addPropertyChangeListener(listener: ContextPropertyChangeListener) {
 		runListeners = runListeners + listener
@@ -162,25 +158,19 @@ class MockSimulationContext(
 	override fun getSegment(
 		separator: DynamicPathSeparator,
 		track: Track
-	): Segment {
-		return Segment.A
-	}
+	): Segment = Segment.A
 
 	override fun getSegment(
 		separator: DynamicPathSeparator,
 		track: Track?,
 		secondEndTrack: Track?
-	): Cell.Segment {
-		return Segment.A
-	}
+	): Cell.Segment = Segment.A
 
 	override fun isSeparatorInDirection(
 		separator: OrientedPathSeparator,
 		next: Track?,
 		previous: Track?
-	): Boolean {
-		return true
-	}
+	): Boolean = true
 
 	/**
 	 * Returns a [DynamicTrack] wrapper for [track], creating one on demand if needed.
@@ -191,8 +181,8 @@ class MockSimulationContext(
 	 * This override falls back to an on-demand cache so tests remain independent of
 	 * simulation startup order.
 	 */
-	override fun toDynamic(track: TrackFacility): DynamicTrack {
-		return try {
+	override fun toDynamic(track: TrackFacility): DynamicTrack =
+		try {
 			delegate.toDynamic(track)
 		} catch (_: IllegalStateException) {
 			// Expected: delegate map is empty before initializeDynamicMapping() runs (i.e.,
@@ -200,7 +190,6 @@ class MockSimulationContext(
 			val staticKey = (track as? DynamicTrackBlock)?.staticRef as? TrackFacility ?: track
 			dynamicTrackCache.getOrPut(staticKey) { DynamicTrack(staticKey) }
 		}
-	}
 }
 
 /**

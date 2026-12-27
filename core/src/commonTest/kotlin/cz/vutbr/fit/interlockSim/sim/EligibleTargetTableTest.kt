@@ -97,11 +97,18 @@ class EligibleTargetTableTest {
 		fun oldCheckInput(input: BlockInputObservation): String? {
 			val live =
 				when (input.state) {
-					TrackFacility.State.FREE -> false
-					TrackFacility.State.OCCUPIED ->
+					TrackFacility.State.FREE -> {
+						false
+					}
+
+					TrackFacility.State.OCCUPIED -> {
 						input.isApproachingThisInput &&
 							!(input.pathAlreadyExtendedBeyond && !input.awaitingRouteExtension)
-					TrackFacility.State.RESERVED -> input.pathSetUpTowardThisInput && !input.pathAlreadyExtendedBeyond
+					}
+
+					TrackFacility.State.RESERVED -> {
+						input.pathSetUpTowardThisInput && !input.pathAlreadyExtendedBeyond
+					}
 				}
 			if (!live) return null
 			val target = input.chosenTargetName() ?: return null

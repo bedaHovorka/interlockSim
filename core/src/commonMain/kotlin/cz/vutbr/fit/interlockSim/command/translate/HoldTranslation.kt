@@ -45,22 +45,40 @@ internal object HoldTranslation {
 		val train = command.train
 		val forTrain = command.forTrain
 		return when {
-			train == forTrain ->
+			train == forTrain -> {
 				Denial.Plain(DenialCode.BLANK_ARGUMENT, "a train cannot be held for itself")
-			!view.isActive(train) && view.isQueued(train) ->
+			}
+
+			!view.isActive(train) && view.isQueued(train) -> {
 				Denial.Plain(DenialCode.TRAIN_NOT_ADMITTED, "not admitted yet; nothing to hold")
-			!view.isActive(train) -> Denial.Plain(DenialCode.UNKNOWN_TRAIN, NOT_IN_RUN)
-			!view.isKnown(forTrain) -> Denial.Plain(DenialCode.UNKNOWN_TRAIN, "for_train: $NOT_IN_RUN")
-			!view.isKnownName(command.clearOf) ->
+			}
+
+			!view.isActive(train) -> {
+				Denial.Plain(DenialCode.UNKNOWN_TRAIN, NOT_IN_RUN)
+			}
+
+			!view.isKnown(forTrain) -> {
+				Denial.Plain(DenialCode.UNKNOWN_TRAIN, "for_train: $NOT_IN_RUN")
+			}
+
+			!view.isKnownName(command.clearOf) -> {
 				Denial.Plain(DenialCode.UNKNOWN_ENDPOINT, "clear_of names no signal or track")
-			isStationTrackOnly(view, command.clearOf) ->
+			}
+
+			isStationTrackOnly(view, command.clearOf) -> {
 				Denial.Plain(DenialCode.UNKNOWN_ENDPOINT, "clear_of takes a signal, switch or exit")
-			!clearOfAhead(view.snapshot, view.routeTable, forTrain, command.clearOf) ->
+			}
+
+			!clearOfAhead(view.snapshot, view.routeTable, forTrain, command.clearOf) -> {
 				Denial.Plain(
 					DenialCode.CLEAR_OF_NOT_AHEAD_OF_FOR_TRAIN,
 					"for_train will not pass it; the hold would never end"
 				)
-			else -> conflictOf(view, command)
+			}
+
+			else -> {
+				conflictOf(view, command)
+			}
 		}
 	}
 

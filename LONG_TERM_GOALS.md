@@ -462,7 +462,7 @@ the governing text):
 | **Non-goal** | The LLM is not responsible for action legality and is **not inside the safety envelope**. The interlocking shields all actions. |
 | **Non-goal** | **No deterministic policy component may originate a dispatching action during an LLM run.** *Read since Goal 9B with its pass-bar rule (#1434):* the LLM writes every high-level command and no rule fallback acts. Translating an LLM command into low-level commands is allowed. Route expiry and the orphan sweep stay as a safety net; each time one acts it is counted and the run is not clean. |
 | **Paramount example** | `vyhybna.xml` proves **reliability under autonomy**, not optimality. Praha is where a non-deterministic policy has something to win. |
-| **Determinism (P8)** | What is delivered is **prompt determinism**: the same recorded snapshot sequence produces a byte-identical prompt sequence. A sampling **seed cannot reach Ollama through Koog 1.1.1 (as of 2026-08)**, so decode determinism is not available on the tool-calling path. It is reachable only on a future JSON-only decision mode. |
+| **Determinism (P8)** | What is delivered is **prompt determinism**: the same recorded snapshot sequence produces a byte-identical prompt sequence. A sampling **seed cannot reach Ollama through Koog (1.1.1 in 2026-08, the same in 1.5.0)**, so decode determinism is not available on the tool-calling path. It is reachable only on a future JSON-only decision mode. |
 
 **Measured A4 outcome** (`docs/GOAL_10_SP2C14_RELIABILITY_REPORT.md`, 60 runs,
 `qwen2.5:7b-instruct`, `vyhybna.xml`, 600 simulated seconds):
@@ -703,7 +703,7 @@ routing subproject (#1741–#1744) and the bug #1808 go to **Goal 4** (#660). In
 is **Goal 2B** (#1499).
 
 **Known limits:** no model passed the V2 acceptance test. The shipped `qwen2.5` profile runs on the
-V1 tools. Koog 1.1.1 drops a tool call that comes beside text after a tool result (#1830) and drops
+V1 tools. Koog (1.1.1 and 1.5.0) drops a tool call that comes beside text after a tool result (#1830) and drops
 earlier reasoning (#1831). The other limits are in
 [docs/GOAL_9C_DEMANDS.md](docs/GOAL_9C_DEMANDS.md).
 

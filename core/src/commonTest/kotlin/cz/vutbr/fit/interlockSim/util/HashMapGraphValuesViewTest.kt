@@ -40,7 +40,7 @@ class HashMapGraphValuesViewTest {
 		val values = graph.values()
 		val iterator = values.iterator()
 		assertThat(iterator.hasNext()).isEqualTo(true)
-		iterator.next()
+		val _ = iterator.next()
 		assertThat(iterator).isInstanceOf(Iterator::class)
 	}
 }

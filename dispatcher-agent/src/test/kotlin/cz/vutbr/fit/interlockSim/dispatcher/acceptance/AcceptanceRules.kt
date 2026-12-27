@@ -312,10 +312,12 @@ object AcceptanceRules {
 		val verdict =
 			when {
 				figures.runaways > 0 -> Verdict.FAIL
+
 				run?.failure != null ||
 					numPredict == null ||
 					figures.cycles < MIN_PERF_CYCLES ||
 					figures.calls < MIN_RUNAWAY_CALLS -> Verdict.NOT_MEASURED
+
 				else -> Verdict.PASS
 			}
 		return PassLine(

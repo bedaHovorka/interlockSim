@@ -4,7 +4,8 @@
 # For legacy Java→Kotlin converted code, use the standard detekt.yml
 #
 # Usage:
-#   ./gradlew detektStrict  - Run strict checks on new code
+#   A module opts in by pointing its own detekt task at this file. :fast-sim does so:
+#   ./gradlew :fast-sim:detekt
 #
 # Philosophy:
 # - New code should follow modern Kotlin best practices
@@ -15,24 +16,10 @@
 #
 # Based on: detekt.yml (legacy permissive configuration)
 
-build:
-  maxIssues: 0  # Zero tolerance for new code
-  excludeCorrectable: false
-  weights:
-    complexity: 2
-    LongParameterList: 1
-    style: 1
-    comments: 1
-
 config:
   validation: true
   warningsAsErrors: false
   checkExhaustiveness: false
-
-processors:
-  active: true
-  exclude:
-    - 'DetektProgressListener'
 
 console-reports:
   active: true
@@ -40,16 +27,16 @@ console-reports:
     - 'ProjectStatisticsReport'
     - 'ComplexityReport'
     - 'NotificationReport'
-    - 'FindingsReport'
-    - 'FileBasedFindingsReport'
+    - 'IssuesReport'
+    - 'FileBasedIssuesReport'
 
 comments:
   active: true
   AbsentOrWrongFileLicense:
     active: false  # Don't enforce file license headers
-  CommentOverPrivateFunction:
+  DocumentationOverPrivateFunction:
     active: false  # Allow private functions without comments
-  CommentOverPrivateProperty:
+  DocumentationOverPrivateProperty:
     active: false  # Allow private properties without comments
   DeprecatedBlockTag:
     active: true
@@ -71,15 +58,15 @@ complexity:
   active: true
   ComplexCondition:
     active: true
-    threshold: 4  # Default threshold (stricter than legacy 6)
+    allowedConditions: 3  # Default threshold (stricter than legacy 6)
   ComplexInterface:
     active: true
-    threshold: 10  # Default threshold (stricter than legacy 15)
+    allowedDefinitions: 9  # Default threshold (stricter than legacy 15)
     includeStaticDeclarations: false
     includePrivateDeclarations: false
   CyclomaticComplexMethod:
     active: true
-    threshold: 10  # STRICT: Lower than legacy (was 20)
+    allowedComplexity: 9  # STRICT: Lower than legacy (was 20)
     ignoreSingleWhenExpression: true
     ignoreSimpleWhenEntries: true
     ignoreNestingFunctions: false
@@ -87,43 +74,38 @@ complexity:
     active: false  # Allow labeled expressions
   LargeClass:
     active: true
-    threshold: 600  # STRICT: Default threshold (stricter than legacy 800)
+    allowedLines: 599  # STRICT: Default threshold (stricter than legacy 800)
   LongMethod:
     active: true
-    threshold: 60  # STRICT: Default threshold (stricter than legacy 100)
+    allowedLines: 59  # STRICT: Default threshold (stricter than legacy 100)
   LongParameterList:
     active: true
-    functionThreshold: 5  # STRICT: Lower than legacy (was 8)
-    constructorThreshold: 7  # STRICT: Default threshold (stricter than legacy 10)
+    allowedFunctionParameters: 4  # STRICT: Lower than legacy (was 8)
+    allowedConstructorParameters: 6  # STRICT: Default threshold (stricter than legacy 10)
     ignoreDefaultParameters: true
     ignoreDataClasses: true
   MethodOverloading:
     active: false  # Allow method overloading
   NamedArguments:
     active: true  # STRICT: Enforce named arguments for clarity
-    threshold: 3
+    allowedArguments: 3
     ignoreArgumentsMatchingNames: false
   NestedBlockDepth:
     active: true
-    threshold: 4  # STRICT: Default threshold (stricter than legacy 6)
-  NestedScopeFunctions:
-    active: true
-    threshold: 2  # Limit nested scope functions
-  ReplaceSafeCallChainWithRun:
-    active: false  # Don't enforce
+    allowedDepth: 3  # STRICT: Default threshold (stricter than legacy 6)
   StringLiteralDuplication:
     active: true  # STRICT: Enforce string constant extraction
-    threshold: 3
+    allowedDuplications: 2
     ignoreAnnotation: true
-    excludeStringsWithLessThan5Characters: true
+    allowedWithLengthLessThan: 5
     ignoreStringsRegex: '$^'
   TooManyFunctions:
     active: true
-    thresholdInFiles: 11  # STRICT: Default threshold (stricter than legacy 20)
-    thresholdInClasses: 11  # STRICT: Default threshold (stricter than legacy 20)
-    thresholdInInterfaces: 11  # STRICT: Default threshold (stricter than legacy 15)
-    thresholdInObjects: 11  # STRICT: Default threshold (stricter than legacy 15)
-    thresholdInEnums: 11  # STRICT: Default threshold (stricter than legacy 15)
+    allowedFunctionsPerFile: 10  # STRICT: Default threshold (stricter than legacy 20)
+    allowedFunctionsPerClass: 10  # STRICT: Default threshold (stricter than legacy 20)
+    allowedFunctionsPerInterface: 10  # STRICT: Default threshold (stricter than legacy 15)
+    allowedFunctionsPerObject: 10  # STRICT: Default threshold (stricter than legacy 15)
+    allowedFunctionsPerEnum: 10  # STRICT: Default threshold (stricter than legacy 15)
     ignoreDeprecated: true
     ignorePrivate: true
     ignoreOverridden: true
@@ -166,7 +148,7 @@ empty-blocks:
     active: true
   EmptyInitBlock:
     active: true
-  EmptyKtFile:
+  EmptyKotlinFile:
     active: true
   EmptySecondaryConstructor:
     active: true  # STRICT: No empty secondary constructors
@@ -242,9 +224,9 @@ naming:
     enumEntryPattern: '[A-Z][_A-Z0-9]*'
   ForbiddenClassName:
     active: false
-  FunctionMaxLength:
+  FunctionNameMaxLength:
     active: false
-  FunctionMinLength:
+  FunctionNameMinLength:
     active: false
   FunctionNaming:
     active: true
@@ -294,13 +276,6 @@ naming:
 
 performance:
   active: true
-  ArrayPrimitive:
-    active: true  # STRICT: Use primitive arrays
-  CouldBeSequence:
-    active: true  # STRICT: Suggest sequences
-    threshold: 3
-  ForEachOnRange:
-    active: true  # STRICT: Use for loop instead of forEach on ranges
   SpreadOperator:
     active: true  # STRICT: Avoid spread operator with large arrays
   UnnecessaryPartOfBinaryExpression:
@@ -320,19 +295,6 @@ potential-bugs:
     active: false
   Deprecation:
     active: true  # STRICT: No deprecations in new code
-  DontDowncastCollectionTypes:
-    active: true
-  DoubleMutabilityForCollection:
-    active: true  # STRICT: Avoid mutable collections
-    mutableTypes:
-      - 'kotlin.collections.MutableList'
-      - 'kotlin.collections.MutableMap'
-      - 'kotlin.collections.MutableSet'
-      - 'java.util.ArrayList'
-      - 'java.util.LinkedHashSet'
-      - 'java.util.HashSet'
-      - 'java.util.LinkedHashMap'
-      - 'java.util.HashMap'
   ElseCaseInsteadOfExhaustiveWhen:
     active: true  # STRICT: Use exhaustive when
   EqualsAlwaysReturnsTrueOrFalse:
@@ -360,15 +322,9 @@ potential-bugs:
     active: false  # Allow implicit Unit
   InvalidRange:
     active: true
-  IteratorHasNextCallsNextMethod:
-    active: true
-  IteratorNotThrowingNoSuchElementException:
-    active: true
   LateinitUsage:
     active: true  # STRICT: Discourage lateinit
     ignoreOnClassesPattern: ''
-  MapGetWithNotNullAssertionOperator:
-    active: true  # STRICT: No !! on map.get
   MissingPackageDeclaration:
     active: true
   NullCheckOnMutableProperty:
@@ -400,10 +356,78 @@ potential-bugs:
   WrongEqualsTypeParameter:
     active: true
 
-style:
+standard-library:
   active: true
   AlsoCouldBeApply:
     active: false  # Don't enforce scope function preferences
+  ArrayPrimitive:
+    active: true  # STRICT: Use primitive arrays
+  CouldBeSequence:
+    active: true  # STRICT: Suggest sequences
+    allowedOperations: 2
+  DontDowncastCollectionTypes:
+    active: true
+  DoubleMutabilityForCollection:
+    active: true  # STRICT: Avoid mutable collections
+    mutableTypes:
+      - 'kotlin.collections.MutableList'
+      - 'kotlin.collections.MutableMap'
+      - 'kotlin.collections.MutableSet'
+      - 'java.util.ArrayList'
+      - 'java.util.LinkedHashSet'
+      - 'java.util.HashSet'
+      - 'java.util.LinkedHashMap'
+      - 'java.util.HashMap'
+  ForEachOnRange:
+    active: true  # STRICT: Use for loop instead of forEach on ranges
+  IteratorHasNextCallsNextMethod:
+    active: true
+  IteratorNotThrowingNoSuchElementException:
+    active: true
+  MapGetWithNotNullAssertionOperator:
+    active: true  # STRICT: No !! on map.get
+  MultilineRawStringIndentation:
+    active: false
+  NestedScopeFunctions:
+    active: true
+    allowedDepth: 2  # Limit nested scope functions
+  RedundantHigherOrderMapUsage:
+    active: true  # STRICT: Simplify higher-order map usage
+  ReplaceSafeCallChainWithRun:
+    active: false  # Don't enforce
+  TrimMultilineRawString:
+    active: false
+  UnnecessaryApply:
+    active: true  # STRICT: Remove unnecessary apply
+  UnnecessaryFilter:
+    active: true  # STRICT: Simplify filter usage
+  UnnecessaryLet:
+    active: true  # STRICT: Remove unnecessary let
+  UseAnyOrNoneInsteadOfFind:
+    active: true  # STRICT: Use any/none instead of find
+  UseCheckNotNull:
+    active: true  # STRICT: Use checkNotNull
+  UseCheckOrError:
+    active: true  # STRICT: Use check or error
+  UseEmptyCounterpart:
+    active: true  # STRICT: Use isEmpty()/isNotEmpty()
+  UseIfEmptyOrIfBlank:
+    active: true  # STRICT: Use ifEmpty/ifBlank
+  UseIsNullOrEmpty:
+    active: true  # STRICT: Use isNullOrEmpty()
+  UseOrEmpty:
+    active: true  # STRICT: Use orEmpty()
+  UseRequire:
+    active: true  # STRICT: Use require for preconditions
+  UseRequireNotNull:
+    active: true  # STRICT: Use requireNotNull
+  UseSumOfInsteadOfFlatMapSize:
+    active: true  # STRICT: Simplify sumOf usage
+  UselessCallOnNotNull:
+    active: true
+
+style:
+  active: true
   BracesOnIfStatements:
     active: false  # Allow both styles
   BracesOnWhenStatements:
@@ -485,13 +509,11 @@ style:
     excludeImportStatements: true
     excludeCommentStatements: false
     excludeRawStrings: true
-  MayBeConst:
+  MayBeConstant:
     active: true  # STRICT: Use const for compile-time constants
   ModifierOrder:
     active: true
   MultilineLambdaItParameter:
-    active: false
-  MultilineRawStringIndentation:
     active: false
   NestedClassesVisibility:
     active: false
@@ -510,15 +532,11 @@ style:
     active: true  # STRICT: Remove redundant 'abstract'
   OptionalUnit:
     active: false  # Allow explicit ': Unit'
-  PreferToOverPairSyntax:
-    active: true  # STRICT: Prefer 'to' syntax
   ProtectedMemberInFinalClass:
     active: true
   RedundantExplicitType:
     active: false  # Allow explicit types for clarity
-  RedundantHigherOrderMapUsage:
-    active: true  # STRICT: Simplify higher-order map usage
-  RedundantVisibilityModifierRule:
+  RedundantVisibilityModifier:
     active: false  # Allow explicit visibility
   ReturnCount:
     active: true  # STRICT: Limit return statements
@@ -531,7 +549,7 @@ style:
     active: true  # STRICT: Use safe casts
   SerialVersionUIDInSerializableClass:
     active: true
-  SpacingBetweenPackageAndImports:
+  SpacingAfterPackageAndImports:
     active: false  # Formatting handled by ktlint
   StringShouldBeRawString:
     active: false
@@ -541,76 +559,49 @@ style:
     excludeGuardClauses: false
   TrailingWhitespace:
     active: false  # Formatting handled by ktlint
-  TrimMultilineRawString:
-    active: false
   UnderscoresInNumericLiterals:
     active: true  # STRICT: Use underscores in large numbers
     acceptableLength: 4
     allowNonStandardGrouping: false
-  UnnecessaryAbstractClass:
+  AbstractClassCanBeConcreteClass:
     active: true  # STRICT: Remove unnecessary abstract classes
-  UnnecessaryAnnotationUseSiteTarget:
-    active: false
-  UnnecessaryApply:
-    active: true  # STRICT: Remove unnecessary apply
+  AbstractClassCanBeInterface:
+    active: true  # STRICT: Remove unnecessary abstract classes
   UnnecessaryBackticks:
     active: true
   UnnecessaryBracesAroundTrailingLambda:
     active: false
-  UnnecessaryFilter:
-    active: true  # STRICT: Simplify filter usage
   UnnecessaryInheritance:
     active: true  # STRICT: Remove unnecessary inheritance
   UnnecessaryInnerClass:
     active: true  # STRICT: Remove unnecessary inner classes
-  UnnecessaryLet:
-    active: true  # STRICT: Remove unnecessary let
   UnnecessaryParentheses:
     active: false  # Allow extra parentheses for clarity
-  UntilInsteadOfRangeTo:
+  RangeUntilInsteadOfRangeTo:
     active: true  # STRICT: Prefer until
-  UnusedImports:
+  UnusedImport:
     active: true
   UnusedParameter:
     active: true  # STRICT: Remove unused parameters
     allowedNames: 'ignored|expected|serialVersionUID'
   UnusedPrivateClass:
     active: true
-  UnusedPrivateMember:
+  UnusedPrivateFunction:
+    active: true  # STRICT: Remove unused private members
+    allowedNames: '(_|ignored|expected|serialVersionUID)'
+  UnusedVariable:
     active: true  # STRICT: Remove unused private members
     allowedNames: '(_|ignored|expected|serialVersionUID)'
   UnusedPrivateProperty:
     active: true  # STRICT: Remove unused private properties
     allowedNames: '_|ignored|expected|serialVersionUID'
-  UseAnyOrNoneInsteadOfFind:
-    active: true  # STRICT: Use any/none instead of find
   UseArrayLiteralsInAnnotations:
     active: true  # STRICT: Use array literals
-  UseCheckNotNull:
-    active: true  # STRICT: Use checkNotNull
-  UseCheckOrError:
-    active: true  # STRICT: Use check or error
   UseDataClass:
     active: true  # STRICT: Suggest data classes
     allowVars: false
-  UseEmptyCounterpart:
-    active: true  # STRICT: Use isEmpty()/isNotEmpty()
-  UseIfEmptyOrIfBlank:
-    active: true  # STRICT: Use ifEmpty/ifBlank
   UseIfInsteadOfWhen:
     active: false  # Allow when with 2 branches
-  UseIsNullOrEmpty:
-    active: true  # STRICT: Use isNullOrEmpty()
-  UseOrEmpty:
-    active: true  # STRICT: Use orEmpty()
-  UseRequire:
-    active: true  # STRICT: Use require for preconditions
-  UseRequireNotNull:
-    active: true  # STRICT: Use requireNotNull
-  UseSumOfInsteadOfFlatMapSize:
-    active: true  # STRICT: Simplify sumOf usage
-  UselessCallOnNotNull:
-    active: true
   UtilityClassWithPublicConstructor:
     active: true  # STRICT: Utility classes should have private constructors
   VarCouldBeVal:
@@ -619,9 +610,10 @@ style:
     active: true  # STRICT: No wildcard imports
     excludeImports: []
 
-formatting:
+ktlint:
   active: true
-  android: false
+  code_style: 'ktlint_official'
+  indentStyle: 'tab'  # Match .editorconfig
   autoCorrect: true
   AnnotationOnSeparateLine:
     active: false
@@ -635,13 +627,15 @@ formatting:
     active: false
   ClassName:
     active: true
+  ClassSignature:
+    active: true
+    # Same as ktlint for ktlint_official. The default 'unset' of detekt asks for the opposite layout.
+    forceMultilineWhenParameterCountGreaterOrEqualThan: '1'
   CommentSpacing:
     active: true
   CommentWrapping:
     active: false
   ContextReceiverMapping:
-    active: false
-  DiscouragedCommentLocation:
     active: false
   EnumEntryNameCase:
     active: true
@@ -686,8 +680,6 @@ formatting:
   MultiLineIfElse:
     active: false
   MultilineExpressionWrapping:
-    active: false
-  MultilineLoopExpression:
     active: false
   NoBlankLineBeforeRbrace:
     active: false

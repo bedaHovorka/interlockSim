@@ -284,13 +284,22 @@ open class MultiTrainLoop(
 		val lastDenial: Denial?
 			get() =
 				when {
-					kind == EntryFailureKind.UNKNOWN_IN_OUT ->
+					kind == EntryFailureKind.UNKNOWN_IN_OUT -> {
 						// Which of the two names is unknown is not recorded, so no conflictAt element is named.
 						Denial.Plain(DenialCode.UNRESOLVED_ENDPOINT, "Unknown route endpoint: $inName or $outName")
-					lastResult != null -> lastResult.toDenial(inName, outName)
-					kind == EntryFailureKind.NO_ROUTE ->
+					}
+
+					lastResult != null -> {
+						lastResult.toDenial(inName, outName)
+					}
+
+					kind == EntryFailureKind.NO_ROUTE -> {
 						Denial.Plain(DenialCode.NO_ROUTE_EXISTS, "No path exists: $inName → $outName")
-					else -> null
+					}
+
+					else -> {
+						null
+					}
 				}
 	}
 
@@ -423,10 +432,12 @@ open class MultiTrainLoop(
 		context.onBlockEvent { event ->
 			when (event) {
 				is BlockEvent.BlockReleased -> onReleaseSignal(event.trainId)
+
 				// Issue #1271: a block a train stands on without a registry entry (the #893 shape)
 				// becomes FREE with no BlockReleased; its leave() announces it. For an owned block
 				// the BlockReleased of the same Tail step follows, and the two wakes coalesce.
 				is BlockEvent.OccupancyCleared -> onReleaseSignal(null)
+
 				else -> Unit
 			}
 		}
@@ -633,7 +644,11 @@ open class MultiTrainLoop(
 				logger.info { "MultiTrainLoop: starting ${train.name}" }
 				Process.activate(train)
 			}
-			EntryAttemptOutcome.Retry -> if (train !in waitingTrains) startRefusedEntryWait(train, entry)
+
+			EntryAttemptOutcome.Retry -> {
+				if (train !in waitingTrains) startRefusedEntryWait(train, entry)
+			}
+
 			is EntryAttemptOutcome.Failed -> {
 				endRefusedEntryWait(train)
 				retireRefusedTrain(train, outcome.failure)
@@ -856,18 +871,33 @@ open class MultiTrainLoop(
 					}
 					return EntryAttemptOutcome.Reserved
 				}
+
 				is PathReservationService.ReservationResult.NoPathExists,
 				// Issue #1464: an over-budget search is permanent too, counted as no route.
-				is PathReservationService.ReservationResult.RouteSearchInconclusive -> EntryFailureKind.NO_ROUTE
-				is PathReservationService.ReservationResult.GeometricallyImpossible ->
+				is PathReservationService.ReservationResult.RouteSearchInconclusive -> {
+					EntryFailureKind.NO_ROUTE
+				}
+
+				is PathReservationService.ReservationResult.GeometricallyImpossible -> {
 					EntryFailureKind.GEOMETRICALLY_IMPOSSIBLE
-				else -> null
+				}
+
+				else -> {
+					null
+				}
 			}
 		return when {
-			permanentKind != null -> failedEntry(train, entry.spec, permanentKind, attempt, result)
-			attempt >= maxEntryAttempts ->
+			permanentKind != null -> {
+				failedEntry(train, entry.spec, permanentKind, attempt, result)
+			}
+
+			attempt >= maxEntryAttempts -> {
 				failedEntry(train, entry.spec, EntryFailureKind.ATTEMPTS_EXHAUSTED, attempt, result)
-			else -> EntryAttemptOutcome.Retry
+			}
+
+			else -> {
+				EntryAttemptOutcome.Retry
+			}
 		}
 	}
 
@@ -951,26 +981,33 @@ open class MultiTrainLoop(
 		result: PathReservationService.ReservationResult
 	) {
 		when (result) {
-			is PathReservationService.ReservationResult.Success -> Unit
+			is PathReservationService.ReservationResult.Success -> {
+				// A success is no failure to log.
+			}
+
 			is PathReservationService.ReservationResult.NoPathExists -> {
 				logger.warn { "MultiTrainLoop: no path ${inIo.name} -> ${outIo.name} for ${train.name}" }
 			}
+
 			is PathReservationService.ReservationResult.RouteSearchInconclusive -> {
 				logger.warn {
 					"MultiTrainLoop: route search inconclusive ${inIo.name} -> ${outIo.name} for ${train.name}"
 				}
 			}
+
 			is PathReservationService.ReservationResult.AllPathsBlocked -> {
 				logger.debug {
 					"MultiTrainLoop: all paths blocked for ${train.name}, will retry"
 				}
 			}
+
 			is PathReservationService.ReservationResult.Conflict -> {
 				logger.warn {
 					"MultiTrainLoop: conflict for ${train.name} on " +
 						"${result.conflictingBlock.name ?: "unnamed"} owned by ${result.existingOwner}"
 				}
 			}
+
 			is PathReservationService.ReservationResult.NonContiguousStart -> {
 				// Issue #893: not expected here -- this call reserves from the train's own
 				// entry InOut while it still has no footprint, so the check passes
@@ -979,6 +1016,7 @@ open class MultiTrainLoop(
 					"MultiTrainLoop: non-contiguous origin for ${train.name}: ${result.reason}"
 				}
 			}
+
 			is PathReservationService.ReservationResult.GeometricallyImpossible -> {
 				// Issue #903: a permanent impossibility, not ordinary contention (classes: see
 				// ReservationResult.GeometricallyImpossible; the non-oriented endpoint classes cannot
@@ -988,6 +1026,7 @@ open class MultiTrainLoop(
 					"MultiTrainLoop: geometrically impossible route for ${train.name}: ${result.reason}"
 				}
 			}
+
 			is PathReservationService.ReservationResult.DivergesFromHeldRoute -> {
 				// Issue #1066: not expected here -- the train has no stored route yet, so
 				// nothing can diverge. Logged at WARN; the attempt counts toward maxEntryAttempts.
@@ -995,6 +1034,7 @@ open class MultiTrainLoop(
 					"MultiTrainLoop: route diverges from the held route for ${train.name}: ${result.reason}"
 				}
 			}
+
 			is PathReservationService.ReservationResult.PreconditionChanged -> {
 				// Issue #1465: not expected here -- this loop passes no precondition.
 				logger.warn { "MultiTrainLoop: precondition changed for ${train.name}: ${result.reason}" }

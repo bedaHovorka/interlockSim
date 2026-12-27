@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.fastsim
 
 import assertk.assertThat
+import assertk.assertions.contains
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
@@ -60,20 +61,20 @@ class RunSimPersistsFailedRunTest {
 		const val NO_GRACE_EXPIRY_SECONDS = 1.0e9
 	}
 
-	private var previousLogLevel: Level = KotlinLoggingConfiguration.logLevel
+	private var previousLogLevel: Level = KotlinLoggingConfiguration.direct.logLevel
 	private val createdPaths = mutableListOf<String>()
 
 	@BeforeTest
 	fun setUp() {
-		previousLogLevel = KotlinLoggingConfiguration.logLevel
-		KotlinLoggingConfiguration.logLevel = Level.WARN
+		previousLogLevel = KotlinLoggingConfiguration.direct.logLevel
+		KotlinLoggingConfiguration.direct.logLevel = Level.WARN
 		startKoin { modules(coreModule) }
 	}
 
 	@AfterTest
 	fun tearDown() {
 		stopKoin()
-		KotlinLoggingConfiguration.logLevel = previousLogLevel
+		KotlinLoggingConfiguration.direct.logLevel = previousLogLevel
 		createdPaths.reversed().forEach { deleteFile(it) }
 		createdPaths.clear()
 	}
@@ -159,7 +160,9 @@ class RunSimPersistsFailedRunTest {
 				clock = { fakeNanos.value },
 				ticker = {
 					delay(1L)
-					if (stuck.stalled) fakeNanos.addAndGet(STEP_NANOS)
+					if (stuck.stalled) {
+						val _ = fakeNanos.addAndGet(STEP_NANOS)
+					}
 				}
 			)
 
@@ -199,6 +202,8 @@ class RunSimPersistsFailedRunTest {
 		createdPaths += listOf("$root/no_dispatcher", path)
 		assertThat(field(path, "endCause"), name = "end cause").isEqualTo(RunRecordJsonWriter.END_ENGINE_STALLED)
 		assertThat(field(path, "example"), name = "example").isEqualTo("sim-$FILE_NAME")
+		// Issue #1823: a native run has no Java runtime.
+		assertThat(readTextFile(path)).contains("\"javaRuntimeVersion\": null")
 		assertThat(exits, name = "process exits").isEqualTo(listOf(ENGINE_STALLED_EXIT_CODE))
 	}
 

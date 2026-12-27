@@ -139,11 +139,21 @@ class ExcludedAutomaticsRecord(
 		for (event in events) {
 			val ok =
 				when (val predecessor = event.predecessor) {
-					null -> false
-					is Predecessor.Command -> predecessor in commands
-					is Predecessor.Event -> predecessor.id < event.id && predecessor.id in chained
-					is Predecessor.Both ->
+					null -> {
+						false
+					}
+
+					is Predecessor.Command -> {
+						predecessor in commands
+					}
+
+					is Predecessor.Event -> {
+						predecessor.id < event.id && predecessor.id in chained
+					}
+
+					is Predecessor.Both -> {
 						predecessor.command in commands && predecessor.event.id < event.id && predecessor.event.id in chained
+					}
 				}
 			if (ok) chained += event.id else violations += "$event has no chained predecessor"
 		}
@@ -322,8 +332,10 @@ class ExcludedAutomaticsRecorder(
 
 	private fun onAnimationBlockEvent(event: AnimBlockEvent) {
 		when (event) {
-			is AnimBlockEvent.OccupancyCleared ->
+			is AnimBlockEvent.OccupancyCleared -> {
 				hook(sectionOf(BlockIdentity.stableBlockId(event.block))?.let(Hook::Passage))
+			}
+
 			is AnimBlockEvent.OccupancySet -> {
 				val signal =
 					when (val separator = event.entrySeparator) {
@@ -421,6 +433,7 @@ class ExcludedAutomaticsRecorder(
 					)
 					iterator.remove()
 				}
+
 				now > time -> {
 					unchained += "$time: signal $signal dropped to STOP in a train process; no train passed it and " +
 						"nothing was released"
@@ -491,16 +504,21 @@ class ExcludedAutomaticsRecorder(
 		for (change in changes.filterIsInstance<Change.SectionFreed>()) {
 			val grant = grants.remove(change.train to change.section)
 			when {
-				Hook.Passage(change.section) in hooks ->
+				Hook.Passage(change.section) in hooks -> {
 					releases[change.train] =
 						add(ExcludedRow.E1, change.train, change.section, grant, "tail of ${change.train} left ${change.section}")
+				}
+
 				change.train in exited -> {
 					if (change.section !in entered[change.train].orEmpty()) {
 						e2OutsideRoute += "${time()}: ${change.train} freed ${change.section} at its exit, never stood on it"
 					}
 					releases[change.train] = add(ExcludedRow.E2, change.train, change.section, grant)
 				}
-				else -> unchained += "${time()}: $change in a train process, no passage and no exit"
+
+				else -> {
+					unchained += "${time()}: $change in a train process, no passage and no exit"
+				}
 			}
 		}
 		lastRelease.putAll(releases)
@@ -530,7 +548,7 @@ class ExcludedAutomaticsRecorder(
 			// §1b.3: only the release by the train the signal was cleared for explains the drop.
 			val release = change.owner?.let { releases[it] }
 			when {
-				passed != null ->
+				passed != null -> {
 					add(
 						ExcludedRow.E3,
 						passed.train,
@@ -538,8 +556,15 @@ class ExcludedAutomaticsRecorder(
 						passed.section?.let { grants[passed.train to it] },
 						"${passed.train} passed ${change.signal}"
 					)
-				release != null -> add(ExcludedRow.E3, release.train, change.signal, Predecessor.Event(release.id))
-				else -> pendingStops += change.signal to time()
+				}
+
+				release != null -> {
+					add(ExcludedRow.E3, release.train, change.signal, Predecessor.Event(release.id))
+				}
+
+				else -> {
+					pendingStops += change.signal to time()
+				}
 			}
 		}
 		// A signal cleared in a train process goes with the entry probe that set its route.
@@ -577,12 +602,20 @@ class ExcludedAutomaticsRecorder(
 		}
 		for (change in changes) {
 			when {
-				change is Change.SectionTaken && reservation && change.train == train ->
+				change is Change.SectionTaken && reservation && change.train == train -> {
 					grants[change.train to change.section] = ref
-				change is Change.ClaimTaken && reservation && change.train == train -> Unit
-				change is Change.SignalCleared && reservation -> Unit
-				change is Change.SectionFreed && release -> grants.remove(change.train to change.section)
-				change is Change.ClaimDropped && release -> Unit
+				}
+
+				change is Change.ClaimTaken && reservation && change.train == train -> {}
+
+				change is Change.SignalCleared && reservation -> {}
+
+				change is Change.SectionFreed && release -> {
+					grants.remove(change.train to change.section)
+				}
+
+				change is Change.ClaimDropped && release -> {}
+
 				change is Change.ClaimDropped && reservation && change.train != train -> {
 					val earlier = lastRelease[change.train]
 					if (earlier != null) {
@@ -591,8 +624,14 @@ class ExcludedAutomaticsRecorder(
 						unchained += "${time()}: E5 $change inside the commit of $command, no earlier release of ${change.train}"
 					}
 				}
-				change is Change.SignalStopped && (release || reservation) -> add(ExcludedRow.E3, train, change.signal, ref)
-				else -> unchained += "${time()}: $change inside the commit of $command"
+
+				change is Change.SignalStopped && (release || reservation) -> {
+					add(ExcludedRow.E3, train, change.signal, ref)
+				}
+
+				else -> {
+					unchained += "${time()}: $change inside the commit of $command"
+				}
 			}
 		}
 	}

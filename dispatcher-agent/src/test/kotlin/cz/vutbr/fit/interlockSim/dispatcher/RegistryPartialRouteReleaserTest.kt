@@ -801,10 +801,12 @@ class RegistryPartialRouteReleaserTest : DispatcherKoinTestBase() {
 							cancelPathSetupOf(block)
 							error("simulated unregister failure")
 						}
+
 						UnregisterFailure.REFUSES -> {
 							cancelPathSetupOf(block)
 							false
 						}
+
 						UnregisterFailure.THROWS_AFTER_UNREGISTERING -> {
 							real.releaseBlock(trainId, block)
 							error("simulated failure after unregistering")

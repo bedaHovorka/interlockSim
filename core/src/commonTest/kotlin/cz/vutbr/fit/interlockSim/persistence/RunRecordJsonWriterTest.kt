@@ -616,7 +616,7 @@ class RunRecordJsonWriterTest {
 	fun `the schema version is a number the store accepts`() {
 		// The number itself is pinned in one place, DispatcherRunSnapshotTest; RunRecordJsonReadBackTest holds
 		// this writer's version to DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION (Issue #1485 renumbering recipe).
-		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(55)
+		assertThat(JsonPrimitive(RunRecordJsonWriter.SCHEMA_VERSION).int).isEqualTo(56)
 	}
 
 	@Test
@@ -725,6 +725,30 @@ class RunRecordJsonWriterTest {
 		assertThat(json.getValue("capturedFatalSimExceptionCount").jsonPrimitive.long, name = "count").isEqualTo(1L)
 		assertThat(json.getValue("capturedFatalSimExceptionFirstMessage").jsonPrimitive.content, name = "first")
 			.isEqualTo("X[FATAL]: y")
+	}
+
+	@Test
+	fun `a run without a JVM writes the Java runtime version as null - Issue 1823`() {
+		val stalled = StalledRun("native-run-1", null, simTime = 42.0, stallSnapshot(), capacityShownToDispatcher = null)
+
+		listOf(RunRecordJsonWriter.snapshotJson(run()), RunRecordJsonWriter.engineStalledJson(stalled)).forEach { text ->
+			val json = parse(text)
+			assertThat(json.containsKey("javaRuntimeVersion"), name = "key javaRuntimeVersion").isTrue()
+			assertThat(json.getValue("javaRuntimeVersion"), name = "native value").isEqualTo(JsonNull)
+		}
+	}
+
+	@Test
+	fun `a JVM run writes its Java runtime version at a normal end and at an engine stall - Issue 1823`() {
+		val version = "25.0.5.1+2-LTS"
+		val stalled =
+			StalledRun("sim-run-1", "sim-vyhybna.xml", simTime = 42.0, stallSnapshot(), capacityShownToDispatcher = null)
+				.copy(javaRuntimeVersion = version)
+		val ended = run().copy(javaRuntimeVersion = version)
+
+		listOf(RunRecordJsonWriter.snapshotJson(ended), RunRecordJsonWriter.engineStalledJson(stalled)).forEach { text ->
+			assertThat(parse(text).getValue("javaRuntimeVersion").jsonPrimitive.content).isEqualTo(version)
+		}
 	}
 
 	private fun stallSnapshot(): MetricsSnapshot =

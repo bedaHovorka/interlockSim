@@ -351,30 +351,49 @@ private const val SYNC_LOG_PREFIX = "wireSynchronousDispatcher"
 fun ShuntingLoop.applyInlineCommit(commit: CommandCommit) {
 	val command = commit.command
 	when (val result = commit.result) {
-		is CommitResult.RouteRequested ->
+		is CommitResult.RouteRequested -> {
 			when (command) {
-				is LowLevelCommand.SetRoute -> routeRequested(command, result.result)
+				is LowLevelCommand.SetRoute -> {
+					routeRequested(command, result.result)
+				}
+
 				is LowLevelCommand.RequestTrainRoute -> {
 					logRequestRouteResult(SYNC_LOG_PREFIX, command.train, command.fromName, command.toName, result.result)
 					announceRouteRequest(command.train, result.result)
 				}
-				else -> Unit
+
+				else -> {}
 			}
-		is CommitResult.RouteReleased ->
+		}
+
+		is CommitResult.RouteReleased -> {
 			if (command is LowLevelCommand.ReleaseTrainRoutes) logRouteRelease(SYNC_LOG_PREFIX, command.train, result.release)
-		CommitResult.NoTrainLifecyclePort ->
+		}
+
+		CommitResult.NoTrainLifecyclePort -> {
 			if (command is LowLevelCommand.Hold) {
 				logger.warn {
 					"$SYNC_LOG_PREFIX: no train-lifecycle port wired; hold ignored " +
 						"(trainId=${command.train}, release=${command.release})"
 				}
 			}
-		is CommitResult.Refused -> logger.debug { "$SYNC_LOG_PREFIX: $command refused: ${result.denial.detail}" }
-		is CommitResult.NotCarried ->
+		}
+
+		is CommitResult.Refused -> {
+			logger.debug { "$SYNC_LOG_PREFIX: $command refused: ${result.denial.detail}" }
+		}
+
+		is CommitResult.NotCarried -> {
 			logger.debug { "$SYNC_LOG_PREFIX: $command not carried: ${result.denial.detail}" }
-		is CommitResult.EmergencyStopped ->
+		}
+
+		is CommitResult.EmergencyStopped -> {
 			logger.debug { "$SYNC_LOG_PREFIX: $command stopped ${result.signal}: ${result.releaseDenial.detail}" }
-		CommitResult.Admitted, CommitResult.Done, CommitResult.Held -> Unit
+		}
+
+		CommitResult.Admitted, CommitResult.Done, CommitResult.Held -> {
+			// Carried commands need no log line.
+		}
 	}
 }
 
@@ -388,7 +407,10 @@ private fun ShuntingLoop.routeRequested(
 		return
 	}
 	when (result) {
-		is RouteRequestResult.Reserved -> incrementBlockTransition(command.train)
+		is RouteRequestResult.Reserved -> {
+			incrementBlockTransition(command.train)
+		}
+
 		else -> {
 			// Blocked/conflict outcomes are routine "wait and retry next tick" contention.
 			// UnknownTrain is not: it is a dispatcher defect (the port already warned), Issue #1459.

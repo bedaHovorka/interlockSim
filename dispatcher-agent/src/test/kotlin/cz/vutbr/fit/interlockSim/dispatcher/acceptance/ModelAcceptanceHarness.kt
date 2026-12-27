@@ -189,12 +189,19 @@ class ModelAcceptanceHarness(
 			val sets =
 				when (item) {
 					// A tool with fewer target states than trials is not applicable on the station: no set runs.
-					TrialItem.L1 ->
+					TrialItem.L1 -> {
 						run.applicableTools(cell.station).map { tool ->
 							tool to corpus.filter { it.targetTool == tool }.take(run.trialsPerTool)
 						}
-					TrialItem.L2 -> listOf(ALL_TOOLS to l2Entries(corpus, run.trialsPerTool))
-					TrialItem.L3 -> listOf(ALL_TOOLS to spread(l3Eligible(corpus, cycles), run.l3Cycles))
+					}
+
+					TrialItem.L2 -> {
+						listOf(ALL_TOOLS to l2Entries(corpus, run.trialsPerTool))
+					}
+
+					TrialItem.L3 -> {
+						listOf(ALL_TOOLS to spread(l3Eligible(corpus, cycles), run.l3Cycles))
+					}
 				}
 			sets.forEach { (tool, entries) -> trialSet(cell, item, network, tool, entries, hashes) }
 		}
@@ -244,13 +251,20 @@ class ModelAcceptanceHarness(
 						writeRequests(cell, item.name, record.exchanges)
 						return@forEachIndexed
 					}
+
 					!record.messageMatches -> {
 						val actual = record.stepMessage?.let(V2TrialCorpus::sha256)
 						ledger.append(InfraEvent(id, InfraCause.MESSAGE_MISMATCH, "expected $expected, rebuilt $actual"))
 						record.stepMessage?.let { folderOf(cell.profile).resolve("mismatch-${id.replace('/', '_')}.txt").writeText(it) }
 					}
-					attempt.failureBeforeOutput != null -> ledger.append(InfraEvent(id, InfraCause.TRANSPORT, reason))
-					else -> ledger.append(InfraEvent(id, InfraCause.HARNESS_CRASH, reason))
+
+					attempt.failureBeforeOutput != null -> {
+						ledger.append(InfraEvent(id, InfraCause.TRANSPORT, reason))
+					}
+
+					else -> {
+						ledger.append(InfraEvent(id, InfraCause.HARNESS_CRASH, reason))
+					}
 				}
 			}
 		}
@@ -279,9 +293,14 @@ class ModelAcceptanceHarness(
 					}
 				val before = attempt.failureBeforeOutput
 				when {
-					before != null -> ledger.append(InfraEvent(id, InfraCause.TRANSPORT, before))
-					perfRun.failure != null && !attempt.answered ->
+					before != null -> {
+						ledger.append(InfraEvent(id, InfraCause.TRANSPORT, before))
+					}
+
+					perfRun.failure != null && !attempt.answered -> {
 						ledger.append(InfraEvent(id, InfraCause.HARNESS_CRASH, "run failure before model output: ${perfRun.failure}"))
+					}
+
 					else -> {
 						file.writeText(json.encodeToString(PerfRun.serializer(), perfRun))
 						break

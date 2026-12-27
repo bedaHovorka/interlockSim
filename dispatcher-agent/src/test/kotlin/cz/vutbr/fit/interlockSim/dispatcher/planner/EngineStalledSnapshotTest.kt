@@ -14,6 +14,7 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isNull
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
+import cz.vutbr.fit.interlockSim.dispatcher.sweep.abortedSnapshot
 import org.junit.jupiter.api.Test
 
 /**
@@ -46,6 +47,18 @@ class EngineStalledSnapshotTest {
 		assertThat(snapshot.actionsByAuthor[ActionAuthor.WATCHDOG.name]).isEqualTo(1L)
 		assertThat(snapshot.countedAutomatics).isEqualTo(mapOf(CountedAutomatic.WATCHDOG_STOP.name to 1L))
 		assertThat(snapshot.latencyP50Ms, name = "a figure the stalled run never reported").isNull()
+		assertThat(snapshot.javaRuntimeVersion, name = "the running JVM").isEqualTo(RUNTIME_VERSION)
+	}
+
+	/** Issue #1823: a stopped child reported nothing, so the sweep driver records no JVM; the recorder names its own. */
+	@Test
+	fun `a finished run names its JVM and the snapshot of a stopped child does not`() {
+		val recorder = DefaultDispatcherRunRecorder(runId = "run-9", arm = DispatcherArm.RULE_BASED, params = params)
+
+		assertThat(recorder.finish(RunEndCause.NATURAL_COMPLETION).javaRuntimeVersion).isEqualTo(RUNTIME_VERSION)
+		assertThat(
+			abortedSnapshot("run-10", DispatcherArm.RULE_BASED, params, RunEndCause.TIMEOUT_ABORT).javaRuntimeVersion
+		).isNull()
 	}
 
 	@Test
@@ -59,5 +72,6 @@ class EngineStalledSnapshotTest {
 
 	private companion object {
 		const val STALLED_AT = 42.0
+		val RUNTIME_VERSION: String = System.getProperty("java.runtime.version")
 	}
 }

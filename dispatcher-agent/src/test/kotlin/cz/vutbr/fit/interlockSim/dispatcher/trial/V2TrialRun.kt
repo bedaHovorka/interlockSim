@@ -26,6 +26,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
 import cz.vutbr.fit.interlockSim.dispatcher.EmergencyPoster
+import cz.vutbr.fit.interlockSim.dispatcher.ResettingServerSocketFactory
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DefaultAgentService
 import cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory
@@ -158,7 +159,7 @@ class V2TrialRun(
 	samplingSeed: Long = DEFAULT_SAMPLING_SEED,
 	trafficSeed: Long = 0L
 ) : AutoCloseable {
-	private val server = MockWebServer()
+	private val server = MockWebServer().apply { serverSocketFactory = ResettingServerSocketFactory }
 
 	/**
 	 * The model calls run here, off the model server's threads: a call still in flight when the run ends (a live

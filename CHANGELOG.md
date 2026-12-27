@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+#### JDK 25, Kotlin 2.5 and Gradle 9.8 (Issue #1823)
+
+- The build, the tests, the CI and the Docker images use **JDK 25**. JDK 21 no longer builds the project.
+- Kotlin 2.5.0, Gradle 9.8.2, detekt 2, ktlint 2, JUnit 6, Koin 4, Koog 1.5.0 and the newest compatible libraries.
+- The run JSON (schema 56) records the Java version of the run in `javaRuntimeVersion`.
+- The Gradle console shows progress bars and only failed tests. `build/test-logs/<task>.log` lists every test.
+- Details: [docs/JDK25-MIGRATION.md](docs/JDK25-MIGRATION.md).
+
 ### Added
 
 #### fast-sim: `--debug` flag for runtime log output (Issue #437)

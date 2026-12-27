@@ -227,9 +227,12 @@ val TickOutcome.tickClass: TickClass
 			TickOutcome.LLM_ACTIONS, TickOutcome.LLM_NO_OP, TickOutcome.LLM_REPAIRED,
 			TickOutcome.LLM_SILENT_ALL_MOVING
 			-> TickClass.SUCCESS
+
 			TickOutcome.LLM_SILENT_NONACTIONABLE -> TickClass.NONACTIONABLE
+
 			// Issue #1484: a timed-out cycle stays degraded, though its emergency command was carried out.
 			TickOutcome.TIMEOUT_NOOP, TickOutcome.LLM_EXCEPTION, TickOutcome.TIMEOUT_WITH_EMERGENCY -> TickClass.DEGRADED
+
 			TickOutcome.LLM_ABANDONED, TickOutcome.RULE_FALLBACK -> TickClass.RUN_FAILURE
 		}
 
@@ -281,6 +284,8 @@ val TickOutcome.toActionAuthor: ActionAuthor
 			TickOutcome.LLM_SILENT_NONACTIONABLE, TickOutcome.LLM_SILENT_ALL_MOVING,
 			TickOutcome.TIMEOUT_WITH_EMERGENCY
 			-> ActionAuthor.LLM
+
 			TickOutcome.TIMEOUT_NOOP, TickOutcome.LLM_EXCEPTION -> ActionAuthor.TIMEOUT_NOOP
+
 			TickOutcome.LLM_ABANDONED, TickOutcome.RULE_FALLBACK -> ActionAuthor.RULE_FALLBACK
 		}

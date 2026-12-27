@@ -13,6 +13,7 @@ import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
+import cz.vutbr.fit.interlockSim.dispatcher.planner.currentJavaRuntimeVersion
 import cz.vutbr.fit.interlockSim.exceptions.EngineRetryBoundException
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
 import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopException
@@ -127,7 +128,8 @@ internal object SimRunPersistence {
 						latest = metrics.latestSnapshot(),
 						capacityShownToDispatcher = metrics.capacityShownToDispatcher(),
 						capturedFatalSimExceptionCount = fatal?.count,
-						capturedFatalSimExceptionFirstMessage = fatal?.firstMessage
+						capturedFatalSimExceptionFirstMessage = fatal?.firstMessage,
+						javaRuntimeVersion = currentJavaRuntimeVersion()
 					)
 				RunRecordJsonWriter
 					.writeEngineStalled(runsRootOf(config), run, LocalDateTime.now().format(TIMESTAMP))
@@ -170,7 +172,8 @@ internal object SimRunPersistence {
 				watchdogStop = (failure as? WatchdogStopException)?.stopCause,
 				capturedFatalSimExceptionCount = fatal?.count,
 				capturedFatalSimExceptionFirstMessage = fatal?.firstMessage,
-				endedEarly = failure != null || !record.endTimeReached
+				endedEarly = failure != null || !record.endTimeReached,
+				javaRuntimeVersion = currentJavaRuntimeVersion()
 			)
 		return run to runsRootOf(config)
 	}

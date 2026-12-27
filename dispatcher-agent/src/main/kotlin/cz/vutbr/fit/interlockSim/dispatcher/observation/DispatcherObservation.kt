@@ -6,9 +6,7 @@
  * Railway Interlocking Simulator
  *
  * Bedrich Hovorka
- */
-
-/**
+ *
  * Dispatcher observation model.
  *
  * The canonical push-based snapshot published each tick by

@@ -99,9 +99,15 @@ object CommandTranslator {
 		parentSeq: Long
 	): Outcome =
 		when (command) {
-			is HighLevelCommand.ApproveTrain -> one(LowLevelCommand.AdmitTrain(command.train, author, parentSeq))
-			is HighLevelCommand.NoOp -> Outcome.Commands(emptyList())
-			is HighLevelCommand.ReservePath ->
+			is HighLevelCommand.ApproveTrain -> {
+				one(LowLevelCommand.AdmitTrain(command.train, author, parentSeq))
+			}
+
+			is HighLevelCommand.NoOp -> {
+				Outcome.Commands(emptyList())
+			}
+
+			is HighLevelCommand.ReservePath -> {
 				NotEnteredOriginGuard.refusalOf(view, command.train, command.fromSemaphoreName)
 					?: one(
 						LowLevelCommand.SetRoute(
@@ -115,18 +121,36 @@ object CommandTranslator {
 							parentSeq = parentSeq
 						)
 					)
-			is HighLevelCommand.RequestRoute ->
+			}
+
+			is HighLevelCommand.RequestRoute -> {
 				NotEnteredOriginGuard.refusalOf(view, command.train, command.fromName)
 					?: one(
 						LowLevelCommand.RequestTrainRoute(command.train, command.fromName, command.toName, author, parentSeq)
 					)
-			is HighLevelCommand.CancelTrainRoutes -> one(LowLevelCommand.ReleaseTrainRoutes(command.train, author, parentSeq))
-			is HighLevelCommand.SetRoute ->
+			}
+
+			is HighLevelCommand.CancelTrainRoutes -> {
+				one(LowLevelCommand.ReleaseTrainRoutes(command.train, author, parentSeq))
+			}
+
+			is HighLevelCommand.SetRoute -> {
 				SetRouteTranslation(view, author, parentSeq).setRoute(command.train, command.target, command.via)
-			is HighLevelCommand.Reroute -> SetRouteTranslation(view, author, parentSeq).reroute(command)
-			is HighLevelCommand.CancelRoute -> RouteIdTranslation.cancel(view, command, author, parentSeq)
-			is HighLevelCommand.RenewRoute -> RouteIdTranslation.renew(view, command, author, parentSeq)
-			is HighLevelCommand.HoldTrain ->
+			}
+
+			is HighLevelCommand.Reroute -> {
+				SetRouteTranslation(view, author, parentSeq).reroute(command)
+			}
+
+			is HighLevelCommand.CancelRoute -> {
+				RouteIdTranslation.cancel(view, command, author, parentSeq)
+			}
+
+			is HighLevelCommand.RenewRoute -> {
+				RouteIdTranslation.renew(view, command, author, parentSeq)
+			}
+
+			is HighLevelCommand.HoldTrain -> {
 				HoldTranslation.refusalOf(view, command)?.let { Outcome.Refused(it) }
 					?: one(
 						LowLevelCommand.Hold(
@@ -136,7 +160,11 @@ object CommandTranslator {
 							parentSeq
 						)
 					)
-			is HighLevelCommand.ReleaseHold -> one(LowLevelCommand.ReleaseHold(command.train, author, parentSeq))
+			}
+
+			is HighLevelCommand.ReleaseHold -> {
+				one(LowLevelCommand.ReleaseHold(command.train, author, parentSeq))
+			}
 		}
 
 	private fun one(command: LowLevelCommand): Outcome = Outcome.Commands(listOf(command))

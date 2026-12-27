@@ -72,11 +72,15 @@ abstract class GridCanvasPopupMenu : JPopupMenu() {
 				state = State.NODECELL
 				reorganizeMenu(key, cell)
 			}
+
 			is TrackBlockPart -> {
 				state = State.TRACKLINE
 				reorganizeMenu(cell.getTrackBlock())
 			}
-			else -> error("Unknown cell type: $cell")
+
+			else -> {
+				error("Unknown cell type: $cell")
+			}
 		}
 	}
 

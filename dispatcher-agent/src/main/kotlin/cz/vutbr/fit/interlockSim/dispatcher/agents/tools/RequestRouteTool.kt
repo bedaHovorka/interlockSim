@@ -542,20 +542,32 @@ class RequestRouteTool(
 		val snapshot = perceptionPort?.snapshot() ?: SimulationSnapshot.EMPTY
 		val rule = RouteRequestAdmission.legalOriginsOf(snapshot, trainId, queued, inOutNames) ?: return null
 		return when (rule) {
-			is LegalOrigins.AtInOut -> queuedOriginError(trainId, fromEndpointName, rule)
-			is LegalOrigins.AtEntry ->
+			is LegalOrigins.AtInOut -> {
+				queuedOriginError(trainId, fromEndpointName, rule)
+			}
+
+			is LegalOrigins.AtEntry -> {
 				if (rule.accepts(fromEndpointName)) {
 					null
 				} else {
 					notYetEnteredOriginError(trainId, fromEndpointName, rule.entryInOut, rule.names.toList())
 				}
+			}
+
 			is LegalOrigins.AtSignal -> {
 				val entry = rule.entryInOut
 				when {
-					rule.accepts(fromEndpointName) -> null
-					entry != null && fromEndpointName != entry ->
+					rule.accepts(fromEndpointName) -> {
+						null
+					}
+
+					entry != null && fromEndpointName != entry -> {
 						notYetEnteredOriginError(trainId, fromEndpointName, entry, listOf(entry, rule.signal))
-					else -> standingAtSignalError(trainId, fromEndpointName, rule.signal)
+					}
+
+					else -> {
+						standingAtSignalError(trainId, fromEndpointName, rule.signal)
+					}
 				}
 			}
 		}

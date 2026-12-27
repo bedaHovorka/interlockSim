@@ -511,7 +511,9 @@ class SimulationControllerTest {
 		every { context.run(ofType<CoreSimulationController>()) } answers {
 			started.countDown()
 			// Ignores the interrupt until the test releases it: the run outlives the stop.
-			while (release.count > 0L) runCatching { release.await() }
+			while (release.count > 0L) {
+				val _ = runCatching { release.await() }
+			}
 		}
 		val states = CopyOnWriteArrayList<SimulationController.SimulationStatus>()
 		val controller = SimulationController(onStateChanged = { states += it })
@@ -542,7 +544,9 @@ class SimulationControllerTest {
 		// STOPPED callbacks, so a run that returned at once could leave no runner to read.
 		val release = CountDownLatch(1)
 		every { context.run(ofType<CoreSimulationController>()) } answers {
-			while (release.count > 0L) runCatching { release.await() }
+			while (release.count > 0L) {
+				val _ = runCatching { release.await() }
+			}
 			runReturned.countDown()
 		}
 		val stoppedEmissions = AtomicInteger()
@@ -571,7 +575,9 @@ class SimulationControllerTest {
 		val release = CountDownLatch(1)
 		every { context.run(ofType<CoreSimulationController>()) } answers {
 			started.countDown()
-			while (release.count > 0L) runCatching { release.await() }
+			while (release.count > 0L) {
+				val _ = runCatching { release.await() }
+			}
 		}
 		every { context2.run(ofType<CoreSimulationController>()) } answers { }
 		val controller = createController()

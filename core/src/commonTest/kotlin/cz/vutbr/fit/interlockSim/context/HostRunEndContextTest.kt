@@ -178,7 +178,7 @@ class HostRunEndContextTest : CommonKoinTestBase() {
 	fun `a graceful stop before a run writes nothing`() {
 		val context = contextWith()
 
-		runCatching { context.stop() }
+		val _ = runCatching { context.stop() }
 
 		assertThat(context.runEnd.value).isNull()
 	}
@@ -187,7 +187,7 @@ class HostRunEndContextTest : CommonKoinTestBase() {
 	fun `an errorStop before a run writes nothing`() {
 		val context = contextWith()
 
-		runCatching { context.errorStop(IllegalStateException("error stop injected by the test")) }
+		val _ = runCatching { context.errorStop(IllegalStateException("error stop injected by the test")) }
 
 		assertThat(context.runEnd.value).isNull()
 	}

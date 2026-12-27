@@ -73,7 +73,7 @@ class LlmReachabilityBoard {
 		val current = latest
 		latest =
 			when {
-				cause == SilentCycleCause.TRANSPORT ->
+				cause == SilentCycleCause.TRANSPORT -> {
 					if (current.unreachableSince != null) {
 						current
 					} else {
@@ -83,8 +83,15 @@ class LlmReachabilityBoard {
 							(current.outageStarts + simTime).takeLast(LlmReachability.MAX_KEPT_OUTAGE_STARTS)
 						)
 					}
-				gotReply && current.unreachableSince != null -> current.copy(unreachableSince = null)
-				else -> current
+				}
+
+				gotReply && current.unreachableSince != null -> {
+					current.copy(unreachableSince = null)
+				}
+
+				else -> {
+					current
+				}
 			}
 	}
 }

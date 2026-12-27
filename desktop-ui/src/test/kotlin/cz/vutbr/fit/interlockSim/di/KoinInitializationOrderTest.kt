@@ -58,7 +58,7 @@ class KoinInitializationOrderTest {
 	 */
 	@Test
 	fun `Main instance requires Koin initialization`() {
-		// Ensure Koin is NOT initialized - expect IllegalStateException (Koin 3.5.6)
+		// Ensure Koin is NOT initialized - expect IllegalStateException
 		assertFailsWith<IllegalStateException> {
 			// This should fail if Koin is not initialized
 			org.koin.java.KoinJavaComponent

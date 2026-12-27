@@ -19,7 +19,7 @@ import ai.koog.prompt.message.MessagePart
  *
  * ## Why
  *
- * Koog 1.1.1 *does* forward tool results to Ollama: `Prompt.toOllamaChatMessages` emits every
+ * Koog 1.5.0 *does* forward tool results to Ollama: `Prompt.toOllamaChatMessages` emits every
  * tool-result part as its own `OllamaChatMessageDTO(role = "tool", …)`, and
  * `KoogRealOllamaToolCallingTest.a rejected tool argument is corrected on a later call` proves
  * empirically that a real model reads such a result and corrects its next call from it. PR #891's
@@ -51,7 +51,7 @@ import ai.koog.prompt.message.MessagePart
  * does it keep the reasoning just after the last user query, where a user turn counts as a query unless its whole
  * content is one `<tool_response>…</tool_response>`. The request never sets `preserve_thinking`, so under the
  * template's default the earlier reasoning of a cycle would stay in both tool modes. It does not reach the template:
- * Koog 1.1.1 (`toOllamaChatMessages`) replaces the text of every reasoning part by a line break, so `thinking` of an
+ * Koog 1.5.0 (`toOllamaChatMessages`) replaces the text of every reasoning part by a line break, so `thinking` of an
  * earlier assistant message holds no text and the model never gets its earlier reasoning back, in either mode (known
  * limit, Goal 9C). With `preserve_thinking=false` both modes as built drop it: the inlined result is a user query
  * itself, and the native mode still sends Koog's empty user turn before its `role="tool"` message. The template reads

@@ -73,16 +73,26 @@ enum class FailedReservationKind {
 		fun of(result: RouteRequestResult): FailedReservationKind? =
 			when (result) {
 				is RouteRequestResult.Reserved -> null
+
 				is RouteRequestResult.NoRouteExists -> NO_ROUTE
+
 				// Issue #1464: an over-budget search is counted as no route, so the counts stay equal.
 				is RouteRequestResult.RouteSearchInconclusive -> NO_ROUTE
+
 				is RouteRequestResult.UnresolvedEndpoint -> UNRESOLVED_ENDPOINT
+
 				is RouteRequestResult.AllPathsBlocked -> ALL_PATHS_BLOCKED
+
 				is RouteRequestResult.Conflict -> CONFLICT
+
 				is RouteRequestResult.OriginNotContiguous -> ORIGIN_NOT_CONTIGUOUS
+
 				is RouteRequestResult.GeometricallyImpossible -> GEOMETRICALLY_IMPOSSIBLE
+
 				is RouteRequestResult.DivergesFromHeldRoute -> DIVERGES_FROM_HELD_ROUTE
+
 				is RouteRequestResult.UnknownTrain -> UNKNOWN_TRAIN
+
 				is RouteRequestResult.PreconditionChanged -> PRECONDITION_CHANGED
 			}
 

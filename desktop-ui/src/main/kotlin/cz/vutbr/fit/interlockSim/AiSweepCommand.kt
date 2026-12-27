@@ -96,7 +96,9 @@ data class AiSweepCommand(
 						index += 1
 					}
 
-					else -> throw AiSweepUsageException("Unknown option '$flag'")
+					else -> {
+						throw AiSweepUsageException("Unknown option '$flag'")
+					}
 				}
 			}
 

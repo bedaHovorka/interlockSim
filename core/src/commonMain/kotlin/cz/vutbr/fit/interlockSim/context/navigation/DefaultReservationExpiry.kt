@@ -240,8 +240,14 @@ internal class DefaultReservationExpiry(
 			val trainId = holding.trainId
 			val floor = expiryClocks.floor(trainId)
 			when {
-				expiryClocks.isFrozen(trainId) -> null
-				floor == null -> holding
+				expiryClocks.isFrozen(trainId) -> {
+					null
+				}
+
+				floor == null -> {
+					holding
+				}
+
 				else -> {
 					val sinceFloor = registry.simTimeNow() - floor
 					if (sinceFloor < ttlSimSeconds) {

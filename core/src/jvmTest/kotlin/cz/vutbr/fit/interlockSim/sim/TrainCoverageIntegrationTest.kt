@@ -92,7 +92,10 @@ class TrainCoverageIntegrationTest : KoinTestBase() {
 							val msg = event.newValue?.toString() ?: ""
 							if (msg.contains("ends")) endEvents.incrementAndGet()
 						}
-						ReportType.TRAIN_CONTINUOUS.name -> continuousEvents.incrementAndGet()
+
+						ReportType.TRAIN_CONTINUOUS.name -> {
+							continuousEvents.incrementAndGet()
+						}
 					}
 				}
 			)

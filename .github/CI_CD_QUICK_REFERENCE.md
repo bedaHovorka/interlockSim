@@ -9,7 +9,7 @@ Add these badges to your PR description or documentation to show build status:
 ### Main Build Status
 
 ```markdown
-[![Gradle Build](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-java21.yml/badge.svg)](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-java21.yml)
+[![Gradle Build](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-build.yml/badge.svg)](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-build.yml)
 ```
 
 ### SonarQube Analysis Status
@@ -21,15 +21,15 @@ Add these badges to your PR description or documentation to show build status:
 ### All Badges Together
 
 ```markdown
-[![Gradle Build](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-java21.yml/badge.svg)](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-java21.yml)
+[![Gradle Build](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-build.yml/badge.svg)](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-build.yml)
 [![SonarQube](https://github.com/bedaHovorka/interlockSim/actions/workflows/sonarqube.yml/badge.svg)](https://github.com/bedaHovorka/interlockSim/actions/workflows/sonarqube.yml)
 ```
 
 ## CI Workflow Overview
 
-### 1. Gradle Build (Java 21)
+### 1. Gradle Build
 
-**File:** `.github/workflows/gradle-java21.yml`
+**File:** `.github/workflows/gradle-build.yml`
 
 | Step | Duration | Description |
 |------|----------|-------------|
@@ -44,7 +44,9 @@ Add these badges to your PR description or documentation to show build status:
 
 **Artifacts:**
 - `interlockSim-jar-{sha}` - Uber JAR (90-day retention)
-- `test-results-{sha}` - JUnit XML for core, core-test, dispatcher-agent and desktop-ui, module prefix preserved (30-day retention)
+- `test-results-{sha}` - JUnit XML and test logs (`build/test-logs/`) for core, core-test, dispatcher-agent and desktop-ui, module prefix preserved (30-day retention)
+- `test-logs-core-native-{sha}` - Test log of `:core:linuxX64Test`, which has no JUnit XML (30-day retention)
+- `test-results-fast-sim-native-{sha}` - JUnit XML and test log of `:fast-sim:linuxX64Test` (30-day retention)
 - `sonar-inputs-{sha}` - Compiled classes, test results, JaCoCo XML for SonarQube Analysis (7-day retention)
 
 **Triggers:** Push to any branch

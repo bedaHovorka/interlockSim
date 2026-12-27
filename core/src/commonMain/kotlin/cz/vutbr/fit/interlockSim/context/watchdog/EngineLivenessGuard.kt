@@ -87,6 +87,7 @@ class EngineLivenessGuard private constructor(
 				}
 				cancelRun()
 			}
+
 			EngineLivenessWatchdog.Verdict.GRACE_EXPIRED -> {
 				// The run may have returned since the check: then neither the minimal JSON nor the exit.
 				if (closed) return verdict
@@ -100,7 +101,10 @@ class EngineLivenessGuard private constructor(
 					.onFailure { logger.error(it) { "The minimal run record of the stalled run was not written" } }
 				if (!closed) exitAction?.invoke(ENGINE_STALLED_EXIT_CODE)
 			}
-			EngineLivenessWatchdog.Verdict.RUNNING -> Unit
+
+			EngineLivenessWatchdog.Verdict.RUNNING -> {
+				// A running engine needs no action.
+			}
 		}
 		return verdict
 	}

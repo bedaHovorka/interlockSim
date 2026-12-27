@@ -103,20 +103,35 @@ class Sp2c21MetricsRecorder(
 		 */
 		fun normaliseDecision(decision: HighLevelCommand): String =
 			when (decision) {
-				is HighLevelCommand.ApproveTrain -> "ApproveTrain|${decision.train}||"
-				is HighLevelCommand.ReservePath ->
+				is HighLevelCommand.ApproveTrain -> {
+					"ApproveTrain|${decision.train}||"
+				}
+
+				is HighLevelCommand.ReservePath -> {
 					"ReservePath|${decision.train}|${decision.fromSemaphoreName}|${decision.toTargetName}"
-				is HighLevelCommand.NoOp -> "NoAction|||"
-				is HighLevelCommand.CancelTrainRoutes -> "ReleaseRoute|${decision.train}||"
-				is HighLevelCommand.RequestRoute ->
+				}
+
+				is HighLevelCommand.NoOp -> {
+					"NoAction|||"
+				}
+
+				is HighLevelCommand.CancelTrainRoutes -> {
+					"ReleaseRoute|${decision.train}||"
+				}
+
+				is HighLevelCommand.RequestRoute -> {
 					"RequestRoute|${decision.train}|${decision.fromName}|${decision.toName}"
+				}
+
 				// A V2 command: its recorded kind and train (no producer reaches this recorder yet).
 				is HighLevelCommand.SetRoute,
 				is HighLevelCommand.Reroute,
 				is HighLevelCommand.CancelRoute,
 				is HighLevelCommand.RenewRoute,
 				is HighLevelCommand.HoldTrain,
-				is HighLevelCommand.ReleaseHold -> "${decision.recordedKind()}|${decision.extractTrainId()}||"
+				is HighLevelCommand.ReleaseHold -> {
+					"${decision.recordedKind()}|${decision.extractTrainId()}||"
+				}
 			}
 	}
 
@@ -392,7 +407,10 @@ class Sp2c21MetricsRecorder(
 
 			val verdict =
 				when {
-					llmSet == oracleSet -> OracleVerdict.AGREES
+					llmSet == oracleSet -> {
+						OracleVerdict.AGREES
+					}
+
 					else -> {
 						// Check if divergence is unsafe: did any action that's in LLM but not oracle fail?
 						// (We don't yet have apply-time outcome for this tick — that arrives later on the

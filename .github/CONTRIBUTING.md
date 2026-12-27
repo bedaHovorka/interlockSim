@@ -16,7 +16,7 @@ Thank you for your interest in contributing to InterlockSim! This guide will hel
 
 ### Prerequisites
 
-- **Java 21 LTS** or later
+- **Java 25 LTS**
 - **Gradle** (wrapper included)
 - **Git**
 - **Docker** (optional, for containerized builds)
@@ -136,9 +136,9 @@ After running tests, review the JaCoCo coverage report:
 
 Our CI/CD pipeline includes two main workflows:
 
-#### 1. Gradle Build (Java 21)
+#### 1. Gradle Build
 
-**File:** `.github/workflows/gradle-java21.yml`
+**File:** `.github/workflows/gradle-build.yml`
 
 **Triggers:** Push to any branch
 
@@ -182,7 +182,8 @@ Time in the runner queue is not included.
 
 **Artifacts Produced:**
 - `interlockSim-jar-{sha}` - Compiled JAR (90 days)
-- `test-results-{sha}` - Test results XML (30 days)
+- `test-results-{sha}` - Test results XML and test logs (30 days)
+- `test-logs-core-native-{sha}`, `test-results-fast-sim-native-{sha}` - Results of the native tests (30 days)
 - `sonar-inputs-{sha}` - Compiled classes, test results, JaCoCo XML for SonarQube Analysis to reuse (7 days)
 
 #### 2. SonarQube Analysis
@@ -287,7 +288,7 @@ The project uses a **dual-level approach** for Kotlin code quality:
 - Configuration: `detekt-strict.yml`
 - Strict rules (enforces `val`, immutability, Kotlin idioms)
 - Place code in: `src/main/kotlin/cz/vutbr/fit/interlockSim/new/`
-- Run: `./gradlew detektStrict`
+- Run: `./gradlew :fast-sim:detekt` (the only module on this file today)
 
 **Code Formatting:**
 ```bash

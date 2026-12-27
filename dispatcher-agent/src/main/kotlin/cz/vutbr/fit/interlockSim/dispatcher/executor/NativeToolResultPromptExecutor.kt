@@ -15,7 +15,7 @@ import ai.koog.prompt.message.MessagePart
 
 /**
  * The transport of `ToolMode.NATIVE_TOOL_RESULTS` (Issue #1638, SP11.7): each [MessagePart.Tool.Result] stays a tool
- * result, so Koog 1.1.1 sends it as its own Ollama `role=tool` message, and its output is replaced by the text the
+ * result, so Koog 1.5.0 sends it as its own Ollama `role=tool` message, and its output is replaced by the text the
  * inlined transport writes ([renderedToolResult]: the tool's name, whether it failed, the output). The `role=tool`
  * message has no field for the name or the error flag, so nothing the inlined text carries is lost.
  *

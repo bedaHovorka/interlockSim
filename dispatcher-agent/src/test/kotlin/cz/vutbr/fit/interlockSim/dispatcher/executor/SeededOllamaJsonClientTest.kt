@@ -62,7 +62,7 @@ private class RecordingDispatcher : CoroutineDispatcher() {
  *
  * The network-free tests assert on the exact wire shape [SeededOllamaJsonClient.buildRequestBody]
  * produces — in particular, that `seed` is nested inside `options` (where Ollama's `/api/chat`
- * actually reads it from), unlike anything reachable through Koog 1.1.1's `OllamaClient` (see the
+ * actually reads it from), unlike anything reachable through Koog 1.5.0's `OllamaClient` (see the
  * class KDoc for the full source-level trace). The single `@Tag("ollama-test")` test is the spike's
  * actual empirical payload: it proves — or disproves — decode determinism against a real local
  * Ollama instance, which is the entire point of #850's Spike 1.

@@ -150,6 +150,8 @@ object ValidationUtils {
 				""".trimMargin()
 			}
 
-			else -> message
+			else -> {
+				message
+			}
 		}
 }

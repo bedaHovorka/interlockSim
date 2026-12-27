@@ -93,7 +93,9 @@ class FrameRunEndTeardownTest : AbstractFrameTestBase() {
 			context.addPropertyChangeListener { event ->
 				if (event.propertyName == "frozen" && !SwingUtilities.isEventDispatchThread()) {
 					running.countDown()
-					while (release.count > 0L) runCatching { release.await() }
+					while (release.count > 0L) {
+						val _ = runCatching { release.await() }
+					}
 				}
 			}
 		}
@@ -237,7 +239,9 @@ class FrameRunEndTeardownTest : AbstractFrameTestBase() {
 				context.addPropertyChangeListener { event ->
 					if (event.propertyName == "frozen" && !SwingUtilities.isEventDispatchThread()) {
 						nextRunning.countDown()
-						while (nextRelease.count > 0L) runCatching { nextRelease.await() }
+						while (nextRelease.count > 0L) {
+							val _ = runCatching { nextRelease.await() }
+						}
 					}
 				}
 			}

@@ -312,13 +312,20 @@ data class CandidateTarget(
  */
 internal fun ReservationTargetCandidate.toCandidateTarget(): CandidateTarget =
 	when (val separator = this.separator) {
-		is DynamicInOut -> CandidateTarget(separator.name, SeparatorKind.IN_OUT, available)
-		is DynamicRailSemaphore -> CandidateTarget(separator.name, SeparatorKind.SEMAPHORE, available)
-		else ->
+		is DynamicInOut -> {
+			CandidateTarget(separator.name, SeparatorKind.IN_OUT, available)
+		}
+
+		is DynamicRailSemaphore -> {
+			CandidateTarget(separator.name, SeparatorKind.SEMAPHORE, available)
+		}
+
+		else -> {
 			error(
 				"Unknown reservation target separator type: ${separator::class.simpleName ?: "unknown"} — " +
 					"only DynamicInOut and DynamicRailSemaphore can be reported as candidate targets"
 			)
+		}
 	}
 
 /** The route-endpoint name of a separator, as [CandidateTarget.name] and

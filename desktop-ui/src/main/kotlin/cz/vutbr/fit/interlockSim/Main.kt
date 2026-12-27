@@ -127,11 +127,19 @@ class Main {
 			return rawContext.use { raw ->
 				val context: SimulationContext =
 					when (raw) {
-						is SimulationContext -> raw
-						is EditingContext -> simulationContextFactory.createContext(raw)
-						else -> throw ContextCreationException(
-							"Unexpected context type: ${raw::class.java.name}"
-						)
+						is SimulationContext -> {
+							raw
+						}
+
+						is EditingContext -> {
+							simulationContextFactory.createContext(raw)
+						}
+
+						else -> {
+							throw ContextCreationException(
+								"Unexpected context type: ${raw::class.java.name}"
+							)
+						}
 					}
 				// Only use context.use if it's a different instance from raw
 				// (to avoid double-close when rawContext is already a SimulationContext)
@@ -762,11 +770,16 @@ class Main {
 				// Defensive: createContext() currently always returns EditingContext via
 				// JvmEditingContextFactory, but if a future factory returns SimulationContext
 				// directly (mirroring the defensiveness in loadSim()), handle it gracefully.
-				is SimulationContext -> rawContext
-				is EditingContext ->
+				is SimulationContext -> {
+					rawContext
+				}
+
+				is EditingContext -> {
 					rawContext.use { editCtx ->
 						simulationContextFactory.createContext(editCtx)
 					}
+				}
+
 				else -> {
 					rawContext.close()
 					throw ContextCreationException(
@@ -971,8 +984,14 @@ fun main(args: Array<String>) {
 
 	val main = getKoin().get<Main>()
 	when (parseMode(args)) {
-		"sim" -> main.loadSim(args, PROCESS_EXIT)
-		"simgui" -> main.loadSimWithGui(args)
+		"sim" -> {
+			main.loadSim(args, PROCESS_EXIT)
+		}
+
+		"simgui" -> {
+			main.loadSimWithGui(args)
+		}
+
 		// Issue #847 round 3 (PR #891 defect C): a headless example that stopped short of its
 		// requested end time — the signature of a deadlock — must not exit 0. #847's unattended
 		// sweep decides from the exit status alone whether a run is a valid data point.
@@ -1002,16 +1021,29 @@ fun main(args: Array<String>) {
 				exitProcess(outcome.exitCode)
 			}
 		}
-		"exampleGui" -> main.runExampleGui(args)
+
+		"exampleGui" -> {
+			main.runExampleGui(args)
+		}
+
 		// Issue #847 (SP2c.24): unattended parameter sweep. Non-zero exit means the sweep could
 		// not be performed at all — never that its runs failed, which is a measurement result.
-		"aiSweep" -> main.runAiSweep(args).takeIf { it != 0 }?.let { exitProcess(it) }
+		"aiSweep" -> {
+			main.runAiSweep(args).takeIf { it != 0 }?.let { exitProcess(it) }
+		}
+
 		// Issue #1482: replay the command stream of a recorded LLM run; 0 byte-equal, 1 different, 2 refused,
 		// 3 stalled (also from the guard's [PROCESS_EXIT] on a kernel that never returns, Issue #1576 review),
 		// 4 failed (Issue #1576).
-		"replay" -> exitProcess(main.runReplay(args, PROCESS_EXIT))
-		"edit" -> main.loadGui(args)
-		else ->
+		"replay" -> {
+			exitProcess(main.runReplay(args, PROCESS_EXIT))
+		}
+
+		"edit" -> {
+			main.loadGui(args)
+		}
+
+		else -> {
 			logger.error {
 				"usage: <java> cz.vutbr.fit.interlockSim.Main (sim|simgui|edit|example|exampleGui) [file]\n" +
 					"\tsim [file]        - Run simulation from XML file\n" +
@@ -1022,5 +1054,6 @@ fun main(args: Array<String>) {
 					"\texampleGui <name> <endTime> - Run GUI-based animated example\n" +
 					"\t${ReplayCommand.USAGE}"
 			}
+		}
 	}
 }

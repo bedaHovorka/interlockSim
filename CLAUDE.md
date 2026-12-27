@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-**Last Updated:** 2026-11-01
+**Last Updated:** 2026-12-26
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this
 repository. It holds repo-wide rules only; module-specific guidance lives in the per-subproject
@@ -51,7 +51,7 @@ Technology that simulates railway interlocking systems with a graphical editor a
 event simulation engine. In 2026 the project was rewritten to Kotlin and gained an LLM
 dispatcher (Goal 10), building on ideas from the original thesis work 20 years earlier.
 
-[![Gradle Build with Java 21](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-java21.yml/badge.svg)](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-java21.yml)
+[![Gradle Build](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-build.yml/badge.svg)](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-build.yml)
 [![SonarQube Analysis](https://github.com/bedaHovorka/interlockSim/actions/workflows/sonarqube.yml/badge.svg)](https://github.com/bedaHovorka/interlockSim/actions/workflows/sonarqube.yml)
 
 ## Module Guides
@@ -62,7 +62,7 @@ and rules. Claude Code loads them automatically when working with files in that 
 - [core/CLAUDE.md](core/CLAUDE.md) — KMP domain model, simulation engine, XML;
   **sim/ package rules**; purity gate; known issues
 - [core-test/CLAUDE.md](core-test/CLAUDE.md) — shared test-fixture library
-  (fixtures in `commonMain`/`jvmMain`; 28 XML fixture files)
+  (fixtures in `commonMain`/`jvmMain`; 29 XML fixture files)
 - [dispatcher-agent/CLAUDE.md](dispatcher-agent/CLAUDE.md) — Goal 10 LLM dispatcher,
   Ollama setup, **manual-only `aiSweep`**
 - [desktop-ui/CLAUDE.md](desktop-ui/CLAUDE.md) — Swing GUI, entry point and its seven
@@ -72,9 +72,10 @@ and rules. Claude Code loads them automatically when working with files in that 
 
 ## Build System
 
-Gradle with Kotlin DSL. Java 21 LTS is required — on this machine use
-`JAVA_HOME=/usr/lib/jvm/java-21-openjdk`. The January 2026 migrations (Ant→Gradle,
-Java 11→21, Java→Kotlin, kDisco extraction) are history; see
+Gradle with Kotlin DSL. Java 25 LTS is required — on this machine use
+`JAVA_HOME=/usr/lib/jvm/java-25-openjdk`. `javaVersion` in `gradle.properties` sets the
+JDK of every JVM module; the move to JDK 25 is in [docs/JDK25-MIGRATION.md](docs/JDK25-MIGRATION.md). The January
+2026 migrations (Ant→Gradle, Java 11→21, Java→Kotlin, kDisco extraction) are history; see
 [docs/JAVA21-MIGRATION-SUMMARY.md](docs/JAVA21-MIGRATION-SUMMARY.md).
 
 ### Common Build Commands
@@ -104,7 +105,7 @@ Gradle subprojects (see `settings.gradle.kts`):
 
 Other locations:
 
-- `buildSrc/` - Convention plugins `interlocksim.*` (detekt, ktlint, jacoco, sonar-module) applied by the module scripts
+- `buildSrc/` - Convention plugins `interlocksim.*` (detekt, ktlint, jacoco, sonar-module, test-output) applied by the module scripts
 - `docs/` - Project documentation
 - `text/` - LaTeX thesis sources
 - `desktop-ui/build/libs/interlockSim.jar` - Packaged application (produced by `shadowJar`)
@@ -181,7 +182,7 @@ under "Code Modification Guidelines".
 
 ## Testing
 
-JUnit 5 with AssertK assertions. Tag vocabulary:
+JUnit 6 with AssertK assertions. Tag vocabulary:
 
 - *(untagged)* - unit tests; run with `./gradlew test`
 - `integration-test` - run with `./gradlew integrationTest`
@@ -193,6 +194,10 @@ JUnit 5 with AssertK assertions. Tag vocabulary:
   its `jvmTest` task
 
 The default pre-push gate is `test` + `integrationTest`.
+
+The console names only failed tests (with the full stack trace) and prints one total line per test task.
+Every test with its result is in `<module>/build/test-logs/<task>.log`, written live. The rules are in the
+`interlocksim.test-output` convention plugin: do not add `testLogging` blocks to the module scripts.
 
 **Heavy tests are manual-only and never run in CI.** `test`, `integrationTest`, and
 `build` all exclude them. Launch `heavyTest` only in these situations:
@@ -281,8 +286,8 @@ under "Logging Configuration".
 
 ## Continuous Integration
 
-GitHub Actions (`.github/workflows/gradle-java21.yml`) runs on every push, on any branch —
-there is no pull_request trigger, so each commit runs CI exactly once: Java 21 compile,
+GitHub Actions (`.github/workflows/gradle-build.yml`) runs on every push, on any branch —
+there is no pull_request trigger, so each commit runs CI exactly once: Java 25 compile,
 tests, `ktlintCheck`, JAR packaging (90-day artifact retention), dependency caching, and
 the `sonar-inputs` artifact that the SonarCloud workflow
 (`.github/workflows/sonarqube.yml`) reuses to enforce the quality gate on PRs.

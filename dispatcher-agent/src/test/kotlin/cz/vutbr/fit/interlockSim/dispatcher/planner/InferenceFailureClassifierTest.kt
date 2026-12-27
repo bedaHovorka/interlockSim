@@ -22,7 +22,7 @@ import org.junit.jupiter.api.Test
 import java.net.ConnectException
 
 /**
- * The rules of [InferenceFailureClassifier] (Issue #1635) on hand-built exceptions; the wire shapes Koog 1.1.1
+ * The rules of [InferenceFailureClassifier] (Issue #1635) on hand-built exceptions; the wire shapes Koog 1.5.0
  * really throws are pinned end to end by `SilentCycleCauseScriptedTest`.
  */
 @DisplayName("An inference failure is classified by its exception (Issue #1635)")

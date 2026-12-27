@@ -105,7 +105,7 @@ internal class BlockOwnershipTable(
 			}
 			blockToTrain[block] = trainId
 			// The clock is read only for a newly registered block; it does not advance within this call.
-			blockRegisteredAt.getOrPut(block) { simTimeSource() }
+			val _ = blockRegisteredAt.getOrPut(block) { simTimeSource() }
 		}
 	}
 

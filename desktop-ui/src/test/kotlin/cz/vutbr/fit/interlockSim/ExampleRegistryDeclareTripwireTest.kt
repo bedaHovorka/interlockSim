@@ -13,6 +13,7 @@ import assertk.assertThat
 import assertk.assertions.contains
 import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
+import assertk.assertions.isNotEmpty
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.io.File
@@ -20,10 +21,12 @@ import java.io.File
 /**
  * Source tripwire for the Koin `Scope.declare` leak (Issue #1348, #1317).
  *
- * In Koin 3.5 a `Scope.declare` of a type with no module `scoped` definition is served to every
- * later context that declares none, even after the declaring context is closed. Such instances
- * must go through `Scope.publish` (`ContextSlots`). `declare` stays safe only for a type the
- * dispatcher-agent module binds `scoped`: there it just refreshes this context's own value.
+ * In Koin 3.5 a `Scope.declare` of a type with no module `scoped` definition was served to every
+ * later context that declared none, even after the declaring context was closed. Koin 4 keeps it in
+ * its scope (`KoinScopeDeclareTest`). The rule stays: such instances go through `Scope.publish`
+ * (`ContextSlots`), because `publish` refuses a second instance and `declare` replaces it silently.
+ * `declare` is for a type the dispatcher-agent module binds `scoped`: there it refreshes this
+ * context's own value.
  *
  * Every `declare` in `ExampleRegistry` must therefore name its type explicitly, and that type must
  * have a `scoped<Type>` definition in `DispatcherAgentModule`.
@@ -66,6 +69,14 @@ class ExampleRegistryDeclareTripwireTest {
 			.containsExactly("scope.declare(aiPlanner)", "scope.declare<SimulationController>(pacingController)")
 	}
 
+	@Test
+	@DisplayName("no declare in ExampleRegistry or DispatcherAgentModule passes holdInstance")
+	fun noDeclarePassesHoldInstance() {
+		assertThat(holdInstanceDeclares(exampleRegistry.readText())).isEmpty()
+		assertThat(holdInstanceDeclares(dispatcherAgentModule.readText())).isEmpty()
+		assertThat(holdInstanceDeclares("scope.declare<Published>(it, holdInstance = true)")).isNotEmpty()
+	}
+
 	private fun scopedTypes(moduleSource: String): Set<String> =
 		SCOPED_DEFINITION.findAll(moduleSource).map { it.groupValues[1] }.toSet()
 
@@ -78,6 +89,13 @@ class ExampleRegistryDeclareTripwireTest {
 			.map(String::trim)
 			.filterNot { it.startsWith("//") || it.startsWith("*") }
 			.filter { line -> DECLARE_CALL.findAll(line).any { it.groupValues[1] !in scopedTypes } }
+
+	private fun holdInstanceDeclares(source: String): List<String> =
+		source
+			.lines()
+			.map(String::trim)
+			.filterNot { it.startsWith("//") || it.startsWith("*") }
+			.filter { it.contains(".declare") && it.contains("holdInstance") }
 
 	private companion object {
 		val SCOPED_DEFINITION = Regex("""\bscoped<\s*(\w+)\s*>""")

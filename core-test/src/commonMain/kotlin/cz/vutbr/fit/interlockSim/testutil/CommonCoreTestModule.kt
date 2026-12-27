@@ -15,14 +15,6 @@ import org.koin.core.module.Module
 import org.koin.dsl.module
 
 /**
- * Core test module for native-compatible (commonTest) tests.
- *
- * Uses programmatic context construction (no XML, no java.* imports).
- * Safe to use on all KMP targets including linuxX64.
- *
- * @since 2026-03-20 (KMP Step 4 — split commonTest for linuxX64)
- */
-/**
  * Minimal EditingContextFactory for commonTest: only supports createEmptyContext().
  */
 private class CommonTestEditingContextFactory : EditingContextFactory {
@@ -45,6 +37,14 @@ private class CommonTestSimulationContextFactory(
 		}
 }
 
+/**
+ * Core test module for native-compatible (commonTest) tests.
+ *
+ * Uses programmatic context construction (no XML, no java.* imports).
+ * Safe to use on all KMP targets including linuxX64.
+ *
+ * @since 2026-03-20 (KMP Step 4 — split commonTest for linuxX64)
+ */
 val commonCoreTestModule: Module =
 	module {
 		// Provide EditingContextFactory (common-only, no XML/file I/O)

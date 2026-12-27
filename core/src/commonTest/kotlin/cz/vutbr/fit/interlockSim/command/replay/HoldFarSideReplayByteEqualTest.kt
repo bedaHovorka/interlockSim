@@ -80,19 +80,41 @@ class HoldFarSideReplayByteEqualTest : CommonKoinTestBase() {
 		val hold = HighLevelCommand.HoldTrain(t, forTrain = x, clearOf = "vA")
 		val toA = HighLevelCommand.ReservePath(x, "doA1", "A")
 		return when {
-			stage == 0 -> listOf(HighLevelCommand.ApproveTrain(t))
-			stage == 1 && ofT.isNotEmpty() -> listOf(HighLevelCommand.ReservePath(t, "zA", "doB2"))
-			stage == 2 && ofT.size == 1 && ofT.single().fromName == "zA" && ofT.single().innerPointNames.isEmpty() ->
+			stage == 0 -> {
+				listOf(HighLevelCommand.ApproveTrain(t))
+			}
+
+			stage == 1 && ofT.isNotEmpty() -> {
+				listOf(HighLevelCommand.ReservePath(t, "zA", "doB2"))
+			}
+
+			stage == 2 && ofT.size == 1 && ofT.single().fromName == "zA" && ofT.single().innerPointNames.isEmpty() -> {
 				listOf(HighLevelCommand.ApproveTrain(x))
-			stage == 3 && routes.any { it.trainId == x } && cancelFirst ->
+			}
+
+			stage == 3 && routes.any { it.trainId == x } && cancelFirst -> {
 				listOf(HighLevelCommand.ReservePath(x, "zB", "doA1"), toA)
-			stage == 3 && routes.any { it.trainId == x } -> listOf(HighLevelCommand.ReservePath(x, "zB", "doA1"), toA, hold)
-			stage == 4 && cancelFirst && toAOf(observation, x) != null ->
+			}
+
+			stage == 3 && routes.any { it.trainId == x } -> {
+				listOf(HighLevelCommand.ReservePath(x, "zB", "doA1"), toA, hold)
+			}
+
+			stage == 4 && cancelFirst && toAOf(observation, x) != null -> {
 				listOf(HighLevelCommand.CancelRoute(checkNotNull(toAOf(observation, x))), hold)
-			stage == 5 && cancelFirst && observation.tick >= heldAt + RESET_AFTER_TICKS -> listOf(toA)
-			stage == (if (cancelFirst) 6 else 4) && observation.snapshot.trainPerception(x) == null ->
+			}
+
+			stage == 5 && cancelFirst && observation.tick >= heldAt + RESET_AFTER_TICKS -> {
+				listOf(toA)
+			}
+
+			stage == (if (cancelFirst) 6 else 4) && observation.snapshot.trainPerception(x) == null -> {
 				listOf(HighLevelCommand.ReservePath(t, "doB2", "B"))
-			else -> emptyList()
+			}
+
+			else -> {
+				emptyList()
+			}
 		}
 	}
 

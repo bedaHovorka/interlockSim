@@ -128,8 +128,11 @@ class LlmCircuitBreaker(
 	@Synchronized
 	fun shouldAttempt(simTime: Double): Boolean =
 		when (state) {
-			State.CLOSED -> true
-			State.HALF_OPEN ->
+			State.CLOSED -> {
+				true
+			}
+
+			State.HALF_OPEN -> {
 				if (probeInFlight) {
 					totalSkips++
 					false
@@ -137,6 +140,8 @@ class LlmCircuitBreaker(
 					probeInFlight = true
 					true
 				}
+			}
+
 			State.OPEN -> {
 				if (simTime - openedAtSimTime >= cooldownSeconds) {
 					state = State.HALF_OPEN

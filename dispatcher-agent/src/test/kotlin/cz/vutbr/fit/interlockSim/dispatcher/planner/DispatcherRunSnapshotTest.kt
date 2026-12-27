@@ -28,6 +28,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Test
 
 /**
@@ -205,9 +206,12 @@ class DispatcherRunSnapshotTest {
 	// ── Schema version and railway outcomes (Issue #834, SP2c.11) ────────────
 
 	@Test
-	fun `the current schema version is the one introducing the operator row counts`() {
+	fun `the current schema version is the one introducing the Java runtime version`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_OPERATOR_ROW_COUNTS)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_JAVA_RUNTIME_VERSION)
+		// Issue #1823: the Java runtime version follows #1729's operator row counts.
+		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_JAVA_RUNTIME_VERSION)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_OPERATOR_ROW_COUNTS + 1)
 		// Issue #1729 (provisional 55): the operator row counts follow #1714's failed-after-emission counts.
 		assertThat(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_OPERATOR_ROW_COUNTS)
 			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_FAILED_AFTER_EMISSION + 1)
@@ -426,13 +430,13 @@ class DispatcherRunSnapshotTest {
 	/**
 	 * Issue #1531: moving the model-profile read off the example constructor changes when the
 	 * profile is read, not what the run JSON stores. A tripwire: a bump belongs to a change of the
-	 * stored shape, with its KDoc history entry. Issue #1729 made the last bump (the operator row
-	 * counts); its pinned constant holds the number (renumbering recipe of the #1485 ruling).
+	 * stored shape, with its KDoc history entry. Issue #1823 made the last bump (the Java runtime
+	 * version); its pinned constant holds the number (renumbering recipe of the #1485 ruling).
 	 */
 	@Test
-	fun `the run JSON schema stays at the version of the operator row counts`() {
+	fun `the run JSON schema stays at the version of the Java runtime version`() {
 		assertThat(DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION)
-			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_OPERATOR_ROW_COUNTS)
+			.isEqualTo(DispatcherRunSnapshot.SCHEMA_VERSION_INTRODUCING_JAVA_RUNTIME_VERSION)
 	}
 
 	/** Issue #1635: the reply stats are a measured zero for an LLM arm with no reply, and absent for the others. */
@@ -566,6 +570,7 @@ class DispatcherRunSnapshotTest {
 				actionLimitCyclesWithRenewal promptPartCuts pacingRateDistribution secondsAtMinimumSpeed
 				capturedFatalSimExceptionCount capturedFatalSimExceptionFirstMessage queueDepthHighDistribution
 				queueDepthLowDistribution queueOldestAgeMax cyclesFailedAfterEmissionByCause
+				javaRuntimeVersion
 			""".trim().split(Regex("\\s+"))
 		val snapshot = snapshotWith()
 
@@ -595,6 +600,22 @@ class DispatcherRunSnapshotTest {
 		val decoded = json.decodeFromString(DispatcherRunSnapshot.serializer(), JsonObject(withoutKey).toString())
 
 		assertThat(decoded.modelProfile).isNull()
+	}
+
+	/** The schema-55 files (Issue #1823 came later): the Java runtime version decodes absent. */
+	@Test
+	fun `a snapshot without the Java runtime version decodes with it absent`() {
+		val encoded =
+			json.encodeToString(DispatcherRunSnapshot.serializer(), snapshotWith().copy(javaRuntimeVersion = "21.0.13.1+2"))
+		val tree = json.parseToJsonElement(encoded).jsonObject
+		assertThat(tree.getValue("javaRuntimeVersion").jsonPrimitive.content).isEqualTo("21.0.13.1+2")
+
+		val schema55 =
+			JsonObject(tree.filterKeys { it != "javaRuntimeVersion" } + ("schemaVersion" to JsonPrimitive(55))).toString()
+
+		val decoded = json.decodeFromString(DispatcherRunSnapshot.serializer(), schema55)
+		assertThat(decoded.schemaVersion).isEqualTo(55)
+		assertThat(decoded.javaRuntimeVersion).isNull()
 	}
 
 	/** The schema-54 files (#1729 F6 came later): the four operator-row counts decode absent, not zero. */

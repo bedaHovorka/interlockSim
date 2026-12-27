@@ -96,12 +96,15 @@ object GridTransformer {
 					is RailSwitch -> {
 						DynamicRailSwitch(cell)
 					}
+
 					is RailSemaphore -> {
 						createDynamicInstance(cell)
 					}
+
 					is InOut -> {
 						createDynamic(cell)
 					}
+
 					else -> {
 						error("Unknown NodeCell type: ${cell::class.simpleName} at $point")
 					}

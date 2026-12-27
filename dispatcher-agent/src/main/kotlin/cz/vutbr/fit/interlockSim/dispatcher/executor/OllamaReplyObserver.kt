@@ -55,7 +55,7 @@ data class OllamaReplyFacts(
  * What the `/api/chat` replies of ONE dispatcher cycle said about how their generation ended
  * (Issue #1342).
  *
- * Koog 1.1.1 drops Ollama's `done_reason`: its `OllamaChatResponseDTO` decodes only `model`,
+ * Koog 1.5.0 drops Ollama's `done_reason`: its `OllamaChatResponseDTO` decodes only `model`,
  * `message`, `done`, `prompt_eval_count` and `eval_count`, and `OllamaClient.parseResponse` leaves
  * `Message.Assistant.finishReason` null. A generation cut by the model profile's `num_predict`
  * (`done_reason == "length"`) therefore looks to Koog like an ordinary, possibly empty answer.

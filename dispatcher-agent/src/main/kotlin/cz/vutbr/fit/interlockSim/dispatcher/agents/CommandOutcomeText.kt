@@ -57,14 +57,33 @@ object CommandOutcomeText {
 	 */
 	fun callOf(command: HighLevelCommand): String? =
 		when (command) {
-			is HighLevelCommand.SetRoute -> call("set_route", command.train, command.target, command.via?.let { "via $it" })
-			is HighLevelCommand.Reroute -> call("reroute", command.train, command.target, command.via?.let { "via $it" })
-			is HighLevelCommand.CancelRoute ->
+			is HighLevelCommand.SetRoute -> {
+				call("set_route", command.train, command.target, command.via?.let { "via $it" })
+			}
+
+			is HighLevelCommand.Reroute -> {
+				call("reroute", command.train, command.target, command.via?.let { "via $it" })
+			}
+
+			is HighLevelCommand.CancelRoute -> {
 				call("cancel_route", command.routeId, EMERGENCY_ARG.takeIf { command.emergency })
-			is HighLevelCommand.RenewRoute -> call("renew_route", command.routeId)
-			is HighLevelCommand.HoldTrain -> call("hold_train", command.train, command.forTrain, command.clearOf)
-			is HighLevelCommand.ReleaseHold -> call("release_hold", command.train)
-			else -> null
+			}
+
+			is HighLevelCommand.RenewRoute -> {
+				call("renew_route", command.routeId)
+			}
+
+			is HighLevelCommand.HoldTrain -> {
+				call("hold_train", command.train, command.forTrain, command.clearOf)
+			}
+
+			is HighLevelCommand.ReleaseHold -> {
+				call("release_hold", command.train)
+			}
+
+			else -> {
+				null
+			}
 		}
 
 	/**
@@ -137,13 +156,23 @@ object CommandOutcomeText {
 		stopSignal: String?
 	): String =
 		when (end) {
-			AppliedOutcome.EmergencyEnd.RELEASED -> "signal at STOP; route released."
-			AppliedOutcome.EmergencyEnd.DEFERRED -> "signal at STOP; route deferred (blocks kept)."
-			AppliedOutcome.EmergencyEnd.RELEASE_REFUSED -> "signal at STOP; release $EMERGENCY_RELEASE_REFUSED."
-			AppliedOutcome.EmergencyEnd.KEPT_ENTERED ->
+			AppliedOutcome.EmergencyEnd.RELEASED -> {
+				"signal at STOP; route released."
+			}
+
+			AppliedOutcome.EmergencyEnd.DEFERRED -> {
+				"signal at STOP; route deferred (blocks kept)."
+			}
+
+			AppliedOutcome.EmergencyEnd.RELEASE_REFUSED -> {
+				"signal at STOP; release $EMERGENCY_RELEASE_REFUSED."
+			}
+
+			AppliedOutcome.EmergencyEnd.KEPT_ENTERED -> {
 				// checkNotNull: the producer stamps KEPT_ENTERED only from a commit that always names its signal.
 				"signal ${echo(checkNotNull(stopSignal))} at STOP; route kept: train inside, " +
 					"release $EMERGENCY_RELEASE_REFUSED."
+			}
 		}
 
 	private const val EMERGENCY_RELEASE_REFUSED = "refused (RELEASE_REFUSED, WAIT)"
@@ -208,10 +237,17 @@ object CommandOutcomeText {
 			}
 		}
 		return when {
-			denial == null ->
+			denial == null -> {
 				if (parts.isEmpty()) "applied." else fitted("applied — ", parts, MAX_GRANTED_LINE_TOKENS - header)
-			parts.isEmpty() -> refusal(denial)
-			else -> refusedParent({ refusal(denial, it) }, parts, MAX_REFUSED_LINE_TOKENS - header)
+			}
+
+			parts.isEmpty() -> {
+				refusal(denial)
+			}
+
+			else -> {
+				refusedParent({ refusal(denial, it) }, parts, MAX_REFUSED_LINE_TOKENS - header)
+			}
 		}
 	}
 

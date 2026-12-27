@@ -138,8 +138,14 @@ internal class SemiAutoRowDrain(
 			rejectionSink?.onOperatorRowTaken(row.approvedByOperator)
 			val inlineRow = inlineRows.remove(row.id)
 			when {
-				inlineRow != null -> commitInline(row, inlineRow, tick, inline)
-				run != null -> postRouted(row, run)
+				inlineRow != null -> {
+					commitInline(row, inlineRow, tick, inline)
+				}
+
+				run != null -> {
+					postRouted(row, run)
+				}
+
 				else -> {
 					holder.settle(row.id, SemiAutoRowState.RUN_ENDED, SemiAutoRowHolder.OUTCOME_RUN_ENDED)
 					noteSettled(row.id, stale = false)
@@ -201,12 +207,18 @@ internal class SemiAutoRowDrain(
 		routedResults.forEach { (id, posted) ->
 			val denial = posted.results.firstNotNullOfOrNull(::denialOf)
 			when {
-				denial != null -> settle(id, denial)
+				denial != null -> {
+					settle(id, denial)
+				}
+
 				posted.results.size < posted.commands -> {
 					holder.settle(id, SemiAutoRowState.REFUSED, SemiAutoRowHolder.OUTCOME_NOT_CARRIED)
 					noteSettled(id, stale = false)
 				}
-				else -> settle(id, null)
+
+				else -> {
+					settle(id, null)
+				}
 			}
 		}
 		rowOfCommand.values.removeAll(routedResults.keys)
@@ -219,10 +231,17 @@ internal class SemiAutoRowDrain(
 	) {
 		noteSettled(id, stale = denial is Denial.Stale)
 		when {
-			denial == null -> holder.settle(id, SemiAutoRowState.COMMITTED, SemiAutoRowHolder.OUTCOME_COMMITTED)
-			denial is Denial.Stale -> holder.settle(id, SemiAutoRowState.STALE, SemiAutoRowHolder.OUTCOME_STALE)
-			else ->
+			denial == null -> {
+				holder.settle(id, SemiAutoRowState.COMMITTED, SemiAutoRowHolder.OUTCOME_COMMITTED)
+			}
+
+			denial is Denial.Stale -> {
+				holder.settle(id, SemiAutoRowState.STALE, SemiAutoRowHolder.OUTCOME_STALE)
+			}
+
+			else -> {
 				holder.settle(id, SemiAutoRowState.REFUSED, SemiAutoRowHolder.refusedOutcome(denial.code.name))
+			}
 		}
 	}
 

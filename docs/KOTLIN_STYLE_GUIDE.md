@@ -42,7 +42,7 @@ The interlockSim codebase is a working 2007 BSc thesis project with:
 ```kotlin
 // CORRECT - Uses tabs (width 4)
 class Train(val id: Int) {
-	private val logger = LoggerFactory.getLogger(javaClass)
+	private val logger = KotlinLogging.logger {}
 
 	fun move() {
 		if (id > 0) {
@@ -53,7 +53,7 @@ class Train(val id: Int) {
 
 // WRONG - Uses spaces
 class Train(val id: Int) {
-    private val logger = LoggerFactory.getLogger(javaClass)
+    private val logger = KotlinLogging.logger {}
 
     fun move() {
         if (id > 0) {
@@ -87,7 +87,7 @@ max_line_length = 120
 #### build.gradle.kts
 
 Ktlint, Detekt, the JaCoCo pin, and shared Sonar report-path wiring are configured in the convention plugins
-`buildSrc/src/main/kotlin/interlocksim.*.gradle.kts` (detekt, ktlint, jacoco, sonar-module). Each module applies
+`buildSrc/src/main/kotlin/interlocksim.*.gradle.kts` (detekt, ktlint, jacoco, sonar-module, test-output). Each module applies
 the relevant plugins and keeps module-specific source roots, report locations, exclusions, and task wiring:
 - **Ktlint** - Code formatting (respects .editorconfig; version comes from `ktlintPluginVersion` and `ktlintVersion` in `gradle.properties`)
 - **Detekt** - Static analysis (conservative rules in detekt.yml; version comes from `detektPluginVersion` in `gradle.properties`)
@@ -223,14 +223,11 @@ val trains: MutableList<Train> = ArrayList()  // Keep Java type if modified
 **Use string templates instead of concatenation**:
 
 ```kotlin
-// Java
-logger.info("Train " + train.getId() + " at position " + position);
+// String templates - the text builds only when the level is active (the lambda)
+logger.info { "Train ${train.id} at position $position" }
 
-// Kotlin - String templates
-logger.info("Train ${train.id} at position $position")
-
-// Complex expressions - Use braces
-logger.info("Train ${train.getId()} speed ${train.getSpeed()}")
+// Complex expressions - use braces
+logger.info { "Train ${train.id} speed ${train.speed}" }
 ```
 
 ### Data Classes
@@ -457,7 +454,6 @@ train?.let {
 // Java
 public class Main {
     public static final String PROGRAM_NAME = "InterlockSim";
-    private static final Logger logger = LoggerFactory.getLogger(Main.class);
 
     public static void main(String[] args) { /* ... */ }
 }
@@ -466,7 +462,7 @@ public class Main {
 class Main {
 	companion object {
 		const val PROGRAM_NAME = "InterlockSim"  // const for primitive/String constants
-		private val logger = LoggerFactory.getLogger(Main::class.java)
+		private val logger = KotlinLogging.logger {}
 
 		@JvmStatic
 		fun main(args: Array<String>) { /* ... */ }
@@ -559,7 +555,7 @@ Detekt performs static code analysis configured in `detekt.yml`.
 ./gradlew detekt
 ```
 
-**Generate baseline** (ignore existing issues):
+**Generate baseline** (old findings, one file per module in `detekt-baseline/`; fix new findings instead):
 ```bash
 ./gradlew detektBaseline
 ```
@@ -567,8 +563,7 @@ Detekt performs static code analysis configured in `detekt.yml`.
 **Output**: Reports in multiple formats
 - Console output
 - `build/reports/detekt/detekt.html` - HTML report
-- `build/reports/detekt/detekt.xml` - XML report
-- `build/reports/detekt/detekt.txt` - Text report
+- `build/reports/detekt/detekt.xml` - Checkstyle XML report
 
 ### Configuration Summary
 
@@ -578,10 +573,8 @@ Detekt performs static code analysis configured in `detekt.yml`.
 - No Android-specific rules
 
 #### Detekt Settings (Conservative)
-- **Complexity**: Increased thresholds for legacy code
-  - CyclomaticComplexMethod: 20 (default 15)
-  - LongMethod: 100 lines (default 60)
-  - LargeClass: 800 lines (default 600)
+- **Complexity**: Higher limits for legacy code (`CyclomaticComplexMethod`, `LongMethod`, `LargeClass`);
+  the values are in `detekt.yml`
 - **Style**: Minimal enforcement
   - Allow tabs (NoTabs: false)
   - Allow both var and val during conversion
@@ -809,7 +802,7 @@ fun tearDown() {
 #### Issue: Koin not started
 
 ```
-org.koin.core.error.NoBeanDefFoundException: No definition found
+org.koin.core.error.NoDefinitionFoundException: No definition found
 ```
 
 **Solution:** Ensure `startKoin { modules(...) }` is called in Main.kt before any `inject()` usage.
@@ -874,28 +867,23 @@ only links that survive every move.
 ### Logger Declaration
 
 ```kotlin
-// Java
-private static final Logger logger = LoggerFactory.getLogger(ClassName.class);
+// Top-level logger for the file - the usual form
+// (with import io.github.oshai.kotlinlogging.KotlinLogging)
+private val logger = KotlinLogging.logger {}
 
-// Kotlin - Companion object
-companion object {
-	private val logger = LoggerFactory.getLogger(ClassName::class.java)
+// Logger inside a class - only when it must be per-instance
+class SomeClass {
+	private val logger = KotlinLogging.logger {}
 }
-
-// Kotlin - Property (if logger is per-instance)
-private val logger = LoggerFactory.getLogger(javaClass)
 ```
 
-### SLF4J Logging with Lambda
+### Lambda Logging
 
 ```kotlin
-// Java style (still valid)
-logger.debug("Train {} at position {}", train.id, position)
-
-// Kotlin style (lazy evaluation)
+// The lambda body runs only when the level is active (lazy evaluation)
 logger.debug { "Train ${train.id} at position $position" }
 
-// With complex computation (lambda prevents unnecessary work)
+// With complex computation (the lambda prevents unnecessary work)
 logger.debug { "State: ${computeExpensiveState()}" }
 ```
 
@@ -1055,8 +1043,12 @@ public abstract class SimpleTrack extends AbstractTrack
 package cz.vutbr.fit.interlockSim.objects.tracks
 
 import java.util.IdentityHashMap
-import org.slf4j.LoggerFactory
+import io.github.oshai.kotlinlogging.KotlinLogging
 import cz.vutbr.fit.interlockSim.objects.paths.PathSeparator
+
+// A file-level logger is the usual form; the companion-object form stays allowed (the real
+// SimpleTrack.kt file uses one).
+private val logger = KotlinLogging.logger {}
 
 abstract class SimpleTrack(
 	end1: PathSeparator,
@@ -1065,10 +1057,6 @@ abstract class SimpleTrack(
 	maxSpeed1: Double,
 	maxSpeed2: Double
 ) : AbstractTrack(), TrackSection, TrackFacility {
-
-	companion object {
-		private val logger = LoggerFactory.getLogger(SimpleTrack::class.java)
-	}
 
 	private val speeds: IdentityHashMap<PathSeparator, Double> = IdentityHashMap()
 	private val ends: Array<PathSeparator>
@@ -1087,10 +1075,7 @@ abstract class SimpleTrack(
 	}
 
 	fun enter(occupant: TrackOccupant) {
-		if (logger.isInfoEnabled) {
-			logger.info("Block {} ENTRY: occupant={}, state={}->OCCUPIED",
-				this, occupant, state)
-		}
+		logger.info { "Block $this ENTRY: occupant=$occupant, state=$state->OCCUPIED" }
 		assert(`in` == null)
 		`in` = occupant
 		from = null
@@ -1098,10 +1083,7 @@ abstract class SimpleTrack(
 
 	fun isFreeFrom(seg: PathSeparator): Boolean {
 		val isFree = state == State.FREE
-		if (logger.isDebugEnabled) {
-			logger.debug("Track {} isFreeFrom: from={}, state={}, result={}",
-				this, seg, state, isFree)
-		}
+		logger.debug { "Track $this isFreeFrom: from=$seg, state=$state, result=$isFree" }
 		return isFree
 	}
 
@@ -1116,9 +1098,9 @@ abstract class SimpleTrack(
 2. `in` became `` `in` `` (backticks for keyword)
 3. `final` → `val`, mutable fields → `var`
 4. Nullable types: `in` and `from` are `?` (can be null)
-5. Logger in companion object (static equivalent)
+5. Static SLF4J logger → top-level `KotlinLogging.logger {}`; the lambda replaces the `isInfoEnabled()` guard
 6. `IllegalArgumentException` → `require()` (more Kotlin-idiomatic)
-7. Preserved method structure and logging exactly
+7. Preserved method structure and log messages exactly
 
 ### Before and After: Doubleton.java to Doubleton.kt
 
@@ -1331,7 +1313,7 @@ The interlockSim project uses a dual-level approach to code quality enforcement,
 
 **Run:**
 ```bash
-./gradlew detektStrict
+./gradlew :fast-sim:detekt
 ```
 
 **Enforced Rules:**
@@ -1383,7 +1365,7 @@ As the codebase matures:
 ./gradlew detekt
 
 # Check new Kotlin code (strict rules)
-./gradlew detektStrict
+./gradlew :fast-sim:detekt
 
 # Check code formatting (preserves tabs)
 ./gradlew ktlintCheck
@@ -1426,7 +1408,7 @@ is `new = min(current, round_up(max(3 × p95, 10 s)))`, rounded up to the grid 1
 from the JUnit XML `<testcase time>` of at least 4 complete gate runs (`build detekt ktlintCheck test
 integrationTest`). A method-level `@Timeout` uses its per-invocation times (each repetition or
 parameter set counts); a class-level `@Timeout` takes the highest per-method p95 among the methods it
-governs (a method's samples are its slowest invocation per run). Per the JUnit 5 javadoc, a
+governs (a method's samples are its slowest invocation per run). Per the JUnit javadoc, a
 class-level `@Timeout` applies to every testable method (`@Test`, `@TestFactory`, `@TestTemplate`)
 but not to lifecycle methods (`@BeforeEach`, `@AfterEach`, `@BeforeAll`, `@AfterAll`). The
 testcase time still includes the `@BeforeEach`/`@AfterEach` time, and the class-level samples also
@@ -1451,7 +1433,7 @@ times run higher than a development machine, so a re-baseline that only uses loc
 underestimates CI. New tests should follow the same rule: start at 10 s unless a measured run
 needs more.
 
-## Parameterized Tests (JUnit 5)
+## Parameterized Tests (JUnit)
 
 **Status:** Adopted February 2026. Parameterized tests reduce duplication and improve coverage by running the same assertion logic across multiple inputs.
 
@@ -1563,8 +1545,15 @@ Use for complex matrices reusable across test files. Provider lives in `testutil
 
 ```kotlin
 // In testutil/providers/SwitchActiveSegmentsProvider.kt
+
+import org.junit.jupiter.params.support.ParameterDeclarations
+
 class SwitchActiveSegmentsProvider : ArgumentsProvider {
-	override fun provideArguments(context: ExtensionContext): Stream<Arguments> = Stream.of(
+	// JUnit 6 added the first parameter: org.junit.jupiter.params.support.ParameterDeclarations
+	override fun provideArguments(
+		parameters: ParameterDeclarations,
+		context: ExtensionContext
+	): Stream<Arguments> = Stream.of(
 		Arguments.of(Type.SIMPLE_LEFT_FALSE, SpatialType.HORIZONTAL, Segment.A, Segment.F, Segment.A, Segment.E),
 		Arguments.of(Type.SIMPLE_RIGHT_FALSE, SpatialType.HORIZONTAL, Segment.A, Segment.F, Segment.A, Segment.G),
 		// ... more combinations
@@ -1629,7 +1618,7 @@ Dependencies are managed via Gradle with fallback strategy:
   - Published to GitHub Packages: `https://maven.pkg.github.com/bedaHovorka/kdisco`
   - Fallback order: `mavenLocal()` (local cache) → GitHub Packages → build fails
   - Requires GitHub authentication for package download unless installed locally (see below)
-- **JUnit 5** - Testing framework (JUnit Jupiter API and Engine; version comes from `junitJupiterVersion` in `gradle.properties`)
+- **JUnit 6** - Testing framework (JUnit Jupiter API and Engine; version comes from `junitJupiterVersion` in `gradle.properties`)
 - **AssertK** - Fluent Kotlin assertion library (version comes from `assertkVersion` in `gradle.properties`)
 - **MockK** - Kotlin-native mocking framework (supports sealed classes, coroutines; version comes from `mockkVersion` in `gradle.properties`)
 - **kotlin-logging-jvm** - Kotlin logging wrapper (lambda-based lazy evaluation; version comes from `kotlinLoggingVersion` in `gradle.properties`)
@@ -1638,7 +1627,7 @@ Dependencies are managed via Gradle with fallback strategy:
 
 Gradle automatically downloads dependencies during the build. Configuration files:
 - `build.gradle.kts` - Build configuration and dependency declarations
-- `buildSrc/src/main/kotlin/interlocksim.*.gradle.kts` - Convention plugins for detekt, ktlint, jacoco and sonar-module
+- `buildSrc/src/main/kotlin/interlocksim.*.gradle.kts` - Convention plugins for detekt, ktlint, jacoco, sonar-module and the test output
 - `settings.gradle.kts` - Project settings
 - `gradle.properties` - Version management and build properties
 
@@ -1852,7 +1841,7 @@ docker compose build app
 
 **Docker Architecture:**
 
-Multi-stage Dockerfile: Builder stage (Temurin 21 JDK, compiles, tests, creates uber JAR) → Runner stage (Temurin 21 JRE, X11 support). `text/Dockerfile` for LaTeX thesis compilation (Debian Bookworm, TeX Live).
+Multi-stage Dockerfile: Builder stage (Temurin 25 JDK, compiles, creates the uber JAR, no tests) → `test-runner` stage (tests and quality gates, only with `--profile test`) → Runner stage (Temurin 25 JRE, X11 support). `text/Dockerfile` for LaTeX thesis compilation (Debian Bookworm, TeX Live).
 
 ### Local Ollama for dispatcher-agent Tests
 
@@ -1924,6 +1913,11 @@ Build outputs copied to `./artifacts/`: `app/interlockSim.jar`, `text/bakalarka.
 
 InterlockSim uses **kotlin-logging** (SLF4J wrapper) with Logback backend. Configuration: `src/main/resources/logback.xml`
 
+kotlin-logging 8 prints a startup line on stdout when a logger is first created. The `interlockSim.jar`
+keeps it; the `fast-sim` binary turns it off, because its stdout carries only results (a CI check fails
+the run if a line like that comes back). Without code access, the env `KOTLIN_LOGGING_STARTUP_MESSAGE=false`
+silences it.
+
 ### Usage in Kotlin Code
 
 ```kotlin
@@ -1939,11 +1933,11 @@ logger.warn { "State: ${computeExpensiveState()}" }  // Lambda prevents unnecess
 ### Benefits of Lambda-Based Logging
 
 ```kotlin
-// Old style (always evaluates arguments)
-logger.debug("State: " + computeExpensiveState())  // computeExpensiveState() called even if debug disabled
+// Mistake - the arguments build the message even when the level is off
+logger.debug("State: " + computeExpensiveState())  // computeExpensiveState() runs even if debug disabled
 
-// New style (lazy evaluation)
-logger.debug { "State: ${computeExpensiveState()}" }  // computeExpensiveState() only called if debug enabled
+// Lambda - the body runs only when the message is needed
+logger.debug { "State: ${computeExpensiveState()}" }  // computeExpensiveState() runs only if debug enabled
 ```
 
 ### Changing Log Levels

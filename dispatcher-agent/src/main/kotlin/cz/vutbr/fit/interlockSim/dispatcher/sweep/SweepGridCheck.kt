@@ -58,27 +58,46 @@ object SweepGridCheck {
 		val id = cell.slug
 		val profile = cell.profile
 		return when {
-			profile != null && cell.model != null ->
+			profile != null && cell.model != null -> {
 				"Cell $id names both the profile '$profile' and the model '${cell.model}'; a cell names one of them"
-			profile != null && profiles.byId(profile) == null ->
+			}
+
+			profile != null && profiles.byId(profile) == null -> {
 				"Cell $id: profile '$profile' names no shipped model profile (shipped: ${profiles.profiles.keys})"
-			profile != null && cell.arm == DispatcherArm.LLM_TOOL_CALLING && cell.profileResolution(profiles).isFailure ->
+			}
+
+			profile != null && cell.arm == DispatcherArm.LLM_TOOL_CALLING && cell.profileResolution(profiles).isFailure -> {
 				"Cell $id: profile '$profile' does not load with the cell's values: " +
 					"${cell.profileResolution(profiles).exceptionOrNull()?.message}"
-			cell.toolMode != null && cell.arm != DispatcherArm.LLM_TOOL_CALLING ->
+			}
+
+			cell.toolMode != null && cell.arm != DispatcherArm.LLM_TOOL_CALLING -> {
 				"Cell $id sets toolMode=${cell.toolMode} but the example '${cell.example}' has no LLM dispatcher and " +
 					"takes no tool mode"
-			cell.toolMode != null && effectiveToolMode(cell, profiles) != cell.toolMode ->
+			}
+
+			cell.toolMode != null && effectiveToolMode(cell, profiles) != cell.toolMode -> {
 				"Cell $id: its profile does not load with tool mode ${cell.toolMode} (it would run " +
 					"${effectiveToolMode(cell, profiles) ?: "no profile"}); ${ToolMode.JSON_PLAN} needs the V2 prompt variant"
-			cell.llmSeed != null && effectiveToolMode(cell, profiles) != ToolMode.JSON_PLAN ->
+			}
+
+			cell.llmSeed != null && effectiveToolMode(cell, profiles) != ToolMode.JSON_PLAN -> {
 				"Cell $id sets llmSeed=${cell.llmSeed} but its tool mode is " +
 					"${effectiveToolMode(cell, profiles) ?: "unresolved"}; the sampling seed works only in ${ToolMode.JSON_PLAN}"
-			cell.trafficSeed != null && cell.example !in TRAFFIC_SEED_EXAMPLES ->
+			}
+
+			cell.trafficSeed != null && cell.example !in TRAFFIC_SEED_EXAMPLES -> {
 				"Cell $id sets trafficSeed=${cell.trafficSeed} but the example '${cell.example}' takes no traffic seed " +
 					"(examples with one: ${TRAFFIC_SEED_EXAMPLES.sorted()})"
-			campaign && profile != null -> campaignOverrideRefusal(cell, profile, profiles)
-			else -> null
+			}
+
+			campaign && profile != null -> {
+				campaignOverrideRefusal(cell, profile, profiles)
+			}
+
+			else -> {
+				null
+			}
 		}
 	}
 

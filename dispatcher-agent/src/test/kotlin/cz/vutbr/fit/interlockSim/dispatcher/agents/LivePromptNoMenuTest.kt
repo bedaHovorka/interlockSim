@@ -116,9 +116,10 @@ class LivePromptNoMenuTest : DispatcherKoinTestBase() {
 		 * model is actually sent, so it binds every selectable variant of it, not merely whichever
 		 * one happens to be the default. A revision that reintroduced a numbered procedure would
 		 * otherwise reach a real sweep run untested.
+		 *
+		 * Issue #1588: the V2 prompt needs the wiring's route table; V2PromptTest checks its text for menus.
 		 */
 		@ParameterizedTest
-		// Issue #1588: the V2 prompt needs the wiring's route table; V2PromptTest checks its text for menus.
 		@EnumSource(PromptVariant::class, names = ["V2"], mode = EnumSource.Mode.EXCLUDE)
 		@DisplayName("no numbered-option lines, no 'option'/'choose one'/'select' token")
 		fun systemPromptHasNoMenuArtifacts(variant: PromptVariant) {

@@ -167,7 +167,7 @@ class GeneratedTrains {
 
 	/** Numbers every train of [observation]'s queue that has not been seen before. */
 	fun observe(observation: DispatchLoopSnapshot) {
-		observation.queuedTrains.forEach { ordinalsByName.getOrPut(it.trainId) { ordinalsByName.size + 1 } }
+		observation.queuedTrains.forEach { val _ = ordinalsByName.getOrPut(it.trainId) { ordinalsByName.size + 1 } }
 	}
 
 	/** The name of the train generated as number [ordinal] (1-based). */

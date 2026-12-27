@@ -16,7 +16,6 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
-import assertk.assertions.single
 import cz.vutbr.fit.interlockSim.sim.TrainJourneyEvent
 import kotlin.test.Test
 

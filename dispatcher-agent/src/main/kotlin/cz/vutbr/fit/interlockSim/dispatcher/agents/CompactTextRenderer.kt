@@ -190,12 +190,14 @@ class CompactTextRenderer : ObservationRenderer {
 
 	private fun renderAppliedOutcome(outcome: AppliedOutcome): String =
 		when (outcome) {
-			is AppliedOutcome.Reserved ->
+			is AppliedOutcome.Reserved -> {
 				"request_route ${outcome.trainId} -> ${outcome.toEndpointName} : RESERVED"
+			}
 
-			is AppliedOutcome.Blocked ->
+			is AppliedOutcome.Blocked -> {
 				"request_route ${outcome.trainId} -> ${outcome.toEndpointName} : BLOCKED " +
 					"(${outcome.attemptedPaths} path(s) attempted)"
+			}
 
 			is AppliedOutcome.Conflicted -> {
 				val block = outcome.blockName ?: "block"
@@ -203,68 +205,84 @@ class CompactTextRenderer : ObservationRenderer {
 					"($block held by ${outcome.existingOwner})"
 			}
 
-			is AppliedOutcome.NoRoute ->
+			is AppliedOutcome.NoRoute -> {
 				"request_route ${outcome.trainId} -> ${outcome.toEndpointName} : NO_ROUTE"
+			}
 
 			// Issue #973: refused before pathfinding -- name the endpoint the model has to correct.
-			is AppliedOutcome.UnresolvedEndpoint ->
+			is AppliedOutcome.UnresolvedEndpoint -> {
 				"request_route ${outcome.trainId} -> ${outcome.toEndpointName} : " +
 					"UNRESOLVED_ENDPOINT (${outcome.endpointName})"
+			}
 
 			// Issue #893: minimal exhaustiveness branch, deliberately in the same shape as its
 			// siblings. Surfacing the full `reason` text to the model is the beta rendering task.
-			is AppliedOutcome.OriginNotContiguous ->
+			is AppliedOutcome.OriginNotContiguous -> {
 				"request_route ${outcome.trainId} -> ${outcome.toEndpointName} : " +
 					"ORIGIN_NOT_CONTIGUOUS (from ${outcome.fromEndpointName})"
+			}
 
 			// Issue #903: permanent geometric impossibility (classes: see
 			// ReservationResult.GeometricallyImpossible), not ordinary contention. Surfaced with the full
 			// reason, rather than OriginNotContiguous's minimal shape.
-			is AppliedOutcome.GeometricallyImpossible ->
+			is AppliedOutcome.GeometricallyImpossible -> {
 				"request_route ${outcome.trainId} -> ${outcome.toEndpointName} : " +
 					"GEOMETRICALLY_IMPOSSIBLE — ${outcome.reason}"
+			}
 
 			// Issue #1066: the request does not continue the route the train already holds.
-			is AppliedOutcome.DivergesFromHeldRoute ->
+			is AppliedOutcome.DivergesFromHeldRoute -> {
 				"request_route ${outcome.trainId} -> ${outcome.toEndpointName} : " +
 					"DIVERGES_FROM_HELD_ROUTE (held target ${outcome.heldTarget})"
+			}
 
 			// Issue #1465: a stale plan, refused at the drain.
-			is AppliedOutcome.PreconditionChanged ->
+			is AppliedOutcome.PreconditionChanged -> {
 				"request_route ${outcome.trainId} -> ${outcome.toEndpointName} : " +
 					"PRECONDITION_CHANGED — ${outcome.reason}"
+			}
 
 			is AppliedOutcome.Released -> {
 				val status =
 					when {
-						outcome.deferredBlockIds.isNotEmpty() ->
+						outcome.deferredBlockIds.isNotEmpty() -> {
 							"KEPT (${outcome.deferredBlockIds.joinToString(", ")}; the train stands on or may " +
 								"still enter some of them, or the release cannot yet cut the route past them — " +
 								"extend the route; a repeat frees kept blocks only once the train has moved on " +
 								"or their booking windows close)"
-						outcome.anyReleased -> "RELEASED"
-						else -> "NO_RESERVATION"
+						}
+
+						outcome.anyReleased -> {
+							"RELEASED"
+						}
+
+						else -> {
+							"NO_RESERVATION"
+						}
 					}
 				"cancel_route ${outcome.trainId} : $status"
 			}
 
-			is AppliedOutcome.Approved ->
+			is AppliedOutcome.Approved -> {
 				if (outcome.admitted) {
 					"approve_train ${outcome.trainId} : ADMITTED"
 				} else {
 					"approve_train ${outcome.trainId} : REFUSED(${outcome.reason?.name ?: "UNKNOWN"})"
 				}
+			}
 
-			is AppliedOutcome.DroppedInvalid ->
+			is AppliedOutcome.DroppedInvalid -> {
 				"${outcome.commandType} ${outcome.trainId} : DROPPED (${outcome.message})"
+			}
 
 			// Issue #1481: refused at the drain as too old; N, D and K are not shown.
-			is AppliedOutcome.Stale ->
+			is AppliedOutcome.Stale -> {
 				"${outcome.commandType} ${outcome.trainId} : ${outcome.denial.code.name} " +
 					"(${outcome.denial.denialClass.name})"
+			}
 
 			// Issue #1572: one line per parent of several low-level commands; no V1 command produces it.
-			is AppliedOutcome.ParentOutcome ->
+			is AppliedOutcome.ParentOutcome -> {
 				outcome.call?.let { "$it : ${CommandOutcomeText.ofParent(outcome)}" }
 					?: (
 						"${outcome.commandType} ${outcome.trainId} : " +
@@ -274,12 +292,17 @@ class CompactTextRenderer : ObservationRenderer {
 								?.joinToString("; ", prefix = " — changed: ")
 								.orEmpty()
 					)
+			}
 
 			// Issue #1588: the one line of a V2 tool call, headed by the call as the model made it.
-			is AppliedOutcome.CommandOutcome -> "${outcome.call} : ${CommandOutcomeText.of(outcome)}"
+			is AppliedOutcome.CommandOutcome -> {
+				"${outcome.call} : ${CommandOutcomeText.of(outcome)}"
+			}
 
 			// Issue #1630: a V2 call the operator rejected in its SEMI_AUTO row; not a denial.
-			is AppliedOutcome.OperatorRejected -> "${outcome.call} : ${CommandOutcomeText.REJECTED_BY_OPERATOR}"
+			is AppliedOutcome.OperatorRejected -> {
+				"${outcome.call} : ${CommandOutcomeText.REJECTED_BY_OPERATOR}"
+			}
 		}
 
 	// ── Section 8: CURRENT STATE ──────────────────────────────────────────────────────────

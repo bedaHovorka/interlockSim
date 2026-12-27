@@ -33,7 +33,10 @@ internal fun extractUniqueBlocks(path: List<TrackSection>): List<DynamicTrackBlo
 	val seen = mutableSetOf<DynamicTrackBlock>()
 	return path.mapNotNull { section ->
 		when (val block = section.getTrackBlock()) {
-			is DynamicTrackBlock -> if (seen.add(block)) block else null
+			is DynamicTrackBlock -> {
+				if (seen.add(block)) block else null
+			}
+
 			else -> {
 				logger.warn {
 					"extractUniqueBlocks: Unexpected non-DynamicTrackBlock encountered: " +

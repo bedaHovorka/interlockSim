@@ -20,7 +20,7 @@ import java.io.IOException
 /**
  * Names the [SilentCycleCause] of a failed inference or a failed agent creation from its exception (Issue #1635,
  * decision 6 of the #1413 ruling). [SilentCycleCause.EXCEPTION] stays the catch-all; the rules, first match wins,
- * read the exception and its cause chain as Koog 1.1.1 reports them (pinned on the wire by
+ * read the exception and its cause chain as Koog 1.5.0 reports them (pinned on the wire by
  * `SilentCycleCauseScriptedTest`):
  *
  * | Rule | Cause |
@@ -37,7 +37,7 @@ import java.io.IOException
  * `KoogHttpClientException` (an HTTP error status) or `LLMClientException` (a client failure such as a broken
  * stream). A malformed-reply cycle is one that saw a reply that was no JSON object
  * ([OllamaCycleReplies.malformedReply]); a decoding failure in any other cycle is tool-call arguments that are no
- * JSON object. [`AIAgentStuckInTheNodeException`] is a finished reply with neither text nor a tool call.
+ * JSON object. `AIAgentStuckInTheNodeException` is a finished reply with neither text nor a tool call.
  *
  * Order edge: the Ollama tool-parse message rule is evaluated before the transport rules, so a chain carrying
  * both a tool-parse text and a transport exception classifies [SilentCycleCause.PARSE_ERROR]; inert on the
@@ -57,14 +57,29 @@ internal object InferenceFailureClassifier {
 	): SilentCycleCause {
 		val chain = generateSequence(failure) { it.cause.takeIf { cause -> cause !== it } }.take(MAX_CHAIN).toList()
 		return when {
-			chain.any { it is AIAgentMaxNumberOfIterationsReachedException } -> SilentCycleCause.ITERATIONS_EXHAUSTED
-			chain.any { it.message?.contains(OLLAMA_TOOL_PARSE_ERROR) == true } -> SilentCycleCause.PARSE_ERROR
-			chain.any { it is IOException || it is KoogHttpClientException || it is LLMClientException } ->
+			chain.any { it is AIAgentMaxNumberOfIterationsReachedException } -> {
+				SilentCycleCause.ITERATIONS_EXHAUSTED
+			}
+
+			chain.any { it.message?.contains(OLLAMA_TOOL_PARSE_ERROR) == true } -> {
+				SilentCycleCause.PARSE_ERROR
+			}
+
+			chain.any { it is IOException || it is KoogHttpClientException || it is LLMClientException } -> {
 				SilentCycleCause.TRANSPORT
-			chain.any { isDecodingFailure(it) } ->
+			}
+
+			chain.any { isDecodingFailure(it) } -> {
 				if (replies?.malformedReply == true) SilentCycleCause.TRANSPORT else SilentCycleCause.PARSE_ERROR
-			chain.any { it is AIAgentStuckInTheNodeException } -> SilentCycleCause.NO_TOOL_CALL
-			else -> SilentCycleCause.EXCEPTION
+			}
+
+			chain.any { it is AIAgentStuckInTheNodeException } -> {
+				SilentCycleCause.NO_TOOL_CALL
+			}
+
+			else -> {
+				SilentCycleCause.EXCEPTION
+			}
 		}
 	}
 

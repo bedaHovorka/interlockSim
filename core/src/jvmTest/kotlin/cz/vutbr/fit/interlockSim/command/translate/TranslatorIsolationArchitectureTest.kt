@@ -108,13 +108,20 @@ class TranslatorIsolationArchitectureTest {
 
 		fun allowed(type: Type): Boolean =
 			when (type) {
-				is Class<*> ->
+				is Class<*> -> {
 					type.isPrimitive ||
 						type.name in STDLIB_VALUE_TYPES ||
 						type.name in ALLOWED_TYPES ||
 						type.`package`?.name in ALLOWED_PACKAGES
-				is ParameterizedType -> allowed(type.rawType) && type.actualTypeArguments.all { allowed(it) }
-				else -> true
+				}
+
+				is ParameterizedType -> {
+					allowed(type.rawType) && type.actualTypeArguments.all { allowed(it) }
+				}
+
+				else -> {
+					true
+				}
 			}
 	}
 

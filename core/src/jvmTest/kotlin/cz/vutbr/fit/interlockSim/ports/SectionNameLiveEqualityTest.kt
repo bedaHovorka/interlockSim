@@ -89,12 +89,18 @@ class SectionNameLiveEqualityTest : KoinTestBase() {
 					val sectionId = liveSectionId(ctx, block)
 					val reading = published[sectionId]
 					when {
-						reading == null -> mismatches += "tick ${observation.tick}: no reading for section $sectionId"
-						reading.blockId != BlockIdentity.stableBlockId(block) ->
+						reading == null -> {
+							mismatches += "tick ${observation.tick}: no reading for section $sectionId"
+						}
+
+						reading.blockId != BlockIdentity.stableBlockId(block) -> {
 							mismatches += "tick ${observation.tick}: $sectionId blockId ${reading.blockId} " +
 								"!= live ${BlockIdentity.stableBlockId(block)}"
-						reading.state != block.getState() ->
+						}
+
+						reading.state != block.getState() -> {
 							mismatches += "tick ${observation.tick}: $sectionId state ${reading.state} != live ${block.getState()}"
+						}
 					}
 					if (reading?.state == TrackFacility.State.OCCUPIED) occupiedReadings++
 				}

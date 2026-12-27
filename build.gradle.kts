@@ -14,8 +14,8 @@ plugins {
     // plugin is on that classpath too, at the same kotlinVersion (see buildSrc/build.gradle.kts).
     kotlin("jvm") apply false
     kotlin("multiplatform") apply false
-    id("com.gradleup.shadow") version "8.3.8" apply false
-    id("me.champeau.jmh") version "0.7.2" apply false
+    id("com.gradleup.shadow") version "9.6.1" apply false
+    id("me.champeau.jmh") version "0.7.4" apply false
     id("app.cash.burst") apply false
     id("dev.mokkery") apply false
 
@@ -55,10 +55,11 @@ val checkKdisco by tasks.registering {
             )
 
         if (kdiscoJar.exists()) {
-            println("✓ kDisco $kdiscoVersion found in mavenLocal: ${kdiscoJar.absolutePath}")
+            logger.info("✓ kDisco $kdiscoVersion found in mavenLocal: ${kdiscoJar.absolutePath}")
         } else {
-            println("⚠ kDisco $kdiscoVersion not found in mavenLocal")
-            println("  To install: cd ~/work/kdisco && ./gradlew :kdisco-core:publishToMavenLocal")
+            // Normal when kDisco comes from GitHub Packages; settings.gradle.kts warns when its credentials are missing too.
+            logger.info("⚠ kDisco $kdiscoVersion not found in mavenLocal")
+            logger.info("  To install: cd ~/work/kdisco && ./gradlew :kdisco-core:publishToMavenLocal")
         }
     }
 }
@@ -105,9 +106,8 @@ subprojects {
 // `clean<Task>` rule tasks, so ordering any of them after `clean` forms a task-graph cycle.
 //
 // The list is resolved late, with a Callable, and keeps only the `clean` tasks that exist. A
-// partial Docker context (the fast-sim image copies no build script for `:dispatcher-agent`)
-// leaves some included projects without a `clean` task, and a fixed path to one of them fails
-// with "Task with path ':dispatcher-agent:clean' not found".
+// partial build context (an included project without its build script) leaves a project without a
+// `clean` task, and a fixed path to one fails with "Task with path ':<project>:clean' not found".
 subprojects {
     tasks.configureEach {
         if (!name.startsWith("clean")) {
@@ -196,7 +196,7 @@ sonar {
         // Read lazily through a provider: the v7 plugin fails on eager gradle-property reads
         // inside this block (component2(...) must not be null). See issue #1000.
         // major.minor only — the analyzer does not know patch versions and warns
-        // "Failed to find Kotlin version '2.3.20'. Defaulting to 2.4" if given the full one.
+        // "Failed to find Kotlin version ..." and falls back to its own default if given the full one.
         property(
             "sonar.kotlin.source.version",
             providers.gradleProperty("kotlinVersion").get().substringBeforeLast('.'),

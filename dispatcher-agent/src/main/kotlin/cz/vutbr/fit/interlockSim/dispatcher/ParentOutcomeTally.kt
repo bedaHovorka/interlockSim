@@ -54,13 +54,16 @@ internal class ParentOutcomeTally {
 		report.seen++
 		val denial = denialOf(commit.result)
 		when {
-			// A part the gate dropped is no refusal: the gate drops the whole parent, which reports nothing.
-			report.gateOpen == false -> Unit
+			report.gateOpen == false -> {
+				// A part the gate dropped is no refusal: the gate drops the whole parent, which reports nothing.
+			}
+
 			denial == null -> {
 				report.carried++
 				report.noteChanged(commit.command, commit.result)
 				(commit.command as? LowLevelCommand.SetRoute)?.let { report.standsAt = it.toName }
 			}
+
 			report.denial == null -> {
 				report.denial = denial
 				val route = commit.command as? LowLevelCommand.SetRoute
@@ -220,10 +223,17 @@ private fun releasedRoutes(ids: List<String>): String =
 
 private fun routeSet(command: LowLevelCommand): String =
 	when (command) {
-		is LowLevelCommand.SetRoute -> "route ${command.fromName} -> ${command.toName} of train ${command.train} set"
-		is LowLevelCommand.RequestTrainRoute ->
+		is LowLevelCommand.SetRoute -> {
 			"route ${command.fromName} -> ${command.toName} of train ${command.train} set"
-		else -> "${command::class.simpleName} set"
+		}
+
+		is LowLevelCommand.RequestTrainRoute -> {
+			"route ${command.fromName} -> ${command.toName} of train ${command.train} set"
+		}
+
+		else -> {
+			"${command::class.simpleName} set"
+		}
 	}
 
 private fun done(command: LowLevelCommand): String =

@@ -6,6 +6,8 @@
  * Moved from root src/ as part of multi-module restructuring.
  */
 
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     java
     kotlin("jvm")
@@ -14,6 +16,7 @@ plugins {
     id("interlocksim.jacoco")
     id("interlocksim.ktlint")
     id("interlocksim.detekt")
+    id("interlocksim.test-output")
     id("interlocksim.sonar-module")
     id("me.champeau.jmh")
     // NOTE: org.sonarqube is NOT applied here — root handles it
@@ -42,7 +45,7 @@ version = "1.0"
 
 java {
     toolchain {
-        languageVersion.set(JavaLanguageVersion.of(21))
+        languageVersion.set(JavaLanguageVersion.of(javaVersion))
     }
 }
 
@@ -64,7 +67,6 @@ dependencies {
     // Issue #1626: the LLM run preflight's /api/show tests run against a mock Ollama, never a live one.
     testImplementation("com.squareup.okhttp3:mockwebserver:$mockwebserverVersion")
     testImplementation("io.insert-koin:koin-test:$koinVersion")
-    testImplementation("io.insert-koin:koin-test-junit5:$koinVersion")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:$coroutinesVersion")
     // Shared test fixtures and XML constants (CommonTestFixtures, NetworkResources, etc.)
     testImplementation(project(":core-test"))
@@ -113,14 +115,14 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
 
 tasks.compileKotlin {
     compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+        jvmTarget.set(JvmTarget.fromTarget(javaVersion))
     }
     dependsOn(rootProject.tasks.named("checkKdisco"))
 }
 
 tasks.compileTestKotlin {
     compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+        jvmTarget.set(JvmTarget.fromTarget(javaVersion))
     }
 }
 
@@ -146,27 +148,6 @@ tasks.test {
 
     maxParallelForks = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
 
-    testLogging {
-        events("passed", "skipped", "failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-        showExceptions = true
-        showCauses = true
-        showStackTraces = true
-        showStandardStreams = false
-
-        afterSuite(
-            KotlinClosure2({ desc: TestDescriptor, result: TestResult ->
-                if (desc.parent == null) {
-                    println("\nTest Results: ${result.resultType}")
-                    println("  Tests run: ${result.testCount}")
-                    println("  Passed: ${result.successfulTestCount}")
-                    println("  Failed: ${result.failedTestCount}")
-                    println("  Skipped: ${result.skippedTestCount}")
-                }
-            }),
-        )
-    }
-
     reports {
         junitXml.required.set(true)
         html.required.set(true)
@@ -185,27 +166,6 @@ val integrationTest by tasks.registering(Test::class) {
     }
 
     maxParallelForks = 1
-
-    testLogging {
-        events("passed", "skipped", "failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-        showExceptions = true
-        showCauses = true
-        showStackTraces = true
-        showStandardStreams = false
-
-        afterSuite(
-            KotlinClosure2({ desc: TestDescriptor, result: TestResult ->
-                if (desc.parent == null) {
-                    println("\nIntegration Test Results: ${result.resultType}")
-                    println("  Tests run: ${result.testCount}")
-                    println("  Passed: ${result.successfulTestCount}")
-                    println("  Failed: ${result.failedTestCount}")
-                    println("  Skipped: ${result.skippedTestCount}")
-                }
-            }),
-        )
-    }
 
     reports {
         junitXml.required.set(true)
@@ -233,27 +193,6 @@ val heavyTest by tasks.registering(Test::class) {
     }
 
     maxParallelForks = 1
-
-    testLogging {
-        events("passed", "skipped", "failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-        showExceptions = true
-        showCauses = true
-        showStackTraces = true
-        showStandardStreams = false
-
-        afterSuite(
-            KotlinClosure2({ desc: TestDescriptor, result: TestResult ->
-                if (desc.parent == null) {
-                    println("\nHeavy Test Results: ${result.resultType}")
-                    println("  Tests run: ${result.testCount}")
-                    println("  Passed: ${result.successfulTestCount}")
-                    println("  Failed: ${result.failedTestCount}")
-                    println("  Skipped: ${result.skippedTestCount}")
-                }
-            }),
-        )
-    }
 
     reports {
         junitXml.required.set(true)
@@ -332,6 +271,15 @@ tasks.shadowJar {
             "Build-Commit" to buildCommit,
         )
     }
+    // Shadow 9 drops duplicates before the transformers see them, so mergeServiceFiles() needs
+    // every copy of a service file. Without this, entries are lost with only a warning.
+    // Do not add META-INF/*.kotlin_module here: nothing merges those files, so the last copy would
+    // win: two libraries (xmlutil and OpenTelemetry) ship a core.kotlin_module.
+    // Module remapping only matters when packages are relocated. We relocate none, and it warns once per such file.
+    enableKotlinModuleRemapping.set(false)
+    filesMatching("META-INF/services/**") {
+        duplicatesStrategy = DuplicatesStrategy.INCLUDE
+    }
     mergeServiceFiles()
     exclude("META-INF/*.SF")
     exclude("META-INF/*.DSA")
@@ -366,7 +314,7 @@ tasks.javadoc {
         encoding = "UTF-8"
         charSet = "UTF-8"
         docEncoding = "UTF-8"
-        links("https://docs.oracle.com/en/java/javase/21/docs/api/")
+        links("https://docs.oracle.com/en/java/javase/$javaVersion/docs/api/")
         addStringOption("sourcepath", "src/main/java")
     }
 }
@@ -585,11 +533,10 @@ detekt {
     )
 }
 
-tasks.withType<io.gitlab.arturbosch.detekt.Detekt>().configureEach {
+tasks.named<dev.detekt.gradle.Detekt>("detekt") {
     reports {
-        html.outputLocation.set(file("${layout.buildDirectory.get()}/reports/detekt/detekt.html"))
-        xml.outputLocation.set(file("${layout.buildDirectory.get()}/reports/detekt/detekt.xml"))
-        txt.outputLocation.set(file("${layout.buildDirectory.get()}/reports/detekt/detekt.txt"))
+        html.outputLocation.set(layout.buildDirectory.file("reports/detekt/detekt.html"))
+        checkstyle.outputLocation.set(layout.buildDirectory.file("reports/detekt/detekt.xml"))
     }
 }
 
@@ -626,7 +573,7 @@ tasks.register("verifyKoinConfiguration") {
             |Build Configuration:
             |  ✓ Koin Version: $koinVersion
             |  ✓ Kotlin Version: $kotlinVersion
-            |  ✓ Java Target: 21 LTS
+            |  ✓ Java Target: $javaVersion LTS
             |  ✓ Compilation: OK
             |
             |Validation Status:
@@ -753,4 +700,17 @@ configurations {
 
 tasks.named("jmhCompileGeneratedClasses") {
     dependsOn("compileTestKotlin")
+}
+
+// The benchmark jar (jmhJar) is a shadow jar like the app jar: its runtime set overlaps the fat
+// jar's libraries, so its META-INF/services files duplicate too. Same handling as shadowJar above
+// (Shadow 9 drops duplicates before the transformers see them, so service entries would be lost
+// with only a warning). Do not run the benchmark jar with "java -jar": JMH nests the dependency
+// jars inside it, so the classloader cannot reach them — run benchmarks via ":desktop-ui:jmh".
+tasks.jmhJar {
+    enableKotlinModuleRemapping.set(false)
+    filesMatching("META-INF/services/**") {
+        duplicatesStrategy = DuplicatesStrategy.INCLUDE
+    }
+    mergeServiceFiles()
 }

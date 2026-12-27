@@ -9,7 +9,7 @@
 	Phase 4.1 test implementation - 2026
 */
 
-@file:Suppress("UnusedImports", "unused") // Detekt false positive - constants used in nested inner class
+@file:Suppress("UnusedImport", "unused") // Detekt false positive - constants used in nested inner class
 
 package cz.vutbr.fit.interlockSim
 

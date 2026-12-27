@@ -115,8 +115,10 @@ internal class CandidateCommitter(
 					prepared.locked
 				)
 			}
-			is PathReservationRegistry.RegistrationResult.Conflict ->
+
+			is PathReservationRegistry.RegistrationResult.Conflict -> {
 				CandidateStep(geometricFailures, rollbackRegistryConflict(candidate, result))
+			}
 		}
 
 	/**
@@ -528,23 +530,28 @@ internal class CandidateCommitter(
 
 		// Classify error using type-safe exception hierarchy
 		when (e) {
-			is TrackReservationException.AlreadyReservedConflict ->
+			is TrackReservationException.AlreadyReservedConflict -> {
 				// TOCTOU race: block became reserved between check and reservation
 				logger.warn {
 					"tryAtomicReservation: TOCTOU race detected - " +
 						"Block ${e.block} reserved by ${e.existingSeparator}"
 				}
-			is TrackReservationException.InvalidStateTransition ->
+			}
+
+			is TrackReservationException.InvalidStateTransition -> {
 				// State machine violation
 				logger.error(e) {
 					"tryAtomicReservation: State machine violation in ${e.block} - " +
 						"${e.operation} from ${e.fromState}"
 				}
-			else ->
+			}
+
+			else -> {
 				// Unexpected error (should not happen)
 				logger.error(e) {
 					"tryAtomicReservation: Unexpected error during reservation: ${e::class.simpleName}"
 				}
+			}
 		}
 		// Every classification fails the candidate the same way: ordinary contention
 		// (AllPathsBlocked), so the outer candidate loop tries the remaining paths (SP0.11).
@@ -587,6 +594,7 @@ internal class CandidateCommitter(
 					)
 				)
 			}
+
 			is SwitchConfigOutcome.Locked -> {
 				logger.debug {
 					"reservePath: candidate $index needs switch ${switchOutcome.switch.staticRef.getName()} " +
@@ -595,7 +603,10 @@ internal class CandidateCommitter(
 				}
 				geometricFailures
 			}
-			SwitchConfigOutcome.Configured -> geometricFailures
+
+			SwitchConfigOutcome.Configured -> {
+				geometricFailures
+			}
 		}
 
 	/**

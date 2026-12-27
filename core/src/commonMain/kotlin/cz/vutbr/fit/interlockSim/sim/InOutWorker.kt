@@ -220,6 +220,7 @@ class InOutWorker(
 						endRefusedEntryWait()
 						// Train can now proceed
 					}
+
 					// Issue #1464: an over-budget search is as permanent as no route, with the same body.
 					is PathReservationService.ReservationResult.NoPathExists,
 					is PathReservationService.ReservationResult.RouteSearchInconclusive -> {
@@ -229,6 +230,7 @@ class InOutWorker(
 						logger.error { "${time()} APPROVAL_DENIED: $errorMsg" }
 						throw SimulationException(errorMsg)
 					}
+
 					is PathReservationService.ReservationResult.AllPathsBlocked -> {
 						// All paths are currently blocked - this is normal during busy periods
 						// The train will wait in the queue and try again
@@ -236,6 +238,7 @@ class InOutWorker(
 						// Continue waiting (waitUntil will be called again in next iteration)
 						continue
 					}
+
 					is PathReservationService.ReservationResult.Conflict -> {
 						val errorMsg =
 							"InOut ${inOut.name} - Reservation conflict: " +
@@ -244,12 +247,14 @@ class InOutWorker(
 						logger.error { "${time()} APPROVAL_ERROR: $errorMsg" }
 						throw SimulationException(errorMsg)
 					}
+
 					is PathReservationService.ReservationResult.NonContiguousStart -> {
 						// Issue #1457: a refused route the train waits out at this InOut, never a FATAL;
 						// the wait holds simulated time before the caller's retry (Issue #1295).
 						waitOutNonContiguousEntry(trainId, result.reason)
 						continue
 					}
+
 					is PathReservationService.ReservationResult.GeometricallyImpossible -> {
 						// Issue #903: this
 						// is a permanent impossibility (the non-oriented endpoint classes cannot arise here,
@@ -264,9 +269,12 @@ class InOutWorker(
 						logger.error { "${time()} APPROVAL_ERROR: $errorMsg" }
 						throw SimulationException(errorMsg)
 					}
+
 					// Issues #1066, #1465: unreachable by construction, see unreachableRefusal.
 					is PathReservationService.ReservationResult.DivergesFromHeldRoute,
-					is PreconditionChanged -> throw unreachableRefusal(trainId, result)
+					is PreconditionChanged -> {
+						throw unreachableRefusal(trainId, result)
+					}
 				}
 			} catch (e: Exception) {
 				logger.warn {
@@ -308,11 +316,17 @@ class InOutWorker(
 	): SimulationException {
 		val errorMsg =
 			when (result) {
-				is PathReservationService.ReservationResult.DivergesFromHeldRoute ->
+				is PathReservationService.ReservationResult.DivergesFromHeldRoute -> {
 					"InOut ${inOut.name} - Route diverges from the route already held by train $trainId: ${result.reason}"
-				is PreconditionChanged ->
+				}
+
+				is PreconditionChanged -> {
 					"InOut ${inOut.name} - unexpected: no precondition is passed here: ${result.reason}"
-				else -> error("unreachableRefusal takes DivergesFromHeldRoute or PreconditionChanged only, not $result")
+				}
+
+				else -> {
+					error("unreachableRefusal takes DivergesFromHeldRoute or PreconditionChanged only, not $result")
+				}
 			}
 		logger.error { "${time()} APPROVAL_ERROR: $errorMsg" }
 		return SimulationException(errorMsg)

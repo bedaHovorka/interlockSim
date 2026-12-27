@@ -37,10 +37,17 @@ data class CommandSource(
 			model: String
 		): CommandSource =
 			when (arm) {
-				DispatcherArm.LLM_TOOL_CALLING, DispatcherArm.LLM_CONSTRAINED_JSON ->
+				DispatcherArm.LLM_TOOL_CALLING, DispatcherArm.LLM_CONSTRAINED_JSON -> {
 					CommandSource(CommandSourceKind.LLM, model)
-				DispatcherArm.RULE_BASED -> CommandSource(CommandSourceKind.RULE_BASED, "")
-				DispatcherArm.NO_DISPATCHER -> CommandSource(CommandSourceKind.NONE, "")
+				}
+
+				DispatcherArm.RULE_BASED -> {
+					CommandSource(CommandSourceKind.RULE_BASED, "")
+				}
+
+				DispatcherArm.NO_DISPATCHER -> {
+					CommandSource(CommandSourceKind.NONE, "")
+				}
 			}
 	}
 }

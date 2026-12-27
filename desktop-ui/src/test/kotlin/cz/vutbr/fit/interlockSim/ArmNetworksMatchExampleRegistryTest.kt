@@ -59,11 +59,15 @@ class ArmNetworksMatchExampleRegistryTest {
 					if (line.contains("*/")) inBlockComment = false
 					null
 				}
+
 				line.startsWith("/*") -> {
 					inBlockComment = !line.contains("*/")
 					null
 				}
-				else -> raw.substringBefore("//")
+
+				else -> {
+					raw.substringBefore("//")
+				}
 			}
 		}
 	}

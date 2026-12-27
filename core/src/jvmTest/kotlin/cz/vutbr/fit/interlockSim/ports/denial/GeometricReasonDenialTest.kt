@@ -42,14 +42,24 @@ class GeometricReasonDenialTest : DenialThroughPortTestBase() {
 
 	private fun refusal(reason: GeometricReason): RouteRequestResult =
 		when (reason) {
-			GeometricReason.NON_ORIENTED_ORIGIN ->
+			GeometricReason.NON_ORIENTED_ORIGIN -> {
 				service.reservePath("T1", findSwitchByName("vA"), inOutNamed("B")).toRouteRequestResult("T1", "vA", "B")
-			GeometricReason.NON_ORIENTED_END ->
+			}
+
+			GeometricReason.NON_ORIENTED_END -> {
 				service
 					.reservePath("T1", findSemaphoreByName("zA"), findSwitchByName("vB"))
 					.toRouteRequestResult("T1", "zA", "vB")
-			GeometricReason.REAR_FACING_START -> port().requestRoute("T1", "doA1", "B")
-			GeometricReason.REAR_FACING_END -> port().requestRoute("T1", "zA", "doA1")
+			}
+
+			GeometricReason.REAR_FACING_START -> {
+				port().requestRoute("T1", "doA1", "B")
+			}
+
+			GeometricReason.REAR_FACING_END -> {
+				port().requestRoute("T1", "zA", "doA1")
+			}
+
 			GeometricReason.UNCONFIGURABLE_SWITCH -> {
 				// The Issue742RegressionTest shape: the train holds zA -> doB1, then asks for doB1 -> doA2 over
 				// its first switch-blind candidate only, which reserves doB1 -> vB and is refused at the vB
@@ -66,21 +76,30 @@ class GeometricReasonDenialTest : DenialThroughPortTestBase() {
 
 	private fun expected(reason: GeometricReason): Expected =
 		when (reason) {
-			GeometricReason.NON_ORIENTED_ORIGIN ->
+			GeometricReason.NON_ORIENTED_ORIGIN -> {
 				Expected(null, ConflictElement(ConflictKind.SWITCH, "vA"), emptyList(), "Route origin 'vA' is not an oriented")
-			GeometricReason.NON_ORIENTED_END ->
+			}
+
+			GeometricReason.NON_ORIENTED_END -> {
 				Expected(null, ConflictElement(ConflictKind.SWITCH, "vB"), emptyList(), "Route end 'vB' is not an oriented")
-			GeometricReason.REAR_FACING_START ->
+			}
+
+			GeometricReason.REAR_FACING_START -> {
 				Expected(0, ConflictElement(ConflictKind.SIGNAL, "doA1"), listOf("A"), "Route origin 'doA1' faces away")
-			GeometricReason.REAR_FACING_END ->
+			}
+
+			GeometricReason.REAR_FACING_END -> {
 				Expected(
 					0,
 					ConflictElement(ConflictKind.SIGNAL, "doA1"),
 					listOf("doB1", "doB2"),
 					"Route end 'doA1' faces away"
 				)
-			GeometricReason.UNCONFIGURABLE_SWITCH ->
+			}
+
+			GeometricReason.UNCONFIGURABLE_SWITCH -> {
 				Expected(0, conflictAt = null, alternatives = emptyList(), "Switch along candidate 0 could not be configured")
+			}
 		}
 
 	@ParameterizedTest(name = "{0}")

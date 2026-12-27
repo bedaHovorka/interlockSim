@@ -258,7 +258,7 @@ class InOutWorkerStaleOriginTest : KoinTestBase() {
 			loadContext { env, inOut, real ->
 				val refusingService =
 					refusing(real) {
-						firstRefusalAt.getOrPut(inOut.name) { Process.time() }
+						val _ = firstRefusalAt.getOrPut(inOut.name) { Process.time() }
 						ReservationResult.NonContiguousStart(inOut.name, "injected by the test")
 					}
 				InOutWorker(
@@ -301,7 +301,7 @@ class InOutWorkerStaleOriginTest : KoinTestBase() {
 			loadContext { env, inOut, real ->
 				val refusingService =
 					refusing(real) {
-						firstRefusalAt.getOrPut(inOut.name) { Process.time() }
+						val _ = firstRefusalAt.getOrPut(inOut.name) { Process.time() }
 						ReservationResult.NonContiguousStart(inOut.name, "injected by the test")
 					}
 				InOutWorker(

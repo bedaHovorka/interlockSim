@@ -109,21 +109,25 @@ internal object StderrAppender : FormattingAppender() {
  * Restored when debug mode is disabled so that repeated calls to [configureLogging]
  * do not permanently leak [StderrAppender] into the global configuration.
  */
-internal val DEFAULT_APPENDER = KotlinLoggingConfiguration.appender
+internal val DEFAULT_APPENDER = KotlinLoggingConfiguration.direct.appender
 
 /**
  * Configures the kotlin-logging global log level.
  *
  * - [debug] = `true`: enables [Level.DEBUG] output routed to stderr via [StderrAppender].
  * - [debug] = `false`: suppresses all log output ([Level.OFF]) and restores the [DEFAULT_APPENDER].
+ *
+ * It also turns off the line that kotlin-logging 8 prints to stdout when the first logger is created: stdout
+ * carries only simulation results. So [main] must call it before it creates any logger.
  */
 internal fun configureLogging(debug: Boolean) {
+	KotlinLoggingConfiguration.logStartupMessage = false
 	if (debug) {
-		KotlinLoggingConfiguration.appender = StderrAppender
-		KotlinLoggingConfiguration.logLevel = Level.DEBUG
+		KotlinLoggingConfiguration.direct.appender = StderrAppender
+		KotlinLoggingConfiguration.direct.logLevel = Level.DEBUG
 	} else {
-		KotlinLoggingConfiguration.appender = DEFAULT_APPENDER
-		KotlinLoggingConfiguration.logLevel = Level.OFF
+		KotlinLoggingConfiguration.direct.appender = DEFAULT_APPENDER
+		KotlinLoggingConfiguration.direct.logLevel = Level.OFF
 	}
 }
 
@@ -175,9 +179,18 @@ private fun parseVerbosity(args: Array<String>): Verbosity =
 			eprintln("Warning: both --quiet and --verbose specified; --quiet takes precedence")
 			Verbosity.QUIET
 		}
-		CMD_QUIET in args -> Verbosity.QUIET
-		CMD_VERBOSE in args -> Verbosity.VERBOSE
-		else -> Verbosity.DEFAULT
+
+		CMD_QUIET in args -> {
+			Verbosity.QUIET
+		}
+
+		CMD_VERBOSE in args -> {
+			Verbosity.VERBOSE
+		}
+
+		else -> {
+			Verbosity.DEFAULT
+		}
 	}
 
 /**
@@ -204,8 +217,8 @@ fun main(args: Array<String>) {
 	handleEarlyExitArgs(args)
 
 	installSignalHandler()
-	val debug = CMD_DEBUG in args
-	configureLogging(debug)
+	val isDebug = CMD_DEBUG in args
+	configureLogging(isDebug)
 	startKoin { modules(coreModule) }
 
 	val verbosity = parseVerbosity(args)
@@ -220,8 +233,14 @@ fun main(args: Array<String>) {
 				2
 			} else {
 				when (positionalArgs[0]) {
-					CMD_EXAMPLE -> runExample(positionalArgs, factory, verbosity, runsRoot)
-					CMD_SIM -> runSim(positionalArgs, factory, verbosity, runsRoot)
+					CMD_EXAMPLE -> {
+						runExample(args = positionalArgs, factory = factory, verbosity = verbosity, runsRoot = runsRoot)
+					}
+
+					CMD_SIM -> {
+						runSim(args = positionalArgs, factory = factory, verbosity = verbosity, runsRoot = runsRoot)
+					}
+
 					else -> {
 						printUsage()
 						2
@@ -229,10 +248,10 @@ fun main(args: Array<String>) {
 				}
 			}
 		} catch (e: IllegalArgumentException) {
-			eprintln("Error: ${e.message}")
+			eprintln("Error: ${e.message ?: e::class.simpleName}")
 			2
 		} catch (e: Exception) {
-			eprintln("Error: ${e.message}")
+			eprintln("Error: ${e.message ?: e::class.simpleName}")
 			1
 		} finally {
 			stopKoin()
@@ -308,7 +327,13 @@ private fun runSim(
 		return 2
 	}
 	val persistence = runsRoot?.let { RunRecordPersistence(it, simRunName(path), endTime) }
-	return runSimContext(ctx, endTime, verbosity, persistence, NATIVE_PROCESS_EXIT)
+	return runSimContext(
+		ctx = ctx,
+		endTime = endTime,
+		verbosity = verbosity,
+		persistence = persistence,
+		exitAction = NATIVE_PROCESS_EXIT
+	)
 }
 
 /**
@@ -416,9 +441,14 @@ private fun persistAndReport(
 ): PersistOutcome? {
 	val outcome =
 		try {
-			persistence.persist(env, processFailure, engineRetryBound, watchdogStop)
+			persistence.persist(
+				env = env,
+				processFailure = processFailure,
+				engineRetryBound = engineRetryBound,
+				watchdogStop = watchdogStop
+			)
 		} catch (e: IllegalStateException) {
-			eprintln("Error: run record not written: ${e.message}")
+			eprintln("Error: run record not written: ${e.message ?: e::class.simpleName}")
 			return null
 		}
 	eprintln(

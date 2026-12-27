@@ -9,6 +9,7 @@
 plugins {
     kotlin("multiplatform")
     id("interlocksim.detekt")
+    id("interlocksim.test-output")
     id("interlocksim.ktlint")
 }
 
@@ -76,34 +77,6 @@ if (isLinuxHost) {
 }
 
 // ===========================================
-// linuxX64 Test Output Configuration
-// ===========================================
-
-if (isLinuxHost) {
-    tasks.named<org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeTest>("linuxX64Test") {
-        testLogging {
-            events("passed", "skipped", "failed")
-            exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-            showExceptions = true
-            showCauses = true
-            showStackTraces = true
-            showStandardStreams = false
-            afterSuite(
-                KotlinClosure2({ desc: TestDescriptor, result: TestResult ->
-                    if (desc.parent == null) {
-                        println("\n:fast-sim linuxX64 Test Results: ${result.resultType}")
-                        println("  Tests run: ${result.testCount}")
-                        println("  Passed: ${result.successfulTestCount}")
-                        println("  Failed: ${result.failedTestCount}")
-                        println("  Skipped: ${result.skippedTestCount}")
-                    }
-                }),
-            )
-        }
-    }
-}
-
-// ===========================================
 // Detekt Configuration
 // ===========================================
 
@@ -111,15 +84,20 @@ if (isLinuxHost) {
 // See CLAUDE.md: "detekt-strict.yml — strict rules for new Kotlin code written from scratch".
 // The rest of the setup (and all of ktlint) comes from the interlocksim.detekt and
 // interlocksim.ktlint convention plugins (buildSrc), except SARIF output (see below). Detekt
-// runs on the JVM regardless of the compilation target, so the plugin's jvmTarget = "21" is the
+// runs on the JVM regardless of the compilation target, so the plugin's jvmTarget is the
 // analysis engine's, not the binary's.
 detekt {
     config.setFrom(files("${rootProject.projectDir}/detekt-strict.yml"))
     source.setFrom("src/linuxX64Main/kotlin")
 }
 
+dependencies {
+    // Only for detekt, see interlocksim.detekt: the native classpath of this module is of no use to it.
+    "nativeModuleClasspath"(project(":core"))
+}
+
 // CI uploads this report to GitHub code scanning (#1017); the convention plugin turns SARIF off.
-tasks.withType<io.gitlab.arturbosch.detekt.Detekt>().configureEach {
+tasks.withType<dev.detekt.gradle.Detekt>().configureEach {
     reports.sarif.required.set(true)
 }
 

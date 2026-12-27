@@ -128,14 +128,23 @@ internal class PlannedRunStallDeferral(
 			kind: SeparatorKind
 		): Boolean =
 			when {
-				input == null -> true
-				ReservationTargetPolicy.isHoldingOutForOwnExit(input) ->
+				input == null -> {
+					true
+				}
+
+				ReservationTargetPolicy.isHoldingOutForOwnExit(input) -> {
 					kind == SeparatorKind.IN_OUT && name == input.destinationName
-				ReservationTargetPolicy.isHoldingOutForReachingTrack(input) ->
+				}
+
+				ReservationTargetPolicy.isHoldingOutForReachingTrack(input) -> {
 					kind == SeparatorKind.SEMAPHORE &&
 						name in input.destinationReachableVia &&
 						name !in input.tooShortVia
-				else -> true
+				}
+
+				else -> {
+					true
+				}
 			}
 
 		/**

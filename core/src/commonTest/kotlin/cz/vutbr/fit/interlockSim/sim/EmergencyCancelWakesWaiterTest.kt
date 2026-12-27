@@ -85,10 +85,10 @@ class EmergencyCancelWakesWaiterTest : CommonKoinTestBase() {
 				steps =
 					listOf(
 						RELEASE_AT to {
-							cancel()
+							val _ = cancel()
 							heldAfterFirstCall = service.getReservedBlocks(HOLDER).size
 						},
-						SECOND_RELEASE_AT to { cancel() }
+						SECOND_RELEASE_AT to { val _ = cancel() }
 					)
 			)
 		ctx.setMainProcess(loop)

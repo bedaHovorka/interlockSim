@@ -174,14 +174,24 @@ enum class SilentCycleCause(
 			schemaVersion: Int = DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION
 		): SilentCycleCause? =
 			when (outcome) {
-				TickOutcome.LLM_NO_OP -> NO_OP
-				TickOutcome.LLM_SILENT_NONACTIONABLE, TickOutcome.LLM_SILENT_ALL_MOVING ->
+				TickOutcome.LLM_NO_OP -> {
+					NO_OP
+				}
+
+				TickOutcome.LLM_SILENT_NONACTIONABLE, TickOutcome.LLM_SILENT_ALL_MOVING -> {
 					if (isSplit(schemaVersion)) NO_TOOL_CALL else EMPTY_PLAN
-				TickOutcome.LLM_EXCEPTION -> EXCEPTION
+				}
+
+				TickOutcome.LLM_EXCEPTION -> {
+					EXCEPTION
+				}
+
 				TickOutcome.TIMEOUT_NOOP,
 				TickOutcome.LLM_ACTIONS, TickOutcome.LLM_REPAIRED, TickOutcome.LLM_ABANDONED,
 				TickOutcome.RULE_FALLBACK, TickOutcome.TIMEOUT_WITH_EMERGENCY
-				-> null
+				-> {
+					null
+				}
 			}
 
 		/** The cause a [TimeoutNoOpCause] key counts under, by the table above; every key has one. */
@@ -190,14 +200,33 @@ enum class SilentCycleCause(
 			schemaVersion: Int = DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION
 		): SilentCycleCause =
 			when (cause) {
-				TimeoutNoOpCause.DEADLINE_MISS -> TIMEOUT
-				TimeoutNoOpCause.UNREPAIRABLE_OUTPUT, TimeoutNoOpCause.EMPTY_UNPARSEABLE ->
+				TimeoutNoOpCause.DEADLINE_MISS -> {
+					TIMEOUT
+				}
+
+				TimeoutNoOpCause.UNREPAIRABLE_OUTPUT, TimeoutNoOpCause.EMPTY_UNPARSEABLE -> {
 					if (isSplit(schemaVersion)) PARSE_ERROR else EMPTY_PLAN
-				TimeoutNoOpCause.THINKING_TRUNCATED -> THINKING_TRUNCATED
-				TimeoutNoOpCause.CIRCUIT_OPEN -> BREAKER_OPEN
-				TimeoutNoOpCause.NO_TOOL_CALL -> NO_TOOL_CALL
-				TimeoutNoOpCause.TRANSPORT -> TRANSPORT
-				TimeoutNoOpCause.ITERATIONS_EXHAUSTED -> ITERATIONS_EXHAUSTED
+				}
+
+				TimeoutNoOpCause.THINKING_TRUNCATED -> {
+					THINKING_TRUNCATED
+				}
+
+				TimeoutNoOpCause.CIRCUIT_OPEN -> {
+					BREAKER_OPEN
+				}
+
+				TimeoutNoOpCause.NO_TOOL_CALL -> {
+					NO_TOOL_CALL
+				}
+
+				TimeoutNoOpCause.TRANSPORT -> {
+					TRANSPORT
+				}
+
+				TimeoutNoOpCause.ITERATIONS_EXHAUSTED -> {
+					ITERATIONS_EXHAUSTED
+				}
 			}
 
 		/** The cause of one cycle, or `null` when it was not silent. */

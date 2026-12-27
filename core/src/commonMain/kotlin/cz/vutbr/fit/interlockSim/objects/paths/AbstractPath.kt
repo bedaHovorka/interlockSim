@@ -308,7 +308,9 @@ abstract class AbstractPath protected constructor(
 				// Intentionally empty - segments can be null, no action needed
 			}
 
-			else -> throw IllegalArgumentException("wrong method name")
+			else -> {
+				throw IllegalArgumentException("wrong method name")
+			}
 		}
 		return true
 	}
@@ -326,15 +328,18 @@ abstract class AbstractPath protected constructor(
 					// Switch element: store for speed calculation
 					previousSwitch = element
 				}
+
 				element is DynamicRailSemaphore -> {
 					// Semaphore element: configure with previous track and switch speed
 					if (previousTrack == null) continue
 					previousSwitch = setUpSemaphore(element, previousTrack, previousSwitch)
 				}
+
 				element is Track -> {
 					// Track element: store for semaphore configuration
 					previousTrack = element
 				}
+
 				else -> {
 					// Should not happen in valid paths
 					logger.warn { "Unexpected path element type: ${element::class.simpleName}" }

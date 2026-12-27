@@ -18,7 +18,6 @@ import assertk.assertions.isTrue
 import cz.ksimulantenbande.kdisco.Process
 import cz.ksimulantenbande.kdisco.Simulation
 import cz.ksimulantenbande.kdisco.SimulationEvent
-import cz.ksimulantenbande.kdisco.emitCustom
 import cz.vutbr.fit.interlockSim.context.navigation.ReservationExpired
 import cz.vutbr.fit.interlockSim.context.navigation.SwitchClaimsReleased
 import cz.vutbr.fit.interlockSim.context.navigation.reservationExpiredRecipient

@@ -58,11 +58,15 @@ class Doubleton<T, V>(
 					state = IteratorState.FIRST
 					first
 				}
+
 				IteratorState.FIRST -> {
 					state = IteratorState.SECOND
 					second
 				}
-				IteratorState.SECOND -> throw kotlin.NoSuchElementException()
+
+				IteratorState.SECOND -> {
+					throw kotlin.NoSuchElementException()
+				}
 			}
 
 		override fun remove(): Unit = throw UnsupportedOperationException()

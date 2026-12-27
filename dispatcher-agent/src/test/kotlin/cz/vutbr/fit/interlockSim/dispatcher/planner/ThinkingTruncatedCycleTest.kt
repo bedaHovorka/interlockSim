@@ -123,7 +123,7 @@ class ThinkingTruncatedCycleTest {
 
 	/**
 	 * A cut reply is a thinking model whose budget went into thinking: empty content, no tool call
-	 * (Koog 1.1.1 fails on that reply, so without the cut ending the adapter would retry it and
+	 * (Koog 1.5.0 fails on that reply, so without the cut ending the adapter would retry it and
 	 * then fall back). The finished twin is an ordinary silent answer: plain text, no tool call.
 	 */
 	private fun chatReply(doneReason: String): String =
@@ -188,9 +188,11 @@ class ThinkingTruncatedCycleTest {
 					EmittedActionSink { action ->
 						val decisions: List<HighLevelCommand> =
 							when (action) {
-								is DispatchAction.ApproveTrain ->
+								is DispatchAction.ApproveTrain -> {
 									listOf(HighLevelCommand.ApproveTrain(train = action.trainId))
-								is DispatchAction.RequestRoute ->
+								}
+
+								is DispatchAction.RequestRoute -> {
 									listOf(
 										HighLevelCommand.RequestRoute(
 											action.trainId,
@@ -198,9 +200,15 @@ class ThinkingTruncatedCycleTest {
 											action.toEndpointName
 										)
 									)
-								is DispatchAction.CancelRoute ->
+								}
+
+								is DispatchAction.CancelRoute -> {
 									listOf(HighLevelCommand.CancelTrainRoutes(train = action.trainId))
-								is DispatchAction.NoOp -> emptyList()
+								}
+
+								is DispatchAction.NoOp -> {
+									emptyList()
+								}
 							}
 						queue.postAll(decisions, ActionAuthor.LLM)
 					}

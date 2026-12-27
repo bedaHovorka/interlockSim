@@ -171,10 +171,17 @@ internal class SetRouteTranslation(
 			refusal.denial.copy(
 				detail =
 					when (refusal.denial.code) {
-						DenialCode.HOLDING_FOR_OWN_EXIT ->
+						DenialCode.HOLDING_FOR_OWN_EXIT -> {
 							"waits for its own exit ${refusal.denial.alternatives.firstOrNull()}"
-						DenialCode.TRAIN_DWELLING -> refusal.denial.detail
-						else -> "the route there does not lead toward its exit"
+						}
+
+						DenialCode.TRAIN_DWELLING -> {
+							refusal.denial.detail
+						}
+
+						else -> {
+							"the route there does not lead toward its exit"
+						}
 					},
 				alternatives = refusal.denial.alternatives.take(MAX_ALTERNATIVES)
 			)
@@ -259,7 +266,7 @@ internal class SetRouteTranslation(
 		val viaKey = via?.let { view.routeTable.keyOfAlias(it) }
 		val chosen = if (via == null) candidates else candidates.filter { viaKey != null && it.routeKey == viaKey }
 		return when {
-			chosen.isEmpty() ->
+			chosen.isEmpty() -> {
 				refused(
 					DenialCode.UNKNOWN_ENDPOINT,
 					when {
@@ -269,13 +276,19 @@ internal class SetRouteTranslation(
 					},
 					alternatives = aliases().take(MAX_ALTERNATIVES)
 				)
-			chosen.size > 1 ->
+			}
+
+			chosen.size > 1 -> {
 				refused(
 					DenialCode.AMBIGUOUS_TARGET,
 					"${chosen.size} routes; pick one as via",
 					alternatives = aliases().take(MAX_ALTERNATIVES)
 				)
-			else -> Outcome.Commands(listOf(setRouteOf(train, chosen.single())))
+			}
+
+			else -> {
+				Outcome.Commands(listOf(setRouteOf(train, chosen.single())))
+			}
 		}
 	}
 
@@ -307,25 +320,33 @@ internal class SetRouteTranslation(
 		val firstKeys = chains.mapNotNull { it.first().routeKey }.distinct().sorted()
 		val firstRoutes = chosen.map { it.first() }.distinct()
 		return when {
-			chosen.isEmpty() ->
+			chosen.isEmpty() -> {
 				refused(
 					DenialCode.UNKNOWN_ENDPOINT,
 					if (viaKey == null) "via takes a key alias" else "no route there starts with this alias",
 					alternatives = firstKeys.map { view.routeTable.aliasOf(it) }.take(MAX_ALTERNATIVES)
 				)
-			firstRoutes.size > 1 ->
+			}
+
+			firstRoutes.size > 1 -> {
 				refused(
 					DenialCode.AMBIGUOUS_TARGET,
 					"${firstRoutes.size} routes; pick one as via",
 					alternatives = firstKeys.map { view.routeTable.aliasOf(it) }.take(MAX_ALTERNATIVES)
 				)
-			chosen.size > 1 ->
+			}
+
+			chosen.size > 1 -> {
 				refused(
 					DenialCode.AMBIGUOUS_TARGET,
 					"several ways on; set the route to the next signal first",
 					alternatives = listOf(firstRoutes.single().toName)
 				)
-			else -> plannedStopRefusal(train, chosen.single()) ?: Outcome.Commands(chainCommands(train, chosen.single()))
+			}
+
+			else -> {
+				plannedStopRefusal(train, chosen.single()) ?: Outcome.Commands(chainCommands(train, chosen.single()))
+			}
 		}
 	}
 

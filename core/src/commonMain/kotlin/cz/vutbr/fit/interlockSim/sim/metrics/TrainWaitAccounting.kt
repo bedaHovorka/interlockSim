@@ -131,17 +131,23 @@ internal class TrainWaitAccounting(
 	fun onJourney(event: TrainJourneyEvent) {
 		see(event.time)
 		when (event) {
-			is TrainJourneyEvent.Queued -> queuedSince[event.trainId] = event.time
+			is TrainJourneyEvent.Queued -> {
+				queuedSince[event.trainId] = event.time
+			}
+
 			is TrainJourneyEvent.Admitted -> {
 				queuedSince -= event.trainId
 				onNetwork += event.trainId
 			}
+
 			is TrainJourneyEvent.Exited -> {
 				closeStanding(event.trainId, event.time)
 				onNetwork -= event.trainId
 			}
-			// Issue #1590: a planned stop is no wait for the dispatcher.
-			is TrainJourneyEvent.StoodOnStationTrack -> Unit
+
+			is TrainJourneyEvent.StoodOnStationTrack -> {
+				// Issue #1590: a planned stop is no wait for the dispatcher.
+			}
 		}
 	}
 
@@ -152,14 +158,21 @@ internal class TrainWaitAccounting(
 		}
 		see(event.time)
 		when (event) {
-			is RunAccountingEvent.ReservationRefused -> onRefused(event)
-			is RunAccountingEvent.RouteGranted -> closeStanding(event.trainId, event.time)
+			is RunAccountingEvent.ReservationRefused -> {
+				onRefused(event)
+			}
+
+			is RunAccountingEvent.RouteGranted -> {
+				closeStanding(event.trainId, event.time)
+			}
+
 			is RunAccountingEvent.EntryFailed -> {
 				val trainId = event.failure.trainName
 				val queuedAt = trainId?.let { queuedSince.remove(it) }
 				if (trainId != null && queuedAt != null) queueGivenUpAt[trainId to queuedAt] = event.time
 			}
-			else -> Unit
+
+			else -> {}
 		}
 		// The pressure is sampled with the contentions: the run-end flush skips the sampling, and it clears the
 		// tracker before its events arrive, so a refusal or the end-time announcement is the last chance.
@@ -183,6 +196,7 @@ internal class TrainWaitAccounting(
 			is RunAccountingEvent.SweeperReleased,
 			is RunAccountingEvent.Stalled,
 			is RunAccountingEvent.EndTimeReached -> true
+
 			else -> false
 		}
 

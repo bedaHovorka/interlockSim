@@ -16,7 +16,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import java.io.IOException
@@ -33,8 +32,8 @@ import java.time.Duration
  * ## Why this exists
  *
  * Spike 1 of #850 traced Koog 1.1.1's actual request-construction code
- * (`ai.koog.prompt.executor.ollama.client.OllamaClient.execute()`) and found there is **no
- * extension seam** to inject a `seed` into the real request:
+ * (`ai.koog.prompt.executor.ollama.client.OllamaClient.execute()`), unchanged in 1.5.0, and found
+ * there is **no extension seam** to inject a `seed` into the real request:
  * - `OllamaClient` is a `public final class` (not `open`) — it cannot be subclassed.
  * - `OllamaChatRequestDTO` and its nested `Options` (the DTO actually serialized to JSON) are
  *   `internal` to the `ai.koog:prompt-executor-ollama-client` module — no public constructor or
@@ -49,7 +48,7 @@ import java.time.Duration
  *   dropped by its JSON decoder (unknown top-level field).
  *
  * So the "thin `SeededOllamaClient : LLMClient` delegating to `OllamaClient`" half of #850's
- * Spike 1 task is **not implementable** against the pinned Koog 1.1.1 API surface — there is
+ * Spike 1 task is **not implementable** against the pinned Koog 1.5.0 API surface — there is
  * nothing to delegate *to* that exposes the one field that matters. This class implements the
  * *other* half of the spike instead: a minimal, independent `/api/chat` POST that builds the
  * request itself and places `seed` inside `options` where Ollama actually looks for it.

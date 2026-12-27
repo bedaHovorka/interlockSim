@@ -49,7 +49,7 @@ import okhttp3.mockwebserver.Dispatcher as MockDispatcher
 /**
  * Each SP11 silent-cycle cause produced from a scripted Ollama reply (Issue #1635): the real
  * [KoogAgentPlanAdapter] → [DefaultAgentService] → [OllamaSimpleExecutor] stack runs against [MockWebServer], so
- * the exceptions Koog 1.1.1 throws for each wire shape reach `InferenceFailureClassifier` as in production. No live
+ * the exceptions Koog 1.5.0 throws for each wire shape reach `InferenceFailureClassifier` as in production. No live
  * Ollama is called.
  */
 @DisplayName("Each silent-cycle cause comes from its scripted reply (Issue #1635)")

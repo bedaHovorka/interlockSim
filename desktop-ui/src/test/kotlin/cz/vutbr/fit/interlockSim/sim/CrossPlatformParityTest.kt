@@ -83,6 +83,9 @@ class CrossPlatformParityTest {
 		private val JAR_PATH = File("build/libs/interlockSim.jar")
 		private val NATIVE_PATH = File("../fast-sim/build/bin/linuxX64/releaseExecutable/fast-sim.kexe")
 
+		/** The Java that runs this test: a `java` from the `PATH` can be too old for the class files of the jar. */
+		private val JAVA = File(System.getProperty("java.home"), "bin/java").path
+
 		/**
 		 * Anchored to line start so that logger lines whose text merely contains
 		 * `t=<digits>` mid-line (e.g. `endTime=60`) are not miscounted as events.
@@ -207,7 +210,7 @@ class CrossPlatformParityTest {
 		// seed 0, no maxTrains: the constructions are identical on both sides of the pair.
 		val jvmResult =
 			runProcess(
-				listOf("java", "-jar", JAR_PATH.absolutePath, "example", jvmExampleName, "60")
+				listOf(JAVA, "-jar", JAR_PATH.absolutePath, "example", jvmExampleName, "60")
 			)
 		val nativeResult =
 			runProcess(
@@ -331,7 +334,7 @@ class CrossPlatformParityTest {
 		val jvmResult =
 			runProcess(
 				listOf(
-					"java",
+					JAVA,
 					"-D${DispatcherRunConfig.PROP_RUNS_ROOT}=$jvmRoot",
 					"-jar",
 					JAR_PATH.absolutePath,
@@ -370,6 +373,9 @@ class CrossPlatformParityTest {
 		// Issue #1625: the JVM measured its in-run FATAL count, the native run did not (null, never 0).
 		assertThat(jvmSnapshots.single().capturedFatalSimExceptionCount, name = "JVM FATAL count").isEqualTo(0L)
 		assertThat(native.capturedFatalSimExceptionCount, name = "native FATAL count").isNull()
+		// Issue #1823: the JVM run names its Java runtime, the native run has none.
+		assertThat(jvmSnapshots.single().javaRuntimeVersion.orEmpty(), name = "JVM runtime version").isNotEmpty()
+		assertThat(native.javaRuntimeVersion, name = "native runtime version").isNull()
 	}
 
 	/**
@@ -397,6 +403,8 @@ class CrossPlatformParityTest {
 			railwayOutcome = snapshot.railwayOutcome.copy(wallSeconds = null, realTimeRatio = null),
 			// Issue #1625: only the JVM counts its FATALs in the run; the native run writes them as not measured.
 			capturedFatalSimExceptionCount = null,
-			capturedFatalSimExceptionFirstMessage = null
+			capturedFatalSimExceptionFirstMessage = null,
+			// Issue #1823: a native run has no Java runtime.
+			javaRuntimeVersion = null
 		)
 }

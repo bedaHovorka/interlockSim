@@ -369,14 +369,18 @@ internal class ReservationTargetDiscovery(
 			return navigator.findAllSwitchConstrainedPaths(start, target, maxDepth)
 		}
 		return when (val search = navigator.routeSearch(start, target, maxDepth)) {
-			is RouteSearch.Completed -> search.paths
-			is RouteSearch.BudgetExceeded ->
+			is RouteSearch.Completed -> {
+				search.paths
+			}
+
+			is RouteSearch.BudgetExceeded -> {
 				throw RouteSearchBudgetExceededException(
 					start = separatorLabel(start),
 					target = separatorLabel(target),
 					nodeBudget = search.nodeBudget,
 					expandedNodes = search.expandedNodes
 				)
+			}
 		}
 	}
 
@@ -770,7 +774,9 @@ internal class ReservationTargetDiscovery(
 				}
 			}
 
-			else -> false // Continue exploring
+			else -> {
+				false // Continue exploring
+			}
 		}
 
 	/**
@@ -817,6 +823,7 @@ internal class ReservationTargetDiscovery(
 				}
 				outgoingSections.forEach { section -> queue.add(Pair(separator, section)) }
 			}
+
 			outgoingSections.size == 1 -> {
 				// Single path forward
 				queue.add(Pair(separator, outgoingSections.first()))

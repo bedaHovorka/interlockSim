@@ -1,6 +1,6 @@
 # Railway Interlocking Simulator
 
-[![Gradle Build](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-java21.yml/badge.svg)](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-java21.yml)
+[![Gradle Build](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-build.yml/badge.svg)](https://github.com/bedaHovorka/interlockSim/actions/workflows/gradle-build.yml)
 [![SonarQube Analysis](https://github.com/bedaHovorka/interlockSim/actions/workflows/sonarqube.yml/badge.svg)](https://github.com/bedaHovorka/interlockSim/actions/workflows/sonarqube.yml)
 
 A discrete-event/continuous combined simulation system for railway interlocking 
@@ -59,13 +59,13 @@ Since 2026 it is rewritten in Kotlin. kDisco, the jDisco-based engine of this pr
 
 ### Option 2: Native Build
 
-- **Java**: JDK 21 or later (Java 21 LTS minimum)
+- **Java**: JDK 25 (LTS)
 - **Build Tool**: Gradle (wrapper included)
 - **Dependencies**: Automatically managed via Gradle (versions in `gradle.properties`)
   - `cz.ksimulantenbande.kdisco:kdisco-core` (from GitHub Packages, or `mavenLocal()`; version comes from `kdiscoVersion` in `gradle.properties`)
   - Koin - dependency injection (version comes from `koinVersion` in `gradle.properties`)
   - Koog - LLM agent framework, used by `:dispatcher-agent` (version comes from `koogVersion` in `gradle.properties`)
-  - JUnit 5 (from Maven Central; version comes from `junitJupiterVersion` in `gradle.properties`)
+  - JUnit 6 (from Maven Central; versions come from `junitJupiterVersion` and `junitPlatformVersion` in `gradle.properties`)
   - assertk - assertions (version comes from `assertkVersion` in `gradle.properties`)
   - MockK - Kotlin-native mocking for sealed classes (version comes from `mockkVersion` in `gradle.properties`)
   - Burst and Mokkery - multiplatform test parameterization and mocking (version comes from `burstVersion` and `mokkeryVersion` in `gradle.properties`)
@@ -288,7 +288,7 @@ For the Docker route, see "Quick Start with Docker" above and the AI dispatcher 
 
 - The default model `qwen2.5:7b-instruct` runs on the older V1 tools.
 - No model passed the acceptance test on the newer V2 tools.
-- The agent library Koog 1.1.1 drops a tool call that comes beside text after a tool result, and drops earlier
+- The agent library Koog (1.1.1 and 1.5.0) drops a tool call that comes beside text after a tool result, and drops earlier
   reasoning of the model (#1830, #1831).
 - Known limit (#1808, Goal 4): in the low-traffic Praha examples (`prahaHlavniNadrazi`, `prahaHlavniNadraziAI`) a train without a planned station track can be sent to a station track that does not reach its own exit, when every track toward that exit is busy. The rule-based arm and the V2 tools then let it leave by another exit (`wrongExits`, `WRONG_OUT`). The V1 tools (the shipped `qwen2.5` default) refuse that exit and the run ends at the 180 s stop; seen on traffic seeds 5, 7 and 8, not on 0 to 4. The timetabled Praha examples are not affected. It is a wrong exit or a recorded failed run, never an unsafe route.
 
@@ -533,7 +533,7 @@ Built on **kDisco** (Java framework for combined discrete and continuous simulat
 
 ## Docker Setup (Detailed)
 
-The project includes Docker support for both the Java application and LaTeX thesis compilation, eliminating the need to install Java 21, Gradle, or LaTeX tools on the host machine.
+The project includes Docker support for both the Java application and LaTeX thesis compilation, eliminating the need to install Java 25, Gradle, or LaTeX tools on the host machine.
 
 ### Docker Services
 
@@ -585,13 +585,12 @@ docker compose build app
 ### Docker Architecture
 
 **Root Dockerfile (multi-stage build):**
-1. **Builder stage** - Uses Eclipse Temurin 21 JDK
-   - Builds kDisco dependency (Maven install, Java 6 compatibility)
-   - Resolves dependencies via Gradle (automatic download)
-   - Compiles Java sources (Java 21 target)
-   - Runs all tests (build fails if tests fail)
+1. **Builder stage** - Uses Eclipse Temurin 25 JDK
+   - Resolves dependencies via Gradle (kDisco from GitHub Packages)
+   - Compiles the Kotlin sources (Java 25 target)
+   - Runs no tests: they run in the `test-runner` stage (`docker compose --profile test build test`)
    - Creates uber JAR with all dependencies
-2. **Runner stage** - Eclipse Temurin 21 JRE with X11 libraries
+2. **Runner stage** - Eclipse Temurin 25 JRE with X11 libraries
    - Minimal runtime environment
    - X11 forwarding for GUI support
    - No build tools in final image
@@ -678,7 +677,7 @@ The following loggers are pre-configured in `logback.xml`:
 
 ## Testing
 
-Comprehensive JUnit 5 test suite with assertk assertions (JUnit version comes from `junitJupiterVersion` in `gradle.properties`; assertk version comes from `assertkVersion` in `gradle.properties`). Tests live in each
+Comprehensive JUnit 6 test suite with assertk assertions (JUnit version comes from `junitJupiterVersion` in `gradle.properties`; assertk version comes from `assertkVersion` in `gradle.properties`). Tests live in each
 subproject: `core/src/{commonTest,jvmTest}/kotlin/`, `desktop-ui/src/test/kotlin/`,
 `dispatcher-agent/src/test/kotlin/` and `fast-sim/src/linuxX64Test/kotlin/`.
 
@@ -793,7 +792,7 @@ This repository includes:
 
 - Complete Kotlin source code (multi-module; kDisco is an external dependency)
 - Gradle build system with Kotlin DSL
-- Comprehensive JUnit 5 test suite
+- Comprehensive JUnit 6 test suite
 - XML schemas and example configurations
 - Docker support for containerized builds
 - GitHub Actions CI/CD workflows
@@ -808,7 +807,7 @@ This repository includes:
 
 The project uses GitHub Actions for continuous integration and quality assurance:
 
-- **Gradle Build (Java 21)** - Compiles, tests, and creates JAR artifacts
+- **Gradle Build** - Compiles, tests, and creates JAR artifacts
 - **SonarQube Analysis** - Code quality analysis and coverage reporting
 
 View workflow status: [GitHub Actions](https://github.com/bedaHovorka/interlockSim/actions)

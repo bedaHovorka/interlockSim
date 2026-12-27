@@ -32,6 +32,7 @@
  */
 
 import org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -40,6 +41,7 @@ plugins {
     kotlin("jvm")
     kotlin("plugin.serialization")
     id("interlocksim.detekt")
+    id("interlocksim.test-output")
     id("interlocksim.ktlint")
     id("interlocksim.jacoco")
     id("interlocksim.sonar-module")
@@ -49,6 +51,7 @@ plugins {
 val kdiscoVersion: String by project
 val kotlinLoggingVersion: String by project
 val junitJupiterVersion: String by project
+val junitPlatformVersion: String by project
 val assertkVersion: String by project
 val koinVersion: String by project
 val logbackVersion: String by project
@@ -59,20 +62,25 @@ val koogVersion: String by project
 val serializationVersion: String by project
 val mockwebserverVersion: String by project
 val ktorVersion: String by project
+val jacksonVersion: String by project
+val opentelemetryVersion: String by project
+val httpclient5Version: String by project
+val httpcore5Version: String by project
+val javaVersion: String by project
 
 group = "cz.vutbr.fit"
 version = "1.0"
 
 java {
     toolchain {
-        languageVersion.set(JavaLanguageVersion.of(21))
+        languageVersion.set(JavaLanguageVersion.of(javaVersion))
     }
 }
 
 kotlin {
-    jvmToolchain(21)
+    jvmToolchain(javaVersion.toInt())
     compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+        jvmTarget.set(JvmTarget.fromTarget(javaVersion))
         // Issue #713: the build is warning-free as of this commit. A new warning is a
         // regression, so fail on it. If a Kotlin version bump introduces a brand-new
         // warning kind, fix the warning — do not turn this flag back off.
@@ -94,6 +102,26 @@ dependencies {
 
     // Koog: LLM agent framework for SP1 (Goal 10 dispatcher agent runtime, Issue #547)
     implementation("ai.koog:koog-agents:$koogVersion")
+
+    // koog-agents 1.5.0 brings these libraries in versions with known vulnerabilities, and they are
+    // in the shipped jar (#1823). The project code does not call them. The platforms raise a whole
+    // library family to one version; :desktop-ui inherits everything through its project dependency.
+    // jackson-core CVE-2026-89425, CVE-2026-89407 and CVE-2026-68494; jackson-databind CVE-2026-91777,
+    // CVE-2026-91776, CVE-2026-68497, CVE-2026-54512, CVE-2026-54513 and moderate ones (all fixed by 2.21.7)
+    implementation(platform("com.fasterxml.jackson:jackson-bom:$jacksonVersion"))
+    // opentelemetry-api CVE-2026-118259 and CVE-2026-45292 (fixed by 1.67.0)
+    implementation(platform("io.opentelemetry:opentelemetry-bom:$opentelemetryVersion"))
+    constraints {
+        implementation("org.apache.httpcomponents.client5:httpclient5:$httpclient5Version") {
+            because("CVE-2026-71290 (critical) and CVE-2026-64607, fixed by 5.6.4")
+        }
+        implementation("org.apache.httpcomponents.core5:httpcore5:$httpcore5Version") {
+            because("CVE-2026-54399, fixed in 5.4.3")
+        }
+        implementation("org.apache.httpcomponents.core5:httpcore5-h2:$httpcore5Version") {
+            because("CVE-2026-54428, fixed in 5.4.3")
+        }
+    }
 
     // kotlinx.serialization: SP3.2 vocab and SP3.3 proto packages use @Serializable
     // The core and json libs are also available transitively through koog-agents,
@@ -135,6 +163,7 @@ dependencies {
     // transitively; add explicitly for test code that uses runBlocking (e.g. AgentLoopDriverTest).
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:$coroutinesVersion")
     testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:$junitJupiterVersion")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:$junitPlatformVersion")
 }
 
 tasks.test {
@@ -145,11 +174,6 @@ tasks.test {
         excludeTags("integration-test", "heavy-test", "ollama-test")
     }
     jvmArgs("-ea")
-
-    testLogging {
-        events("passed", "skipped", "failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-    }
 }
 
 /**
@@ -188,14 +212,6 @@ val integrationTest by tasks.registering(Test::class) {
     // inherit -D, so it is forwarded only when set; unset, the default profile runs.
     providers.systemProperty("interlocksim.dispatcher.profile").orNull?.let {
         systemProperty("interlocksim.dispatcher.profile", it)
-    }
-
-    testLogging {
-        events("passed", "skipped", "failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-        showExceptions = true
-        showCauses = true
-        showStackTraces = true
     }
 
     reports {
@@ -251,15 +267,6 @@ val heavyTest by tasks.registering(Test::class) {
 
     jvmArgs("-ea")
     maxParallelForks = 1
-
-    testLogging {
-        events("passed", "skipped", "failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-        showExceptions = true
-        showCauses = true
-        showStackTraces = true
-        showStandardStreams = false
-    }
 
     reports {
         junitXml.required.set(true)
@@ -318,15 +325,6 @@ val removedTypesCheck by tasks.registering(Test::class) {
 
     // A tripwire's coverage adds nothing to the JaCoCo reports.
     extensions.configure<JacocoTaskExtension> { isEnabled = false }
-
-    testLogging {
-        events("passed", "skipped", "failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-        showExceptions = true
-        showCauses = true
-        showStackTraces = true
-        showStandardStreams = false
-    }
 
     reports {
         junitXml.required.set(true)
@@ -395,11 +393,8 @@ val modelAcceptance by tasks.registering(Test::class) {
         val suffix = if (dirty.get().isNotBlank()) "-dirty" else ""
         systemProperty("interlocksim.acceptance.commit", commit.get().trim() + suffix)
     }
-    testLogging {
-        events("passed", "skipped", "failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-        showStandardStreams = true
-    }
+    // A long manual run: its live output is its progress report.
+    testLogging.showStandardStreams = true
     reports {
         junitXml.outputLocation.set(file("${layout.buildDirectory.get()}/test-results/modelAcceptance"))
         html.outputLocation.set(file("${layout.buildDirectory.get()}/reports/tests/modelAcceptance"))

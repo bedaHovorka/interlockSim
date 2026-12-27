@@ -154,10 +154,10 @@ data class SweepGrid(
  * [cz.vutbr.fit.interlockSim.dispatcher.agents.KoogAgentFactory] (Issue #834).
  *
  * Two seed axes exist since Issue #1636, named apart. [llmSeed] is the LLM sampling seed: SP2c.27 (Issue #850) and
- * #894 established that Koog 1.1.1's `OllamaClient` provides no path to seed the Ollama sampler from the tool-calling
- * path, so the axis works only in the JSON-plan mode (Issue #1632, `ToolMode.JSON_PLAN`), which sends the run's
- * sampling seed ([cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig.samplingSeed]) as `options.seed` and records
- * it as `params.seed`; a grid that sets it on another cell is refused. Even there a seed makes one *message*
+ * #894 established that Koog's `OllamaClient` (the same in 1.5.0) gives the tool-calling path no way to seed the
+ * Ollama sampler, so the axis works only in the JSON-plan mode (Issue #1632, `ToolMode.JSON_PLAN`), which sends the
+ * run's sampling seed ([cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig.samplingSeed]) as `options.seed` and
+ * records it as `params.seed`; a grid that sets it on another cell is refused. Even there a seed makes one *message*
  * repeatable (same message, seed, jar, model digest, `num_ctx` and `OLLAMA_NUM_PARALLEL=1`), not a wired *run*: the
  * observations a run shows the model depend on cycle latency and pacing, so a run is repeatable only where its
  * observation sequence is (a lock-stepped run). P8's guarantee for a free-running run stays scoped to the prompt

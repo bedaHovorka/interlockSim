@@ -86,10 +86,11 @@ class OllamaConnectivityCheckerTest {
  * whole path was covered only by a `@Tag("ollama-test")` test that the gate excludes.
  *
  * [MockWebServer] answers Ollama's two management endpoints Koog's `OllamaClient.getModelOrNull`
- * asks (verified against koog-agents 1.1.1 bytecode: `listModels` GETs `api/tags`, a matched name
- * POSTs `api/show`), so every `evaluate` outcome and the outbound requests are asserted without a
- * live Ollama. The engine pin test holds in its own test because it does not need traffic;
- * MockWebServer serves any engine, so the pin could not be asserted through it.
+ * asks (verified against koog-agents 1.1.1 bytecode; the client source is unchanged in 1.5.0:
+ * `listModels` GETs `api/tags`, a matched name POSTs `api/show`), so every `evaluate` outcome and
+ * the outbound requests are asserted without a live Ollama. The engine pin test holds in its own
+ * test because it does not need traffic; MockWebServer serves any engine, so the pin could not be
+ * asserted through it.
  */
 class OllamaConnectivityCheckerHttpTest {
 	private companion object {

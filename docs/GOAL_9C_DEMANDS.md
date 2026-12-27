@@ -58,7 +58,7 @@ No model and no Koog are needed for #1748, and for #1741 to #1744 and #1808 in G
 
 - `qwen2.5:7b-instruct` is the default profile. It runs on the V1 tools and is not provisional.
 - `thinkingcap-qwen-dispatcher` runs on the V2 tools. It is provisional: **no model passed the V2 acceptance test.**
-- Koog 1.1.1 drops a tool call that comes beside text after a tool result (#1830), and drops earlier reasoning (#1831).
+- Koog (1.1.1 and 1.5.0) drops a tool call that comes beside text after a tool result (#1830), and drops earlier reasoning (#1831).
 - The ThinkingCap prompt token factor ships as 1.0. Measured values go up to 1.194.
 - `expectedModelfileSha256` is not set, so `profileMatch` proves no identity.
 - `DispatcherMode.MANUAL` is monitor-only. The "Apply" button is disabled. The Goal 9A resolver classes still exist.

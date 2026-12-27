@@ -217,7 +217,7 @@ class PromptCaptureTest {
 			runBlocking {
 				// The waiting test thread and the run's coroutine share this runBlocking dispatcher, so the run
 				// goes on its own thread - a launch on the blocked dispatcher would never start.
-				val plan = launch(Dispatchers.IO) { runCatching { planAdapter.plan(dispatchObservation()) } }
+				val plan = launch(Dispatchers.IO) { val _ = runCatching { planAdapter.plan(dispatchObservation()) } }
 				waitUntil { chatSeen.get() }
 				// The cycle message is recorded before its request leaves; a beat for the recorder, then the stop.
 				Thread.sleep(300)

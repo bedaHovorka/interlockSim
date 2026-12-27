@@ -96,15 +96,22 @@ internal fun emergencyOutcomeOf(
 	val stopped = result as? CommitResult.EmergencyStopped
 	val end =
 		when {
-			stopped != null -> AppliedOutcome.EmergencyEnd.KEPT_ENTERED
-			result is CommitResult.RouteReleased ->
+			stopped != null -> {
+				AppliedOutcome.EmergencyEnd.KEPT_ENTERED
+			}
+
+			result is CommitResult.RouteReleased -> {
 				when (checkNotNull(releaseEndOf(result))) {
 					AppliedOutcome.ReleaseEnd.REFUSED -> AppliedOutcome.EmergencyEnd.RELEASE_REFUSED
 					AppliedOutcome.ReleaseEnd.DEFERRED -> AppliedOutcome.EmergencyEnd.DEFERRED
 					AppliedOutcome.ReleaseEnd.RELEASED -> AppliedOutcome.EmergencyEnd.RELEASED
 				}
+			}
+
 			// checkNotNull: for a RouteReleased the release half is always one of the three release ends.
-			else -> null
+			else -> {
+				null
+			}
 		}
 	return AppliedOutcome.CommandOutcome(
 		call,

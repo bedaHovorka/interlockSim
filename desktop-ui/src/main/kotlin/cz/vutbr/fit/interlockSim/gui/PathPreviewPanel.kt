@@ -210,6 +210,7 @@ class PathPreviewPanel :
 				val ctx = editingContext ?: return
 				SwingUtilities.invokeLater { refreshInOutCombos(ctx) }
 			}
+
 			else -> { /* other events not relevant */ }
 		}
 	}

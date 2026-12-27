@@ -78,14 +78,27 @@ object JsonPlanSchema {
 	internal fun typeOf(type: DomainToolParameterType): JsonObject =
 		buildJsonObject {
 			when (type) {
-				DomainToolParameterType.String -> put("type", "string")
-				DomainToolParameterType.Integer -> put("type", "integer")
-				DomainToolParameterType.Float -> put("type", "number")
-				DomainToolParameterType.Boolean -> put("type", "boolean")
+				DomainToolParameterType.String -> {
+					put("type", "string")
+				}
+
+				DomainToolParameterType.Integer -> {
+					put("type", "integer")
+				}
+
+				DomainToolParameterType.Float -> {
+					put("type", "number")
+				}
+
+				DomainToolParameterType.Boolean -> {
+					put("type", "boolean")
+				}
+
 				is DomainToolParameterType.Enum -> {
 					put("type", "string")
 					putJsonArray("enum") { type.entries.forEach { add(JsonPrimitive(it)) } }
 				}
+
 				is DomainToolParameterType.List -> {
 					put("type", "array")
 					put("items", typeOf(type.itemsType))

@@ -337,10 +337,17 @@ internal class PathInfoStore(
 		nextBlock: DynamicTrackBlock? = null
 	): Boolean =
 		when {
-			separator is DynamicRailSwitch -> false
-			separator is DynamicRailSemaphore && nextBlock != null ->
+			separator is DynamicRailSwitch -> {
+				false
+			}
+
+			separator is DynamicRailSemaphore && nextBlock != null -> {
 				semaphoreFacesNextBlock(context, separator, nextBlock)
-			else -> true
+			}
+
+			else -> {
+				true
+			}
 		}
 
 	/**

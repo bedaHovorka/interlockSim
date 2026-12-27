@@ -33,6 +33,7 @@ fun RunEndClassification.toRunEndCause(): RunEndCause =
 	when (this) {
 		RunEndClassification.NATURAL_COMPLETION,
 		RunEndClassification.CUTOFF_WITH_UNFINISHED_JOURNEYS -> RunEndCause.NATURAL_COMPLETION
+
 		RunEndClassification.STALLED,
 		RunEndClassification.TERMINATED_EARLY -> RunEndCause.TERMINATED_EARLY
 	}

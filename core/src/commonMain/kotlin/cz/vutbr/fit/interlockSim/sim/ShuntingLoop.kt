@@ -933,19 +933,32 @@ class ShuntingLoop(
 		if (exit == train.timetableDestinationName) return
 		val verdict =
 			when {
-				offered -> "class B (its own exit was offered but not taken)"
-				busyPlatforms != null ->
+				offered -> {
+					"class B (its own exit was offered but not taken)"
+				}
+
+				busyPlatforms != null -> {
 					"class A (its own exit was never offered; fallback: platform(s) " +
 						"${busyPlatforms.sorted().joinToString(", ")} toward its exit were busy)"
-				else -> "class A (its own exit was never offered; blind: no platform toward its exit was available or reachable)"
+				}
+
+				else -> {
+					"class A (its own exit was never offered; blind: no platform toward its exit was available or reachable)"
+				}
 			}
 		when {
-			offered -> wrongOutClassBCount++
+			offered -> {
+				wrongOutClassBCount++
+			}
+
 			busyPlatforms != null -> {
 				wrongOutClassACount++
 				wrongOutClassAFallbackCount++
 			}
-			else -> wrongOutClassACount++
+
+			else -> {
+				wrongOutClassACount++
+			}
 		}
 		logger.info {
 			"${time()} WRONG_OUT: ${train.name} left by $exit instead of its timetable exit " +

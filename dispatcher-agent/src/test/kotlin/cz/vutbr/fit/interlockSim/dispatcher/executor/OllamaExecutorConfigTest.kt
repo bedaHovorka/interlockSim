@@ -236,7 +236,7 @@ class OllamaExecutorConfigTest {
 		}
 
 	// SP2b.9 review follow-up (PR #811 Minor #3): noOpSettingWarnings surfaces settings that have
-	// no effect under the pinned Koog version (1.1.1) — maxTokens and topP are not forwarded to
+	// no effect under the pinned Koog version (1.5.0) — maxTokens and topP are not forwarded to
 	// Ollama. A maintainer tuning either expects a behavior change; these tests pin the
 	// one-time startup diagnostic so the silence is not mistaken for the setting taking effect.
 

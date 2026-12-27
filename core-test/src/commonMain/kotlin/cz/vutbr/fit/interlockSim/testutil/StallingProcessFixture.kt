@@ -80,12 +80,16 @@ class StallingProcessFixture(
 		onStall?.invoke()
 		stalled = true
 		when (mode) {
-			Mode.STUCK ->
+			Mode.STUCK -> {
 				while (true) {
 					currentCoroutineContext().ensureActive()
 					hold(0.0)
 				}
-			Mode.SPIN -> spinUntil { released }
+			}
+
+			Mode.SPIN -> {
+				spinUntil { released }
+			}
 		}
 	}
 

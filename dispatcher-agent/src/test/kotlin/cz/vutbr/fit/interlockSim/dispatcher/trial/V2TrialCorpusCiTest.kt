@@ -299,12 +299,19 @@ class V2TrialCorpusCiTest : DispatcherKoinTestBase() {
 			if (turn.turnInCycle == 1) secondTurnBody = turn.requestBody
 			val call =
 				when (turn.turnInCycle) {
-					0 -> CorpusScript.call("set_route", "train" to "Train #999999", "target" to "nowhere")
-					1 ->
+					0 -> {
+						CorpusScript.call("set_route", "train" to "Train #999999", "target" to "nowhere")
+					}
+
+					1 -> {
 						HOP.find(turn.cycleMessage)?.destructured?.let { (train, target) ->
 							CorpusScript.call("set_route", "train" to train, "target" to target)
 						}
-					else -> null
+					}
+
+					else -> {
+						null
+					}
 				}
 			return call?.let { CorpusScript.toolCallReply(it, ids.incrementAndGet()) } ?: CorpusScript.DONE_REPLY
 		}

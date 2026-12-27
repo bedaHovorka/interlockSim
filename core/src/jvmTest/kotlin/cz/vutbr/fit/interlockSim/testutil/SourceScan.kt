@@ -158,11 +158,13 @@ object SourceScan {
 						spans += i until lineComment
 						return spans to false
 					}
+
 					blockStart >= 0 -> {
 						spans += i until blockStart
 						i = blockStart + 2
 						inBlock = true
 					}
+
 					else -> {
 						spans += i until masked.length
 						return spans to false

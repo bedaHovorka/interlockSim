@@ -33,7 +33,7 @@ import org.junit.jupiter.api.Test
 import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
- * The probes of the agent-architect ruling on Issue #1342 (option A): Koog 1.1.1 drops Ollama's
+ * The probes of the agent-architect ruling on Issue #1342 (option A): Koog 1.5.0 drops Ollama's
  * `done_reason`, so [OllamaReplyObserver] reads it from the `/api/chat` reply on the module's own
  * Ktor base client, and the cycle that owns the reply learns through [OllamaCycleReplies] whether
  * a generation was cut by `num_predict`.

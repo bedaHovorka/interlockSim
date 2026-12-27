@@ -11,24 +11,10 @@
 #
 # See: https://detekt.dev/docs/intro
 
-build:
-  maxIssues: 0  # Fail build if any issues found (can be increased during migration)
-  excludeCorrectable: false
-  weights:
-    complexity: 2
-    LongParameterList: 1
-    style: 1
-    comments: 1
-
 config:
   validation: true
   warningsAsErrors: false
   checkExhaustiveness: false
-
-processors:
-  active: true
-  exclude:
-    - 'DetektProgressListener'
 
 console-reports:
   active: true
@@ -36,16 +22,16 @@ console-reports:
     - 'ProjectStatisticsReport'
     - 'ComplexityReport'
     - 'NotificationReport'
-    - 'FindingsReport'
-    - 'FileBasedFindingsReport'
+    - 'IssuesReport'
+    - 'FileBasedIssuesReport'
 
 comments:
   active: true
   AbsentOrWrongFileLicense:
     active: false  # Don't enforce file license headers during migration
-  CommentOverPrivateFunction:
+  DocumentationOverPrivateFunction:
     active: false  # Allow private functions without comments
-  CommentOverPrivateProperty:
+  DocumentationOverPrivateProperty:
     active: false  # Allow private properties without comments
   DeprecatedBlockTag:
     active: false  # Allow @deprecated JavaDoc tags (legacy pattern)
@@ -64,15 +50,17 @@ complexity:
   active: true
   ComplexCondition:
     active: true
-    threshold: 8  # Increased from default 4 (legacy code complexity)
+    allowedConditions: 7  # Increased from default 4 (legacy code complexity)
   ComplexInterface:
     active: true
-    threshold: 20  # Increased from default 10 (legacy interfaces)
+    allowedDefinitions: 19  # Increased from default 10 (legacy interfaces)
     includeStaticDeclarations: false
     includePrivateDeclarations: false
   CyclomaticComplexMethod:
     active: true
-    threshold: 25  # Increased from default 15 (legacy methods)
+    # Train.actions() is the largest one. 24 before ktlint 2 put braces around simple when entries, which
+    # ignoreSimpleWhenEntries then counts. The same holds for LongMethod, and for LargeClass (DefaultSimulationContext).
+    allowedComplexity: 27
     ignoreSingleWhenExpression: true
     ignoreSimpleWhenEntries: true
     ignoreNestingFunctions: false
@@ -80,14 +68,14 @@ complexity:
     active: false  # Allow labeled expressions (useful in nested loops)
   LargeClass:
     active: true
-    threshold: 800  # Increased from default 600 (legacy class sizes)
+    allowedLines: 804  # Increased from default 600 (legacy class sizes)
   LongMethod:
     active: true
-    threshold: 100  # Increased from default 60 (legacy method lengths)
+    allowedLines: 103  # Increased from default 60 (legacy method lengths)
   LongParameterList:
     active: true
-    functionThreshold: 8  # Increased from default 6 (legacy constructors)
-    constructorThreshold: 10  # Increased from default 7
+    allowedFunctionParameters: 7  # Increased from default 6 (legacy constructors)
+    allowedConstructorParameters: 9  # Increased from default 7
     ignoreDefaultParameters: true
     ignoreDataClasses: true
   MethodOverloading:
@@ -96,21 +84,16 @@ complexity:
     active: false  # Don't enforce named arguments (optional during migration)
   NestedBlockDepth:
     active: true
-    threshold: 6  # Increased from default 4 (legacy nesting)
-  NestedScopeFunctions:
-    active: true
-    threshold: 2  # Limit nested scope functions (let, apply, etc.)
-  ReplaceSafeCallChainWithRun:
-    active: false  # Don't enforce Kotlin idioms during initial conversion
+    allowedDepth: 5  # Increased from default 4 (legacy nesting)
   StringLiteralDuplication:
     active: false  # Don't enforce string constant extraction (can do later)
   TooManyFunctions:
     active: true
-    thresholdInFiles: 25  # Increased from default 11
-    thresholdInClasses: 25  # Increased from default 11
-    thresholdInInterfaces: 20  # Increased from default 11
-    thresholdInObjects: 20  # Increased from default 11
-    thresholdInEnums: 20  # Increased from default 11
+    allowedFunctionsPerFile: 24  # Increased from default 11
+    allowedFunctionsPerClass: 24  # Increased from default 11
+    allowedFunctionsPerInterface: 19  # Increased from default 11
+    allowedFunctionsPerObject: 19  # Increased from default 11
+    allowedFunctionsPerEnum: 19  # Increased from default 11
     ignoreDeprecated: true
     ignorePrivate: true
     ignoreOverridden: true
@@ -153,7 +136,7 @@ empty-blocks:
     active: true
   EmptyInitBlock:
     active: true
-  EmptyKtFile:
+  EmptyKotlinFile:
     active: true
   EmptySecondaryConstructor:
     active: false  # Allow empty secondary constructors
@@ -209,9 +192,9 @@ naming:
     active: false  # Don't enforce UPPER_CASE enums (Java uses mixed case)
   ForbiddenClassName:
     active: false  # Don't forbid any class names
-  FunctionMaxLength:
+  FunctionNameMaxLength:
     active: false  # Don't enforce max function name length
-  FunctionMinLength:
+  FunctionNameMinLength:
     active: false  # Don't enforce min function name length
   FunctionNaming:
     active: false  # Don't enforce naming during conversion (Java may use different patterns)
@@ -246,12 +229,6 @@ naming:
 
 performance:
   active: true
-  ArrayPrimitive:
-    active: false  # Don't enforce primitive arrays (may not be needed)
-  CouldBeSequence:
-    active: false  # Don't enforce sequence usage during conversion
-  ForEachOnRange:
-    active: false  # Allow forEach on ranges (readable)
   SpreadOperator:
     active: false  # Allow spread operator (may be needed)
   UnnecessaryPartOfBinaryExpression:
@@ -269,10 +246,6 @@ potential-bugs:
     active: false  # Allow casting to nullable types
   Deprecation:
     active: false  # Don't fail on deprecations (many in legacy code)
-  DontDowncastCollectionTypes:
-    active: true
-  DoubleMutabilityForCollection:
-    active: false  # Allow during conversion
   ElseCaseInsteadOfExhaustiveWhen:
     active: false  # Don't require exhaustive when during conversion
   EqualsAlwaysReturnsTrueOrFalse:
@@ -293,14 +266,8 @@ potential-bugs:
     active: false  # Allow implicit Unit return
   InvalidRange:
     active: true
-  IteratorHasNextCallsNextMethod:
-    active: true
-  IteratorNotThrowingNoSuchElementException:
-    active: true
   LateinitUsage:
     active: false  # Allow lateinit (useful in conversion)
-  MapGetWithNotNullAssertionOperator:
-    active: false  # Allow !! on map.get (may be needed)
   MissingPackageDeclaration:
     active: true
   NullCheckOnMutableProperty:
@@ -332,10 +299,68 @@ potential-bugs:
   WrongEqualsTypeParameter:
     active: true
 
-style:
+standard-library:
   active: true
   AlsoCouldBeApply:
     active: false  # Don't enforce scope function preferences
+  ArrayPrimitive:
+    active: false  # Don't enforce primitive arrays (may not be needed)
+  CouldBeSequence:
+    active: false  # Don't enforce sequence usage during conversion
+  DontDowncastCollectionTypes:
+    active: true
+  DoubleMutabilityForCollection:
+    active: false  # Allow during conversion
+  ForEachOnRange:
+    active: false  # Allow forEach on ranges (readable)
+  IteratorHasNextCallsNextMethod:
+    active: true
+  IteratorNotThrowingNoSuchElementException:
+    active: true
+  MapGetWithNotNullAssertionOperator:
+    active: false  # Allow !! on map.get (may be needed)
+  MultilineRawStringIndentation:
+    active: false  # Don't enforce raw string indentation
+  NestedScopeFunctions:
+    active: true
+    allowedDepth: 2  # Limit nested scope functions (let, apply, etc.)
+  RedundantHigherOrderMapUsage:
+    active: false  # Don't enforce during conversion
+  ReplaceSafeCallChainWithRun:
+    active: false  # Don't enforce Kotlin idioms during initial conversion
+  TrimMultilineRawString:
+    active: false  # Don't enforce trimming
+  UnnecessaryApply:
+    active: false  # Allow during conversion
+  UnnecessaryFilter:
+    active: false  # Don't enforce during conversion
+  UnnecessaryLet:
+    active: false  # Allow during conversion
+  UseAnyOrNoneInsteadOfFind:
+    active: false  # Don't enforce during conversion
+  UseCheckNotNull:
+    active: false  # Don't enforce Kotlin idioms during conversion
+  UseCheckOrError:
+    active: false  # Don't enforce during conversion
+  UseEmptyCounterpart:
+    active: false  # Don't enforce isEmpty() vs size == 0
+  UseIfEmptyOrIfBlank:
+    active: false  # Don't enforce during conversion
+  UseIsNullOrEmpty:
+    active: false  # Don't enforce during conversion
+  UseOrEmpty:
+    active: false  # Don't enforce during conversion
+  UseRequire:
+    active: false  # Don't enforce require() during conversion
+  UseRequireNotNull:
+    active: false  # Don't enforce during conversion
+  UseSumOfInsteadOfFlatMapSize:
+    active: false  # Don't enforce during conversion
+  UselessCallOnNotNull:
+    active: true
+
+style:
+  active: true
   BracesOnIfStatements:
     active: false  # Allow both styles during conversion
   BracesOnWhenStatements:
@@ -395,14 +420,12 @@ style:
     excludeImportStatements: true
     excludeCommentStatements: true  # Don't check comments (JavaDoc @link can be long)
     excludeRawStrings: true
-  MayBeConst:
+  MayBeConstant:
     active: false  # Don't enforce const during conversion
   ModifierOrder:
     active: true
   MultilineLambdaItParameter:
     active: false  # Allow 'it' in multiline lambdas
-  MultilineRawStringIndentation:
-    active: false  # Don't enforce raw string indentation
   NestedClassesVisibility:
     active: false  # Allow nested class visibility patterns from Java
   NewLineAtEndOfFile:
@@ -420,15 +443,11 @@ style:
     active: false  # Allow explicit 'abstract' keyword
   OptionalUnit:
     active: false  # Allow explicit ': Unit'
-  PreferToOverPairSyntax:
-    active: false  # Allow both Pair() and to syntax
   ProtectedMemberInFinalClass:
     active: false  # Allow protected members (may be needed during conversion)
   RedundantExplicitType:
     active: false  # Allow explicit types during conversion
-  RedundantHigherOrderMapUsage:
-    active: false  # Don't enforce during conversion
-  RedundantVisibilityModifierRule:
+  RedundantVisibilityModifier:
     active: false  # Allow explicit visibility modifiers
   ReturnCount:
     active: false  # Don't limit return statements (legacy pattern)
@@ -436,7 +455,7 @@ style:
     active: false  # Don't enforce safe casts during conversion
   SerialVersionUIDInSerializableClass:
     active: true
-  SpacingBetweenPackageAndImports:
+  SpacingAfterPackageAndImports:
     active: false  # Formatting handled by ktlint
   StringShouldBeRawString:
     active: false  # Don't enforce raw strings
@@ -444,70 +463,42 @@ style:
     active: false  # Don't limit throws declarations (legacy pattern)
   TrailingWhitespace:
     active: false  # Formatting handled by ktlint
-  TrimMultilineRawString:
-    active: false  # Don't enforce trimming
   UnderscoresInNumericLiterals:
     active: false  # Don't enforce underscores in numbers
-  UnnecessaryAbstractClass:
+  AbstractClassCanBeConcreteClass:
     active: false  # Allow abstract classes (legacy pattern)
-  UnnecessaryAnnotationUseSiteTarget:
-    active: false  # Allow during conversion
-  UnnecessaryApply:
-    active: false  # Allow during conversion
+  AbstractClassCanBeInterface:
+    active: false  # Allow abstract classes (legacy pattern)
   UnnecessaryBackticks:
     active: true
   UnnecessaryBracesAroundTrailingLambda:
     active: false  # Allow during conversion
-  UnnecessaryFilter:
-    active: false  # Don't enforce during conversion
   UnnecessaryInheritance:
     active: false  # Allow explicit inheritance
   UnnecessaryInnerClass:
     active: false  # Allow inner classes (legacy pattern)
-  UnnecessaryLet:
-    active: false  # Allow during conversion
   UnnecessaryParentheses:
     active: false  # Allow extra parentheses for clarity
-  UntilInsteadOfRangeTo:
+  RangeUntilInsteadOfRangeTo:
     active: false  # Allow .. syntax
-  UnusedImports:
+  UnusedImport:
     active: true  # Remove unused imports
   UnusedParameter:
     active: false  # Allow unused parameters (may be interface requirements)
   UnusedPrivateClass:
     active: false  # Allow during conversion (may be needed)
-  UnusedPrivateMember:
+  UnusedPrivateFunction:
+    active: false  # Allow during conversion (may be used via reflection)
+  UnusedVariable:
     active: false  # Allow during conversion (may be used via reflection)
   UnusedPrivateProperty:
     active: false  # Allow during conversion
-  UseAnyOrNoneInsteadOfFind:
-    active: false  # Don't enforce during conversion
   UseArrayLiteralsInAnnotations:
     active: false  # Allow during conversion
-  UseCheckNotNull:
-    active: false  # Don't enforce Kotlin idioms during conversion
-  UseCheckOrError:
-    active: false  # Don't enforce during conversion
   UseDataClass:
     active: false  # Don't enforce data class conversion
-  UseEmptyCounterpart:
-    active: false  # Don't enforce isEmpty() vs size == 0
-  UseIfEmptyOrIfBlank:
-    active: false  # Don't enforce during conversion
   UseIfInsteadOfWhen:
     active: false  # Allow when with 2 branches
-  UseIsNullOrEmpty:
-    active: false  # Don't enforce during conversion
-  UseOrEmpty:
-    active: false  # Don't enforce during conversion
-  UseRequire:
-    active: false  # Don't enforce require() during conversion
-  UseRequireNotNull:
-    active: false  # Don't enforce during conversion
-  UseSumOfInsteadOfFlatMapSize:
-    active: false  # Don't enforce during conversion
-  UselessCallOnNotNull:
-    active: true
   UtilityClassWithPublicConstructor:
     active: false  # Allow utility classes with constructors (legacy pattern)
   VarCouldBeVal:
@@ -515,9 +506,10 @@ style:
   WildcardImport:
     active: false  # Allow wildcard imports (legacy pattern)
 
-formatting:
+ktlint:
   active: true
-  android: false
+  code_style: 'ktlint_official'
+  indentStyle: 'tab'  # Match .editorconfig
   autoCorrect: true
   AnnotationOnSeparateLine:
     active: false
@@ -531,13 +523,15 @@ formatting:
     active: false  # Don't enforce chain wrapping
   ClassName:
     active: false  # Don't enforce during conversion
+  ClassSignature:
+    active: true
+    # Same as ktlint for ktlint_official. The default 'unset' of detekt asks for the opposite layout.
+    forceMultilineWhenParameterCountGreaterOrEqualThan: '1'
   CommentSpacing:
     active: true
   CommentWrapping:
     active: false  # Don't enforce comment wrapping
   ContextReceiverMapping:
-    active: false
-  DiscouragedCommentLocation:
     active: false
   EnumEntryNameCase:
     active: false  # Don't enforce UPPER_CASE enums during conversion
@@ -575,7 +569,6 @@ formatting:
   MaximumLineLength:
     active: true
     maxLineLength: 120  # Match .editorconfig
-    ignoreComments: true  # Don't check comments (JavaDoc @link can be long)
   ModifierListSpacing:
     active: false
   ModifierOrdering:
@@ -583,8 +576,6 @@ formatting:
   MultiLineIfElse:
     active: false
   MultilineExpressionWrapping:
-    active: false
-  MultilineLoopExpression:
     active: false
   NoBlankLineBeforeRbrace:
     active: false

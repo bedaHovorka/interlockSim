@@ -175,13 +175,16 @@ class ActionValidator(
 		return actions.map { action ->
 			val verdict =
 				when {
-					action is DispatchAction.NoOp -> ValidationVerdict.Valid
+					action is DispatchAction.NoOp -> {
+						ValidationVerdict.Valid
+					}
 
-					action in seenActions ->
+					action in seenActions -> {
 						ValidationVerdict.Rejected(
 							RejectionCode.DUPLICATE_ACTION_THIS_TICK,
 							"Duplicate action in this tick: ${action.kind}"
 						)
+					}
 
 					else -> {
 						seenActions.add(action)
@@ -502,7 +505,9 @@ class ActionValidator(
 		val where =
 			when (rule) {
 				is LegalOrigins.AtSignal -> "is standing at signal '${rule.signal}'"
+
 				is LegalOrigins.AtEntry -> "is approved but has not entered the network yet (it enters at '${rule.entryInOut}')"
+
 				// Exhausts the sealed interface; unreachable for this caller: with no queued entry
 				// passed above, the rule can never be AtInOut (the rule returns it
 				// for a non-active train only).

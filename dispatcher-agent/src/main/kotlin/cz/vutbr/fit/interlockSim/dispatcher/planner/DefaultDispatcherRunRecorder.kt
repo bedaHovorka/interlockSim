@@ -738,7 +738,8 @@ class DefaultDispatcherRunRecorder(
 			generationCutCycles = generationCutCycles.get(),
 			commandSource = commandSource.get() ?: CommandSource.forArm(arm, params.model),
 			countedAutomatics = counted,
-			silentCyclesByCause = SilentCycleCause.countsFrom(byOutcome, byCause)
+			silentCyclesByCause = SilentCycleCause.countsFrom(byOutcome, byCause),
+			javaRuntimeVersion = currentJavaRuntimeVersion()
 		).withDenialFigures()
 			.withStreamAndArmFigures(failedAfterEmission)
 	}
