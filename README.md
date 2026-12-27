@@ -65,7 +65,7 @@ Since 2026 it is rewritten in Kotlin. kDisco, the jDisco-based engine of this pr
   - `cz.ksimulantenbande.kdisco:kdisco-core` (from GitHub Packages, or `mavenLocal()`; version comes from `kdiscoVersion` in `gradle.properties`)
   - Koin - dependency injection (version comes from `koinVersion` in `gradle.properties`)
   - Koog - LLM agent framework, used by `:dispatcher-agent` (version comes from `koogVersion` in `gradle.properties`)
-  - JUnit 6 (from Maven Central; version comes from `junitJupiterVersion` in `gradle.properties`)
+  - JUnit 6 (from Maven Central; versions come from `junitJupiterVersion` and `junitPlatformVersion` in `gradle.properties`)
   - assertk - assertions (version comes from `assertkVersion` in `gradle.properties`)
   - MockK - Kotlin-native mocking for sealed classes (version comes from `mockkVersion` in `gradle.properties`)
   - Burst and Mokkery - multiplatform test parameterization and mocking (version comes from `burstVersion` and `mokkeryVersion` in `gradle.properties`)
@@ -586,10 +586,9 @@ docker compose build app
 
 **Root Dockerfile (multi-stage build):**
 1. **Builder stage** - Uses Eclipse Temurin 25 JDK
-   - Builds kDisco dependency (Maven install, Java 6 compatibility)
-   - Resolves dependencies via Gradle (automatic download)
-   - Compiles Java sources (Java 25 target)
-   - Runs all tests (build fails if tests fail)
+   - Resolves dependencies via Gradle (kDisco from GitHub Packages)
+   - Compiles the Kotlin sources (Java 25 target)
+   - Runs no tests: they run in the `test-runner` stage (`docker compose --profile test build test`)
    - Creates uber JAR with all dependencies
 2. **Runner stage** - Eclipse Temurin 25 JRE with X11 libraries
    - Minimal runtime environment
