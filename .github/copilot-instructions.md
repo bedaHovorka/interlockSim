@@ -2,9 +2,8 @@
 
 **Follow [CLAUDE.md](../CLAUDE.md).** It is the single source of truth for this
 repository — read it before making any change. This file intentionally repeats
-nothing from it, with one deliberate exception: the clean-code trinity below,
-stated twice on purpose so it reaches even an agent that never follows the
-link. If the two files ever disagree, CLAUDE.md wins.
+nothing from it. The one addition is the clean-code trinity below, stated here
+so it reaches even an agent that never follows the link. If the two files ever disagree, CLAUDE.md wins.
 
 ## Where the rules live
 

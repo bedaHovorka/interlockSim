@@ -73,6 +73,10 @@ Start with [GRID_PARAMETERIZATION_README.md](GRID_PARAMETERIZATION_README.md), t
 
 Dated summaries, retrospectives, decisions, and reports. Kept for context; do not treat as current.
 
+### Whole project
+
+- [RETROSPECTIVE_2026.md](RETROSPECTIVE_2026.md) - one year of work: why #1823 went well, where Goal 9B grew, dispatcher plans against results, Koog gaps, and the lessons with the rule that enforces each (history, 2026-12).
+
 ### AnimatedSim milestone
 
 - [ANIMATED_SIM_MILESTONE_PREP.md](ANIMATED_SIM_MILESTONE_PREP.md) - milestone preparation analysis (history, 2026-01).
@@ -86,7 +90,6 @@ Dated summaries, retrospectives, decisions, and reports. Kept for context; do no
 ### Context and factory refactoring
 
 - [CONTEXT_INHERITANCE_INCOMPATIBILITY.md](CONTEXT_INHERITANCE_INCOMPATIBILITY.md) - why `SimulationContext` cannot extend `EditingContext`, issue #153 (history, 2026-01).
-- [RETROSPECTIVE_2026.md](RETROSPECTIVE_2026.md) - one year of work: why #1823 went well, where Goal 9B grew, dispatcher plans against results, Koog gaps, and the lessons with the rule that enforces each (history, 2026-12).
 - [ISSUE_153_RETROSPECTIVE.md](ISSUE_153_RETROSPECTIVE.md) - retrospective of issue #153 (history, 2026-01).
 - [CONTEXT_REFACTORING_PHASE6_SUMMARY.md](CONTEXT_REFACTORING_PHASE6_SUMMARY.md) - phase 6 summary of the context refactoring (history, 2026-02).
 - [FACTORY_PATTERN_IMPLEMENTATION.md](FACTORY_PATTERN_IMPLEMENTATION.md) - factory pattern implementation summary (history, 2026-01).

@@ -81,7 +81,7 @@ if (isLinuxHost) {
 // ===========================================
 
 // :fast-sim is entirely new Kotlin code (not converted from Java), so detekt-strict.yml applies.
-// See CLAUDE.md: "detekt-strict.yml — strict rules for new Kotlin code written from scratch".
+// See docs/KOTLIN_STYLE_GUIDE.md, "Code Quality Enforcement Levels".
 // The rest of the setup (and all of ktlint) comes from the interlocksim.detekt and
 // interlocksim.ktlint convention plugins (buildSrc), except SARIF output (see below). Detekt
 // runs on the JVM regardless of the compilation target, so the plugin's jvmTarget is the

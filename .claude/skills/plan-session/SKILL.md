@@ -13,7 +13,7 @@ became 22), rested on numbers that nobody calculated (72 h planned, about 300 h 
 approved before a role checked them. The plan that went well (#1823) took the owner's decisions and a
 checked version table first. `docs/RETROSPECTIVE_2026.md` has the facts.
 
-This skill works together with `superpowers:brainstorming` (what the owner wants) and
+If the superpowers plugin is installed, this skill works together with `superpowers:brainstorming` (what the owner wants) and
 `superpowers:writing-plans` (task detail). It adds the project's own steps.
 
 ## Steps

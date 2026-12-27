@@ -846,7 +846,7 @@ InterlockSim DI modules are defined in `src/main/kotlin/cz/vutbr/fit/interlockSi
 
 - **Koin Documentation:** https://insert-koin.io/docs/reference/koin-core/
 - **Koin GitHub:** https://github.com/InsertKoinIO/koin
-- **Project Status:** See CLAUDE.md "Dependency Injection with Koin" section
+- **Project Status:** migration complete; the rules that break most often are in the root [CLAUDE.md](../CLAUDE.md)
 
 ## Common Patterns
 
@@ -1737,8 +1737,8 @@ and is not verified by this file.
 
 ### Gradle Build Commands
 
-The everyday commands (`clean build`, `test`, `integrationTest`) are in the
-[root CLAUDE.md](../CLAUDE.md); the run and package tasks (`runSim`, `runEditor`,
+The everyday commands are `./gradlew build` (build and unit tests), `./gradlew test` and
+`./gradlew integrationTest`; the full gate is `scripts/gate.sh` (see the [root CLAUDE.md](../CLAUDE.md)). The run and package tasks (`runSim`, `runEditor`,
 `runExampleGui`, `shadowJar`, and others) are in [desktop-ui/CLAUDE.md](../desktop-ui/CLAUDE.md).
 To inspect the dependency tree:
 

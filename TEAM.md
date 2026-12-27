@@ -29,7 +29,7 @@ block reservation, dispatchers, loop scenarios. `core/CLAUDE.md` has its stricte
   Parallel work uses the sonnet roles, because the opus roles are for decisions and reviews.
 - **The agent-architect stays on opus.** Do not pass another model when you call it; a hook blocks that.
   The owner wants its designs to come from deep reasoning on a model that is strong at it.
-- **Changes to this file and to the agent files** are proposed by the agent-architect and approved by the
+- **Changes to this file, the agent files and the `agent-design` skill** are proposed by the agent-architect and approved by the
   traffic-simulation-expert.
 - **Dispatcher and agent design** follows the `agent-design` skill: railway requirements first, at least
   three options, a spike per option, then a ladder of levels with pass marks, and an estimate that a

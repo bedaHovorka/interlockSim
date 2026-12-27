@@ -3,11 +3,13 @@
 # The agent file pins the model, but a `model` in the tool call would override it. Exit code 2 blocks.
 set -uo pipefail
 
-input=$(cat)
-agent=$(jq -r '.tool_input.subagent_type // ""' <<<"$input" 2>/dev/null || echo "")
-model=$(jq -r '.tool_input.model // ""' <<<"$input" 2>/dev/null || echo "")
+# python3, as in the other hooks: the project needs no second tool for JSON.
+read -r agent model < <(python3 -c '
+import json, sys
+call = json.load(sys.stdin).get("tool_input") or {}
+print(call.get("subagent_type") or "-", call.get("model") or "-")')
 
-if [[ "$agent" == "agent-architect" && -n "$model" && "$model" != "opus" ]]; then
+if [[ "$agent" == "agent-architect" && "$model" != "-" && "$model" != "opus" ]]; then
 	echo "Blocked by .claude/hooks/agent-model-guard.sh: the agent-architect runs on opus only." \
 		"Call it again without the 'model' field." >&2
 	exit 2

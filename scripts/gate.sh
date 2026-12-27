@@ -22,6 +22,10 @@ if [[ -n "$(git status --porcelain)" ]]; then
 	git status --short >&2
 	exit 1
 fi
+if [[ "$mode" == full ]] && ! docker compose version >/dev/null 2>&1; then
+	echo "gate: the full mode needs Docker Compose. Use --row only for a stack row that has a child." >&2
+	exit 1
+fi
 sha=$(git rev-parse HEAD)
 common=$(git rev-parse --path-format=absolute --git-common-dir)
 
@@ -52,8 +56,12 @@ python3 .claude/hooks/guard_git_test.py
 ./gradlew build detekt ktlintCheck test integrationTest
 
 if [[ "$mode" == full ]]; then
+	# An image name of its own: the owner's interlocksim:latest must not turn into a feature branch build.
+	override=$(mktemp --suffix=.yml)
+	trap 'rm -f "$override"' EXIT
+	printf 'services:\n  app:\n    image: interlocksim:gate\n' > "$override"
 	RUNTIME_UID=${RUNTIME_UID:-$(id -u)} RUNTIME_GID=${RUNTIME_GID:-$(id -g)} BUILD_COMMIT=$sha \
-		docker compose build app
+		docker compose -f docker-compose.yml -f "$override" build app
 fi
 
 if [[ "$(git rev-parse HEAD)" != "$sha" || -n "$(git status --porcelain)" ]]; then

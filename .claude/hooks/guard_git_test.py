@@ -272,6 +272,26 @@ class GuardTest(unittest.TestCase):
             subprocess.run(["git", "config", "--unset-all", "remote.origin.push"], cwd=self.repo, check=False)
             sh(["git", "checkout", "-q", "feature"], self.repo)
 
+    def test_second_copilot_review(self):
+        self.assert_blocked("cat <<EOF\n$(gh pr close 1)\nEOF")
+        self.assert_blocked("cat > f <<EOF\nit's `gh pr merge 1`\nEOF")
+        self.assert_allowed("cat <<'EOF'\n$(gh pr close 1) and `gh pr merge 1`\nEOF")
+        self.assert_allowed("cat <<EOF\nit's \\$(gh pr close 1), $HOME and $(date)\nEOF\ngit status")
+        self.assert_blocked('W=/x; cd "$W" && gh stack push')
+        self.assert_blocked('cd "$W" && gh stack submit --auto')
+        work = os.path.join(self.repo, "work")
+        os.makedirs(work, exist_ok=True)
+        with open(os.path.join(work, "payload.json"), "w", encoding="utf-8") as handle:
+            handle.write('{"state": "closed"}')
+        self.assert_blocked("cd work && gh api -X PATCH repos/o/r/issues/1 --input payload.json")
+        self.assert_blocked(
+            "cat > new.json <<'EOF'\n{\"state\": \"closed\"}\nEOF\ngh api -X PATCH repos/o/r/issues/1 --input new.json"
+        )
+        self.assert_blocked("gh pr create --title t --body '- Updated docs'")
+        self.assert_blocked("gh pr create -t 'add d' -b '-d'")
+        self.assert_allowed("gh pr create -d -t x -b '- Updated docs'")
+        self.assert_allowed("gh pr create --draft --title t --body '- Updated docs'")
+
 
 if __name__ == "__main__":
     unittest.main()

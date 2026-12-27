@@ -36,12 +36,14 @@ update the tests that assert on it. Do not bypass this with `@Suppress` or a com
   A hook blocks these, also when the owner asks in chat: the owner does them by hand.
 - **Size.** An order has at most 8 leaf issues and a stack at most 8 PRs. A leaf either builds or runs a
   live campaign, never both. Plan at most 60% of the time box and name the cut line. Goal 9B grew from 10
-  planned orders to 22 without these limits (docs/RETROSPECTIVE_2026.md).
+  planned orders to 22, also after it had a limit per order, so a new order needs a cut elsewhere
+  (docs/RETROSPECTIVE_2026.md).
 - **Every PR** is a draft, is linked to its issue, and gets a separate reviewer session before the owner
   merges it. The session that hands over the last PR of an order writes the real numbers into
   docs/ESTIMATE_ACTUALS.md.
 - **Work in your own worktree** under `.worktrees/`. The main checkout belongs to the owner, who can
-  build there at the same time. A worktree has no `.env`: source the main checkout's `.env`.
+  build there at the same time. A worktree has no `.env` (the GitHub Packages login that
+  Gradle needs for kDisco): source the main checkout's `.env`. `scripts/gate.sh` reads it by itself.
 
 ## Team
 
@@ -71,11 +73,19 @@ scripts/gate.sh --row    # Gradle gate only, for a stack row that has a child
 ./gradlew build detekt ktlintCheck test integrationTest   # what the Gradle gate runs
 ```
 
+The gate needs `python3`, Docker (not with `--row`) and a running local Ollama, because
+`:dispatcher-agent:integrationTest` uses it. Do not run it during a live LLM campaign.
+
 The push guard (`.claude/hooks/guard-git.sh`) refuses a push of a commit that has no recorded pass, so
 run the gate after your last commit, and push in a command of its own (not after `git commit &&`). The
 guard reads the command text only; it is a safety net, not a reason to try another route.
 
 ## Code rules that tools do not enforce
+
+The full conventions with examples are in [docs/KOTLIN_STYLE_GUIDE.md](docs/KOTLIN_STYLE_GUIDE.md): see
+"Code Modification Guidelines" (allowed, restricted and prohibited changes), "Dependency Injection with
+Koin", "Code Quality Enforcement", "Test Fixtures and Utilities", "Build & Development Environment" and
+"Logging Configuration". The rules below are the ones that no tool checks and that break most often.
 
 - Changed code is covered by tests. Convert a test that no longer fits; do not delete it.
 - Never disable a ktlint task and never add a workaround comment for it. The only exception is the JMH

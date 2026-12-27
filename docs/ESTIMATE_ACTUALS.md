@@ -18,9 +18,12 @@ pull request of the work fills in the real numbers.
 | Goal 10 LLM dispatcher (#532) | new feature with LLM | none | 180 (6 months) | none | 1 parent PR #721 | 61 | not recorded | Pass bar of 8/10 not reached: best LLM cell 5/10 |
 | Goal 9B (#1434) | feature with LLM campaigns | 10 orders | 38 (to 2027-01-03) | exit campaign 72 | 86 PRs, 15 orders | 30 | exit campaign did not run | 5 replans; 50 items moved to Goal 9C; the code puts the exit campaign at about 300 h |
 | Goal 9B Order 8 | build order | not recorded | not recorded | not recorded | 33 (unchecked) | 6 | not recorded | One stack of 25 rows, 3 full rebases; the reason for the 8/8 limit |
-| Goal 9B Order 13 | live run | not recorded | not recorded | not recorded | 1 (#1834) | 1 | 6.92 (unchecked) | Success rate 0.217 (unchecked) |
+| Goal 10 SP2c dispatcher redesign (#822) | feature with LLM runs | none | 74 (Gantt chart in #822, 3 August to mid-October) | none | 23 (with SP2c in the title) | 25 | not recorded | Far faster than planned, but the pass bar of 8/10 was not reached |
+| Goal 9B Order 11 | build order | not recorded | not recorded | not recorded | 8 (unchecked) | 1 | not recorded | Fixes before the acceptance run |
+| Goal 9B Order 12 (#1445) | live run | none | not recorded | 14, slot of 20 reserved | 0 | 1 | 7.7 | 6 wired runs at a measured rate of 0.21, planned with 0.1; the acceptance failed (19 of 20) |
+| Goal 9B Order 13 (#1448) | live run | not recorded | not recorded | 15 | 1 (#1834) | 1 | 6.9 | One run of 5400 simulated seconds; measured rate 0.217, planned with 0.1 |
 | #986 CLAUDE.md split | documents | none | none | 0 | 1 | under 1 | 0 | +612 / -504 lines, 8 files |
-| #1874 Claude Code setup, part 1 | documents and hooks | 1 | 1 (0.5 to 1.5) | 0 | 1 (#1878) | 0.5 to handover on 2026-12-27; the merge date is open | 0 | Reference: #986. Not planned: a second commit, because a review of the guard found false blocks and misses; 2 gate runs of about 14 minutes |
+| #1874 Claude Code setup, part 1 | documents and hooks | 1 | 1 (0.5 to 1.5) | 0 | 1 (#1878) | 0.5 to handover on 2026-12-27; the merge date is open | 0 | Reference: #986. Not planned: four review rounds after the first push, mostly for the push guard |
 
 ## How to read it
 

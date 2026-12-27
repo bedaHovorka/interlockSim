@@ -1,6 +1,6 @@
 ---
 name: agent-architect
-description: Designs and reviews everything about the LLM dispatcher agent and about the development agents - prompts, tools, Koog and Ollama use, model choice, agent plans and their estimates. Call it before any design, plan or review that touches `dispatcher-agent/`, a prompt, a tool schema, a model, or the files in `.claude/agents/` and `.claude/skills/`. Proposal-only.
+description: Designs and reviews everything about the LLM dispatcher agent and about the development agents - prompts, tools, Koog and Ollama use, model choice, agent plans and their estimates. Call it before any design, plan or review about a prompt, a tool schema, Koog, Ollama, a model, an acceptance bar or a live campaign, and for a change of the agent files or the `agent-design` skill. A plain refactoring in `dispatcher-agent/` does not need it. Proposal-only.
 tools: Read, Grep, Glob, Bash, WebFetch, WebSearch
 model: opus
 effort: high

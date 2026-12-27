@@ -15,6 +15,17 @@ bar that the interface makes a correct model fail, a campaign planned at 72 h th
 So the rule of this skill is: railway requirements first, several options, a small spike for each, then
 a ladder that starts easy. Nothing big starts before something small has passed.
 
+## Two approvals, because spikes run code
+
+Plan mode allows reading only, and a spike writes code and runs the model. So the work has two rounds:
+
+- **Round 1, in plan mode:** steps 1 and 2. The owner approves a short plan: which spikes run, the time
+  box (at most 1 hour each), the number that decides. Then leave plan mode and do step 3.
+- **Round 2, back in plan mode:** steps 4 to 7. The owner approves the ladder with its estimate. Then do
+  step 8.
+
+If no assumption is unmeasured, there is nothing to spike: say so, and do both rounds as one plan.
+
 ## The sequence
 
 Do the steps in this order. Each arrow is a handover with a written result.
@@ -30,7 +41,7 @@ Do the steps in this order. Each arrow is a handover with a written result.
    each option the spike and the number that decides. It holds no recommendation, ladder or estimate
    yet: the spikes have not run. If a part is missing, send the report back; do not fill the gap yourself.
 
-3. **Spikes** - run the spike of each option that survived on paper. The main session or a
+3. **Spikes** (after the owner approved round 1) - run the spike of each option that survived on paper. The main session or a
    `kotlin-junior-dev` agent runs them, because the architect writes no files. A spike takes at most
    1 hour, uses a small fixture and the real model through Koog, and ends with the number that was named
    in advance. Check the GPU and Ollama state first (`ollama ps`, `nvidia-smi`) and run no Gradle build at
@@ -50,7 +61,7 @@ Do the steps in this order. Each arrow is a handover with a written result.
 6. **Review** - call `traffic-simulation-expert` on the plan with both estimates. For work with railway
    effect, the `railway-civil-engineer` reviews the plan too.
 
-7. **Owner approval** - through the `plan-session` skill.
+7. **Owner approval** of round 2 - through the `plan-session` skill.
 
 8. **Ladder** - build level by level:
    - L0: a direct Ollama call with the real prompt

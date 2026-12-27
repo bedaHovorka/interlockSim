@@ -15,7 +15,7 @@ Blocked:
 
 Limits: the guard reads the command text. It follows `cd`, `git -C`, `rtk`, `sh -c`, `$(...)`, subshells
 and `gh -R`, and it blocks a push whose directory or refspec it cannot read. It does not see a push inside
-a script file or an alias, and it does not know if a row is the top of a stack (a `--row` pass is enough
+a script file or an alias, it does not run for the PowerShell tool on Windows, and it does not know if a row is the top of a stack (a `--row` pass is enough
 for it). It is a safety net for mistakes, not a security boundary. Branch protection on GitHub is the
 stronger lock.
 """
@@ -61,6 +61,13 @@ GIT_MOVES_HEAD = {"checkout", "switch"}
 GH_MOVES_HEAD = {
     ("pr", "checkout"), ("stack", "checkout"), ("stack", "up"), ("stack", "down"), ("stack", "top"),
     ("stack", "bottom"),
+}
+# Options of the gh commands that this guard reads (gh pr create, gh stack add and others): their value is
+# text, not an option and not a command word.
+GH_OPTIONS_WITH_VALUE = {
+    "-R", "--repo", "-t", "--title", "-b", "--body", "-F", "--body-file", "-B", "--base", "-H", "--head",
+    "-a", "--assignee", "-l", "--label", "-m", "--milestone", "--message", "-p", "--project", "-r", "--reviewer",
+    "-T", "--template", "--recover", "--remote", "-c", "--comment", "--reason",
 }
 GH_API_OPTIONS_WITH_VALUE = {
     "-H", "--header", "-q", "--jq", "-t", "--template", "--cache", "--hostname", "-p", "--preview",
@@ -127,11 +134,16 @@ def heredoc_at(command, index):
     return None
 
 
+def heredoc_tag(match):
+    """(delimiter, quoted) of a heredoc operator. The shell expands the body only when it is not quoted."""
+    return match.group(2), bool(match.group(1)) or "\\" in match.group(0)
+
+
 def skip_heredocs(command, index, tags):
     """Read the heredoc bodies that start at `index` (the line after the operators). Return (index, bodies)."""
     bodies = []
     size = len(command)
-    for tag in tags:
+    for tag, _ in tags:
         body = []
         while index < size:
             end = command.find("\n", index)
@@ -142,6 +154,28 @@ def skip_heredocs(command, index, tags):
             body.append(line)
         bodies.append("\n".join(body))
     return index, bodies
+
+
+def body_substitutions(body):
+    """The commands that the shell runs while it expands an unquoted heredoc body. Quotes are plain text there."""
+    found = []
+    index = 0
+    size = len(body)
+    while index < size:
+        if body[index] == "\\":
+            index += 2
+        elif body[index] == "`":
+            end = body.find("`", index + 1)
+            end = size if end == -1 else end
+            found.append(body[index + 1:end])
+            index = end + 1
+        elif body.startswith("$(", index) and not body.startswith("$((", index):
+            end = closing_paren(body, index + 1)
+            found.append(body[index + 2:end])
+            index = end + 1
+        else:
+            index += 1
+    return found
 
 
 def closing_paren(command, start):
@@ -164,7 +198,7 @@ def closing_paren(command, start):
             quote = char
         elif heredoc_at(command, index):
             match = heredoc_at(command, index)
-            pending.append(match.group(2))
+            pending.append(heredoc_tag(match))
             index = match.end() - 1
         elif char == "\n" and pending:
             index, _ = skip_heredocs(command, index + 1, pending)
@@ -246,7 +280,7 @@ def scan(command):
             continue
         match = heredoc_at(command, index)
         if match:
-            pending.append(match.group(2))
+            pending.append(heredoc_tag(match))
             out.append(" ")
             index = match.end()
             word_start = True
@@ -254,6 +288,11 @@ def scan(command):
         if char == "\n":
             out.append(char)
             index, found = skip_heredocs(command, index + 1, pending)
+            for (_, quoted), body in zip(pending, found):
+                for text in [] if quoted else body_substitutions(body):
+                    name = SUBSTITUTION + str(next(COUNTER))
+                    inner[name] = text
+                    out.append(name + "\n")
             bodies += found
             pending = []
             word_start = True
@@ -473,7 +512,12 @@ def check_ref(cwd, source, target):
 
 
 def check_stack_push(line):
-    if line.cwd is None or not same_repo(line.cwd):
+    if line.cwd is None:
+        raise Block(
+            "the guard cannot follow the directory of this stack push (a variable in `cd`, or `cd -`). "
+            "Write the path out, and push in a command of its own."
+        )
+    if not same_repo(line.cwd):
         return
     if line.tip_moved:
         raise Block(
@@ -508,17 +552,22 @@ def check_stack_push(line):
 
 
 def read_payload(value, line):
-    """The content behind `@file` or `@-` of a gh api field, or the value itself."""
+    """The content behind `@file` or `@-` of a gh api field, or the value itself.
+
+    A file that this command line writes first (`cat > f <<EOF ...; gh api --input f`) is not there yet or
+    holds old text, so the text of the command line counts too.
+    """
     if not value.startswith("@"):
         return value
-    path = value[1:]
+    path = os.path.expandvars(os.path.expanduser(value[1:]))
     if path == "-":
         return "\n".join(line.bodies)
     try:
-        with open(resolve(line.cwd or project_dir(), path) or path, encoding="utf-8", errors="replace") as handle:
-            return handle.read()
+        with open(os.path.join(line.cwd or "", path), encoding="utf-8", errors="replace") as handle:
+            content = handle.read()
     except OSError:
-        return ""
+        return line.raw
+    return content + "\n" + line.raw if line.raw.count(os.path.basename(path)) > 1 else content
 
 
 def check_gh_api(args, line):
@@ -588,11 +637,21 @@ def check_gh(args, line):
     index = 0
     while index < len(args):
         arg = args[index]
-        if arg in ("-R", "--repo"):
-            index += 2
-            continue
-        (flags if arg.startswith("-") else words).append(arg)
         index += 1
+        if arg in GH_OPTIONS_WITH_VALUE:
+            index += 1
+        elif arg.startswith("--"):
+            flags.append(arg)
+        elif arg.startswith("-") and len(arg) > 1:
+            # A cluster such as -dt: the first letter that takes a value ends it. The value is the rest
+            # of the word, or the next word.
+            for position, letter in enumerate(arg[1:], start=1):
+                if f"-{letter}" in GH_OPTIONS_WITH_VALUE:
+                    index += position == len(arg) - 1
+                    break
+                flags.append(f"-{letter}")
+        else:
+            words.append(arg)
     if "--help" in flags or "-h" in flags:
         return
     action = tuple(words[:2])
@@ -604,8 +663,7 @@ def check_gh(args, line):
         raise Block("marking a pull request ready is owner-only. Pull requests stay drafts until the owner decides.")
     if action in (("pr", "create"), ("pr", "new")):
         long_draft = any(flag == "--draft" or flag.startswith("--draft=") and flag != "--draft=false" for flag in flags)
-        short_draft = any(not flag.startswith("--") and "d" in flag for flag in flags)
-        if not long_draft and not short_draft:
+        if not long_draft and "-d" not in flags:
             raise Block("every pull request starts as a draft. Add --draft.")
     if action == ("stack", "sync"):
         raise Block(
