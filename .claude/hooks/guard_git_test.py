@@ -208,6 +208,47 @@ class GuardTest(unittest.TestCase):
         self.assert_blocked("kill $(pgrep -f gradle)")
         self.assert_allowed("pgrep -f gradle")
 
+    def test_second_review_round_normal_forms(self):
+        self.assert_allowed(
+            "git commit -m \"$(cat <<'EOF'\nFix guard\n\n1) block `git push origin develop`\nEOF\n)\""
+        )
+        self.assert_allowed("x=$(grep -c ')' f) && git push origin passed")
+        self.assert_allowed(
+            "gh api graphql -f query=\"$(cat <<'EOF'\nmutation { resolveReviewThread(input: {threadId: \"x\"})"
+            " { thread { isResolved } } }\nEOF\n)\""
+        )
+        self.assert_allowed("gh pr comment 1 --body $'it\\'s ready'")
+        self.assert_allowed("cat > f <<\\EOF\nit's a new push\nEOF")
+        self.assert_allowed("git tag v9 && git push origin v9")
+        self.assert_allowed("git checkout -- f && git push origin passed")
+        self.assert_allowed(f"git -C {self.other} commit -m x; git push origin passed")
+        self.assert_allowed("git push origin passed > >(tee /tmp/guard-test.log) 2>&1")
+        self.assert_allowed("pgrep -f gradle; echo 'I do not kill it'")
+        self.assert_allowed("git push --help")
+        self.assert_allowed("echo $((1 << 2))\ngit status")
+        self.assert_allowed(f"cd {self.other} && out=$(git push origin develop)")
+
+    def test_second_review_round_misses(self):
+        self.assert_blocked("git commit -m x && out=$(git push origin passed 2>&1)")
+        self.assert_blocked("out=$(git commit -m x) && git push origin passed")
+        self.assert_blocked("bash -c 'git commit -am x' && git push origin passed")
+        self.assert_blocked("gh stack add -Am msg b2 && git push origin passed")
+        self.assert_blocked("git checkout develop && git push origin HEAD")
+        self.assert_blocked(f"cd {self.repo} && out=$(git push origin develop 2>&1)", cwd=self.other)
+        self.assert_blocked("echo $((1 << 2))\ngit push origin develop")
+        self.assert_blocked(f"(cd {self.other}; ls)>/dev/null; git push origin develop")
+        self.assert_blocked("git worktree add ../zz foo && cd ../zz && git push origin develop")
+        self.assert_blocked("cd /nonexistent-dir-xyz; git push origin develop")
+        self.assert_blocked("gh api graphql --field=query='mutation{closeIssue(input:{})}'")
+        self.assert_blocked("gh api graphql -fquery='mutation{closeIssue(input:{})}'")
+        self.assert_blocked(
+            "gh api graphql -f query=\"$(cat <<'EOF'\nmutation { closeIssue(input: {}) { issue { id } } }\nEOF\n)\""
+        )
+        self.assert_blocked("gh api -X PATCH repos/o/r/issues/1 -fstate=closed")
+        self.assert_blocked("gh api -X PATCH repos/o/r/issues/1 --field=state=closed")
+        self.assert_blocked("echo '{\"state\":\"closed\"}' | gh api -X PATCH repos/o/r/issues/1 --input -")
+        self.assert_blocked("ps aux | grep gradle | awk '{print $2}' | xargs kill")
+
 
 if __name__ == "__main__":
     unittest.main()

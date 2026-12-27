@@ -48,14 +48,19 @@ WRAPPERS = {
 }
 PUNCTUATION = re.compile(r"^[();<>|&]+$")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)([A-Za-z0-9_.\-]+)\1")
+HEREDOC = re.compile(r"<<-?[ \t]*\\?(['\"]?)([A-Za-z_][A-Za-z0-9_.\-]*)\1")
 PUSH_OPTIONS_WITH_VALUE = {"-o", "--push-option", "--receive-pack", "--exec"}
 GIT_OPTIONS_WITH_VALUE = {"-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix"}
-# git and gh steps that move HEAD or a branch: a push after one of them in the same line is not checked.
-GIT_MOVES = {"commit", "merge", "rebase", "cherry-pick", "revert", "reset", "checkout", "switch", "pull", "am"}
-GH_MOVES = {
-    ("pr", "checkout"), ("stack", "rebase"), ("stack", "checkout"),
-    ("stack", "up"), ("stack", "down"), ("stack", "top"), ("stack", "bottom"),
+# Steps that give a branch a new tip: after one of them in the same line, no push can be checked,
+# because the guard reads the gate pass before the line runs.
+GIT_MOVES_TIP = {"commit", "merge", "rebase", "cherry-pick", "revert", "reset", "pull", "am"}
+GH_MOVES_TIP = {("stack", "rebase"), ("stack", "add")}
+# Steps that only change which branch HEAD names: after one of them, a push that relies on HEAD
+# (no refspec, or the word HEAD) cannot be checked. A push of a branch by name still can.
+GIT_MOVES_HEAD = {"checkout", "switch"}
+GH_MOVES_HEAD = {
+    ("pr", "checkout"), ("stack", "checkout"), ("stack", "up"), ("stack", "down"), ("stack", "top"),
+    ("stack", "bottom"),
 }
 GH_API_OPTIONS_WITH_VALUE = {
     "-H", "--header", "-q", "--jq", "-t", "--template", "--cache", "--hostname", "-p", "--preview",
@@ -65,9 +70,11 @@ GRAPHQL_OWNER_ONLY = re.compile(
     r"|markPullRequestReadyForReview|deleteRef)\s*\(|\bstate\s*:\s*CLOSED\b"
 )
 OWNER_ONLY = "This action belongs to the owner. Tell the owner that it is ready; do not try another route."
-# What scan() leaves in place of `$(...)` or backticks. It has a `$`, so a path or a refspec that
-# holds it counts as "cannot read".
-SUBSTITUTION = "$GUARD_SUBSTITUTION"
+# What scan() leaves in place of `$(...)` or backticks, with a number. It has a `$`, so a path or a
+# refspec that holds it counts as "cannot read".
+SUBSTITUTION = "$GUARD_SUBSTITUTION_"
+PLACEHOLDER = re.compile(r"\$GUARD_SUBSTITUTION_\d+")
+COUNTER = iter(range(10 ** 9))
 RISKY_WORDS = re.compile(r"\b(push|merge|close|ready|create|new|sync|submit|pkill|killall)\b")
 
 
@@ -109,19 +116,81 @@ def resolve(base, path):
     path = os.path.expandvars(os.path.expanduser(path))
     if "$" in path or "`" in path or path == "-":
         return None
-    return os.path.normpath(os.path.join(base, path))
+    path = os.path.normpath(os.path.join(base, path))
+    return path if os.path.isdir(path) else None
+
+
+def heredoc_at(command, index):
+    """The heredoc operator that starts at `index`, or None. `<<<` and a shift such as `1 << 2` are none."""
+    if command.startswith("<<", index) and not command.startswith("<<<", index) and command[index - 1:index] != "<":
+        return HEREDOC.match(command, index)
+    return None
+
+
+def skip_heredocs(command, index, tags):
+    """Read the heredoc bodies that start at `index` (the line after the operators). Return (index, bodies)."""
+    bodies = []
+    size = len(command)
+    for tag in tags:
+        body = []
+        while index < size:
+            end = command.find("\n", index)
+            line = command[index:] if end == -1 else command[index:end]
+            index = size if end == -1 else end + 1
+            if line.strip() == tag:
+                break
+            body.append(line)
+        bodies.append("\n".join(body))
+    return index, bodies
+
+
+def closing_paren(command, start):
+    """The index of the `)` that closes the `(` at `start`. Quotes and heredoc bodies do not count."""
+    depth = 0
+    quote = None
+    pending = []
+    index = start
+    size = len(command)
+    while index < size:
+        char = command[index]
+        if quote:
+            if quote == '"' and char == "\\":
+                index += 1
+            elif char == quote:
+                quote = None
+        elif char == "\\":
+            index += 1
+        elif char in "'\"":
+            quote = char
+        elif heredoc_at(command, index):
+            match = heredoc_at(command, index)
+            pending.append(match.group(2))
+            index = match.end() - 1
+        elif char == "\n" and pending:
+            index, _ = skip_heredocs(command, index + 1, pending)
+            pending = []
+            continue
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    return size
 
 
 def scan(command):
     """Take comments, heredoc bodies and command substitutions out of a shell command line.
 
     Return (code, heredoc bodies, substitutions). Comments and heredoc bodies are data, and their quotes
-    would break the tokenizer. The code inside `$(...)` and backticks is returned apart, and a placeholder
-    takes its place. The scan follows quotes: inside single quotes nothing is special.
+    would break the tokenizer. The code inside `$(...)` and backticks is returned apart, as a dict from
+    a numbered placeholder to the code, and the placeholder takes its place. The scan follows quotes:
+    inside single quotes nothing is special. A `$'...'` string becomes one plain word.
     """
     out = []
     bodies = []
-    inner = []
+    inner = {}
     pending = []
     quote = None
     word_start = True
@@ -133,18 +202,13 @@ def scan(command):
             if char == "`":
                 end = command.find("`", index + 1)
                 end = size if end == -1 else end
-                inner.append(command[index + 1:end])
+                text = command[index + 1:end]
             else:
-                depth = 0
-                end = index + 1
-                while end < size:
-                    depth += command[end] == "("
-                    depth -= command[end] == ")"
-                    if depth == 0:
-                        break
-                    end += 1
-                inner.append(command[index + 2:end])
-            out.append(SUBSTITUTION)
+                end = closing_paren(command, index + 1)
+                text = command[index + 2:end]
+            name = SUBSTITUTION + str(next(COUNTER))
+            inner[name] = text
+            out.append(name)
             index = end + 1
             word_start = False
             continue
@@ -156,6 +220,14 @@ def scan(command):
             elif char == quote:
                 quote = None
             index += 1
+            continue
+        if command.startswith("$'", index):
+            index += 2
+            while index < size and command[index] != "'":
+                index += 2 if command[index] == "\\" else 1
+            out.append("GUARD_STRING")
+            index += 1
+            word_start = False
             continue
         if char == "\\" and index + 1 < size:
             out.append(command[index:index + 2])
@@ -172,27 +244,17 @@ def scan(command):
             while index < size and command[index] != "\n":
                 index += 1
             continue
-        if command.startswith("<<", index) and not command.startswith("<<<", index) and command[index - 1:index] != "<":
-            match = HEREDOC.match(command, index)
-            if match:
-                pending.append(match.group(2))
-                out.append(" ")
-                index = match.end()
-                word_start = True
-                continue
+        match = heredoc_at(command, index)
+        if match:
+            pending.append(match.group(2))
+            out.append(" ")
+            index = match.end()
+            word_start = True
+            continue
         if char == "\n":
             out.append(char)
-            index += 1
-            for tag in pending:
-                body = []
-                while index < size:
-                    end = command.find("\n", index)
-                    line = command[index:] if end == -1 else command[index:end]
-                    index = size if end == -1 else end + 1
-                    if line.strip() == tag:
-                        break
-                    body.append(line)
-                bodies.append("\n".join(body))
+            index, found = skip_heredocs(command, index + 1, pending)
+            bodies += found
             pending = []
             word_start = True
             continue
@@ -216,20 +278,26 @@ def events(code):
         index += 1
         if not PUNCTUATION.match(token):
             words.append(token)
-        elif ("<" in token or ">" in token) and "(" not in token:
+            continue
+        redirects = "<" in token or ">" in token
+        if redirects and "(" not in token and ")" not in token:
             # A redirection: drop the file descriptor in front of it and the target after it.
+            # The target of `> >(tee log)` is a process substitution: it stays, as a subshell.
             if words and words[-1].isdigit():
                 words.pop()
+            if not (index < len(tokens) and PUNCTUATION.match(tokens[index]) and "(" in tokens[index]):
+                index += 1
+            continue
+        if words:
+            yield ("command", words)
+        words = []
+        for char in token:
+            if char == "(":
+                yield ("open",)
+            elif char == ")":
+                yield ("close",)
+        if redirects and "(" not in token:
             index += 1
-        else:
-            if words:
-                yield ("command", words)
-            words = []
-            for char in token:
-                if char == "(":
-                    yield ("open",)
-                elif char == ")":
-                    yield ("close",)
     if words:
         yield ("command", words)
 
@@ -259,17 +327,34 @@ def strip_prefix(words):
 class Line:
     """The state of one command line while the guard walks through it."""
 
-    def __init__(self, cwd, bodies, raw, moved=False):
+    def __init__(self, cwd, bodies, raw):
         self.cwd = cwd
         self.bodies = bodies
         self.raw = raw
-        self.moved = moved
+        self.tip_moved = False
+        self.head_moved = False
+        self.gradle_pids = False
+        self.new_tags = set()
+        self.values = {}
         self.subshells = []
         self.pushed = []
 
+    def child(self, bodies=None):
+        """The state for a nested piece of code: `$(...)`, `sh -c`, a heredoc fed to a shell."""
+        line = Line(self.cwd, self.bodies if bodies is None else bodies, self.raw)
+        line.tip_moved, line.head_moved, line.gradle_pids = self.tip_moved, self.head_moved, self.gradle_pids
+        line.new_tags, line.values = self.new_tags, self.values
+        return line
+
+    def take(self, child):
+        """What a nested piece of code did counts for the rest of the line."""
+        self.tip_moved = self.tip_moved or child.tip_moved
+        self.head_moved = self.head_moved or child.head_moved
+        self.gradle_pids = self.gradle_pids or child.gradle_pids
+
 
 def check_push(args, line):
-    if "--dry-run" in args or "-n" in args:
+    if "--dry-run" in args or "-n" in args or "--help" in args or "-h" in args:
         return
     if line.cwd is None:
         raise Block(
@@ -310,13 +395,16 @@ def check_push(args, line):
         raise Block("deleting a remote branch closes its pull request. " + OWNER_ONLY)
     if everything:
         raise Block("the guard cannot check a push of all branches. Push one branch: git push origin <branch>.")
-    if line.moved:
-        raise Block(
-            "this command line moves the branch or adds a commit before the push, and the guard checks the "
-            "gate pass before the line runs. Run scripts/gate.sh on the final commit, then push in a command "
-            "of its own."
-        )
+    moved = Block(
+        "this command line moves the branch or adds a commit before the push, and the guard checks the "
+        "gate pass before the line runs. Run scripts/gate.sh on the final commit, then push in a command "
+        "of its own."
+    )
+    if line.tip_moved:
+        raise moved
     refspecs = positional[1:]
+    if line.head_moved and (not refspecs or any("HEAD" in spec for spec in refspecs)):
+        raise moved
     if not refspecs:
         if "--tags" in args:
             return
@@ -336,6 +424,8 @@ def check_push(args, line):
             continue
         if "$" in spec or "`" in spec:
             raise Block("the guard cannot read a refspec with a shell variable. Write the branch name out.")
+        if spec in line.new_tags:
+            continue
         if spec.startswith("+"):
             raise Block("a +refspec is a forced push. Use --force-with-lease.")
         source, _, target = spec.partition(":")
@@ -376,7 +466,7 @@ def check_ref(cwd, source, target):
 def check_stack_push(line):
     if line.cwd is None or not same_repo(line.cwd):
         return
-    if line.moved:
+    if line.tip_moved:
         raise Block(
             "this command line moves a branch before the stack push. Run scripts/gate.sh on each row, "
             "then push in a command of its own."
@@ -427,7 +517,14 @@ def check_gh_api(args, line):
     endpoint = ""
     fields = []
     inputs = []
-    index = args.index("api") + 1
+    # Split the attached forms: --field=key=value, --raw-field=key=value, -fkey=value, -Fkey=value.
+    split = []
+    for arg in args[args.index("api") + 1:]:
+        long_form = re.match(r"^(--field|--raw-field|--input|--method)=(.*)$", arg, re.S)
+        short_form = re.match(r"^(-[fF])(.+=.*)$", arg, re.S)
+        split += list((long_form or short_form).groups()) if long_form or short_form else [arg]
+    args = ["api", *split]
+    index = 1
     while index < len(args):
         arg = args[index]
         value = args[index + 1] if index + 1 < len(args) else ""
@@ -440,14 +537,13 @@ def check_gh_api(args, line):
             key, _, content = value.partition("=")
             fields.append(f"{key}={read_payload(content, line)}")
         elif arg == "--input":
-            inputs.append(read_payload("@" + value, line))
+            # `--input -` reads stdin: a heredoc, or a pipe or here-string that only the raw text shows.
+            inputs.append(read_payload("@" + value, line) or (line.raw if value == "-" else ""))
         elif arg in GH_API_OPTIONS_WITH_VALUE:
             pass
         else:
             index -= 1
-            if arg.startswith("--method="):
-                method = arg.split("=", 1)[1].upper()
-            elif arg.startswith("-X") and len(arg) > 2:
+            if arg.startswith("-X") and len(arg) > 2:
                 method = arg[2:].upper()
             elif not arg.startswith("-") and not endpoint:
                 endpoint = arg
@@ -456,6 +552,8 @@ def check_gh_api(args, line):
     if "graphql" in path:
         queries = [field.partition("=")[2] for field in fields if field.startswith("query=")] + inputs
         for query in queries:
+            for name, text in line.values.items():
+                query = query.replace(name, text)
             if SUBSTITUTION in query:
                 raise Block("the guard cannot read a GraphQL query from a shell substitution. Use -F query=@<file>.")
             if GRAPHQL_OWNER_ONLY.search(query):
@@ -489,8 +587,8 @@ def check_gh(args, line):
     if "--help" in flags or "-h" in flags:
         return
     action = tuple(words[:2])
-    if action in GH_MOVES:
-        line.moved = True
+    line.tip_moved = line.tip_moved or action in GH_MOVES_TIP
+    line.head_moved = line.head_moved or action in GH_MOVES_HEAD
     if action in (("pr", "merge"), ("pr", "close"), ("issue", "close"), ("stack", "merge")):
         raise Block(f"'gh {' '.join(action)}' is owner-only. " + OWNER_ONLY)
     if action == ("pr", "ready") and "--undo" not in flags:
@@ -529,8 +627,13 @@ def check_git(args, line):
             break
     if index >= len(args):
         return
-    if args[index] in GIT_MOVES:
-        line.moved = True
+    here = cwd is None or same_repo(cwd)
+    if args[index] in GIT_MOVES_TIP:
+        line.tip_moved = line.tip_moved or here
+    elif args[index] in GIT_MOVES_HEAD:
+        line.head_moved = line.head_moved or here
+    elif args[index] == "tag":
+        line.new_tags.update(arg for arg in args[index + 1:] if not arg.startswith("-"))
     elif args[index] == "push":
         saved = line.cwd
         line.cwd = cwd
@@ -543,9 +646,11 @@ def check_git(args, line):
 def check_command(command, line, depth=0):
     code, bodies, inner = scan(command)
     line.bodies = line.bodies + bodies
-    if depth < 3:
-        for text in inner:
-            check_command(text, Line(line.cwd, line.bodies, line.raw, line.moved), depth + 1)
+    for name, text in inner.items():
+        # `$(cat <<'EOF' ... EOF)` is a way to write a long string: its value is the heredoc body.
+        plain, found, _ = scan(text)
+        if plain.split() == ["cat"] and len(found) == 1:
+            line.values[name] = found[0]
     for event in events(code):
         if event[0] == "open":
             line.subshells.append(line.cwd)
@@ -554,6 +659,14 @@ def check_command(command, line, depth=0):
             if line.subshells:
                 line.cwd = line.subshells.pop()
             continue
+        if depth < 3:
+            # A substitution runs where its command stands: after the `cd` steps in front of it.
+            for word in event[1]:
+                for name in PLACEHOLDER.findall(word):
+                    if name in inner and name not in line.values:
+                        nested = line.child()
+                        check_command(inner[name], nested, depth + 1)
+                        line.take(nested)
         words = strip_prefix(event[1])
         if not words:
             continue
@@ -571,25 +684,28 @@ def check_command(command, line, depth=0):
             check_git(args, line)
         elif name == "gh":
             check_gh(args, line)
-        elif name in ("pkill", "killall") and any("gradle" in arg.lower() for arg in args):
+        elif name in ("pgrep", "pidof", "grep") and any("gradle" in arg.lower() for arg in args):
+            line.gradle_pids = True
+        elif name in ("pkill", "killall") and any("gradle" in arg.lower() for arg in args) or (
+            name == "kill" and line.gradle_pids
+        ):
             raise Block(
                 "killing Gradle by pattern can stop a run of the owner or of another session. "
                 "Stop your own run by its process id."
             )
-        elif name in ("pgrep", "pidof") and "kill" in line.raw and any("gradle" in arg.lower() for arg in args):
-            raise Block(
-                "killing every Gradle process that a pattern finds can stop a run of the owner or of another "
-                "session. Stop your own run by its process id."
-            )
         elif name in SHELLS and depth < 3:
             flags = [i for i, arg in enumerate(args[:-1]) if arg.startswith("-") and arg[1:2] != "-" and "c" in arg]
-            if flags:
-                check_command(args[flags[0] + 1], Line(line.cwd, [], line.raw, line.moved), depth + 1)
-            elif not [arg for arg in args if not arg.startswith("-")]:
-                for body in bodies:
-                    check_command(body, Line(line.cwd, [], line.raw, line.moved), depth + 1)
+            scripts = [args[flags[0] + 1]] if flags else []
+            if not flags and not [arg for arg in args if not arg.startswith("-")]:
+                scripts = bodies
+            for script in scripts:
+                nested = line.child(bodies=[])
+                check_command(script, nested, depth + 1)
+                line.take(nested)
         elif name == "eval" and depth < 3:
-            check_command(" ".join(args), Line(line.cwd, line.bodies, line.raw, line.moved), depth + 1)
+            nested = line.child()
+            check_command(" ".join(args), nested, depth + 1)
+            line.take(nested)
 
 
 def main():

@@ -27,7 +27,7 @@ if [[ -z "${JAVA_HOME:-}" && -d /usr/lib/jvm/java-25-openjdk ]]; then
     export JAVA_HOME=/usr/lib/jvm/java-25-openjdk
 fi
 OUTPUT=$(./gradlew ":$MODULE:ktlintCheck" 2>&1) && exit 0
-if grep -qiE "ktlint.*(FAILED|violation)|Lint error" <<<"$OUTPUT"; then
+if grep -qE ":ktlint[A-Za-z]*Check FAILED|KtLint found code style violations|Lint error" <<<"$OUTPUT"; then
     echo "ktlintCheck failed for :$MODULE after the edit of $RELATIVE:" >&2
     echo "$OUTPUT" | tail -40 >&2
     exit 2
