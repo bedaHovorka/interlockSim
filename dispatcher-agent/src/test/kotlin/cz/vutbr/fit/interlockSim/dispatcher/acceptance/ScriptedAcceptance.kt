@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.acceptance
 
+import cz.vutbr.fit.interlockSim.dispatcher.ResettingServerSocketFactory
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
@@ -301,6 +302,7 @@ object ScriptedAcceptance {
 		generateReply: String = """{"model":"$TAG","response":"","done":true,"load_duration":2500000000}"""
 	): MockWebServer =
 		MockWebServer().apply {
+			serverSocketFactory = ResettingServerSocketFactory
 			dispatcher =
 				object : MockDispatcher() {
 					override fun dispatch(request: RecordedRequest): MockResponse =

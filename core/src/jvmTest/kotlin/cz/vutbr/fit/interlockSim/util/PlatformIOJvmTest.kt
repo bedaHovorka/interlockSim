@@ -5,6 +5,8 @@ import assertk.assertions.isEqualTo
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.DisabledIfSystemProperty
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import java.nio.file.Files
 import java.util.Collections
 import kotlin.concurrent.thread
@@ -51,6 +53,15 @@ class PlatformIOJvmTest {
 		}
 	}
 
+	/** The write-failure path on every OS and user: a regular file cannot be a parent directory. */
+	@Test
+	fun `writeTextFile throws when the parent is a regular file`() {
+		val parent = tempPath("file-as-parent")
+		writeTextFile(parent, "not a directory")
+		assertFailsWith<IllegalStateException> { writeTextFile("$parent/no-write.txt", "content") }
+	}
+
+	@DisabledOnOs(OS.WINDOWS, disabledReason = "Windows ignores the read-only attribute on directories")
 	@Test
 	@DisabledIfSystemProperty(
 		named = "user.name",
