@@ -35,7 +35,7 @@ import org.koin.dsl.module
  *
  * These two test modules used to hand-duplicate this entire scope block. The duplication let
  * them drift — [commonCoreTestModule] was missing the [CollisionDetectionService] binding until
- * `ApprovedTrainsSnapshotContractTest` (commonTest) tripped over a `NoBeanDefFoundException`
+ * `ApprovedTrainsSnapshotContractTest` (commonTest) tripped over a `NoDefinitionFoundException`
  * three layers deep. Extracting the shared scope here means a new binding is added once, via
  * `includes(sharedSimulationTestScopesModule)`, and is automatically available to both flavors.
  *

@@ -256,7 +256,7 @@ jobs:
           echo "**Simulation:** Shunting Loop (vyhybna.xml)" >> $GITHUB_STEP_SUMMARY
           echo "**Duration:** ${ELAPSED_SEC} seconds" >> $GITHUB_STEP_SUMMARY
           echo "**Koin Status:** ✓ Initialized and configured" >> $GITHUB_STEP_SUMMARY
-          echo "**Framework:** Koin 3.5.6 dependency injection active" >> $GITHUB_STEP_SUMMARY
+          echo "**Framework:** Koin dependency injection active" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
 
           echo "✓ Smoke test completed successfully (${ELAPSED_SEC}s)"

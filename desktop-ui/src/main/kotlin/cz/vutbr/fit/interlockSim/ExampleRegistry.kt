@@ -1292,7 +1292,7 @@ class ExampleRegistry {
 		// 3's run 1 went quiet after simTime=216s for exactly this reason. AgentDriverLoop counts and
 		// logs each failure, survives transient ones, and gives up loudly on a persistent one.
 		// Installed in the context's own AgentDriverLoopHolder so the end-of-run summary reports its
-		// counters. Never Scope.declare it: a declared instance leaks to later contexts (Issue #1317).
+		// counters. Never Scope.declare it: in Koin 3.5 that leaked to later contexts (Issue #1317).
 		val driverLoop =
 			AgentDriverLoop(
 				isActive = runtime::isActive,

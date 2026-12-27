@@ -66,7 +66,6 @@ dependencies {
     // Issue #1626: the LLM run preflight's /api/show tests run against a mock Ollama, never a live one.
     testImplementation("com.squareup.okhttp3:mockwebserver:$mockwebserverVersion")
     testImplementation("io.insert-koin:koin-test:$koinVersion")
-    testImplementation("io.insert-koin:koin-test-junit5:$koinVersion")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:$coroutinesVersion")
     // Shared test fixtures and XML constants (CommonTestFixtures, NetworkResources, etc.)
     testImplementation(project(":core-test"))

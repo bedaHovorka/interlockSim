@@ -806,7 +806,7 @@ fun tearDown() {
 #### Issue: Koin not started
 
 ```
-org.koin.core.error.NoBeanDefFoundException: No definition found
+org.koin.core.error.NoDefinitionFoundException: No definition found
 ```
 
 **Solution:** Ensure `startKoin { modules(...) }` is called in Main.kt before any `inject()` usage.
