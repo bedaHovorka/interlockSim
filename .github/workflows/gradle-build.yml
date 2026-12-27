@@ -427,7 +427,9 @@ jobs:
           ELAPSED_MS=$(( (END_TIME - START_TIME) / 1000000 ))
           ELAPSED_SEC=$(awk "BEGIN {printf \"%.2f\", $ELAPSED_MS / 1000}")
 
-          # stdout carries only simulation results: no startup line of the logging library
+          # stdout carries only simulation results: no startup line of the logging library.
+          # The pattern is the stdout prefix of the kotlin-logging 8 startup line; re-verify
+          # the prefix at the next major bump (it is a third-party message, not ours).
           if echo "$OUTPUT" | grep -q '^kotlin-logging:'; then
             echo "✗ Native smoke test: the logging library wrote to the output"
             echo "$OUTPUT"

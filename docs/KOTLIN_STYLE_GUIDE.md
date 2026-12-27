@@ -1055,6 +1055,8 @@ import java.util.IdentityHashMap
 import io.github.oshai.kotlinlogging.KotlinLogging
 import cz.vutbr.fit.interlockSim.objects.paths.PathSeparator
 
+// A file-level logger is the usual form; the companion-object form stays allowed (the real
+// SimpleTrack.kt file uses one).
 private val logger = KotlinLogging.logger {}
 
 abstract class SimpleTrack(
