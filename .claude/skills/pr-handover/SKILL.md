@@ -17,57 +17,72 @@ steps 2 to 4 and 6.
 
 ## Steps
 
-1. **Check the commit, not only the files.** `git status --short` is empty, and `git show --stat HEAD` lists
-   every file that you changed. An edit that is not committed passes a local build and is missing in the push.
+1. **Check the commit, not only the files.** `git status --short` is empty, and
+   `git diff --stat origin/<base>...HEAD` lists every file that you changed. An edit that is not committed passes a local build and is missing in the push.
    Commit messages say what changed and why. They do not mention lint fixes, and never say `[WIP]`.
 
-2. **Rebase onto the newest base.** `git fetch origin`, then check
+2. **Rebase onto the newest base.** If the branch is already on GitHub, first write down
+   `git rev-parse origin/<branch>`: this is the lease for step 4. Then `git fetch origin`. If the fetch moves
+   `origin/<branch>`, another session pushed: stop and find out who. Check
    `git merge-base --is-ancestor origin/<base> HEAD`. If it fails, rebase:
    - The base only got new commits: `git rebase origin/<base>`.
    - The base is a stack row that was rewritten: `git rebase --onto <new parent> <old parent sha> <branch>`.
-     A plain rebase replays the old commits of the parent and conflicts. Note the old sha before the parent
-     changes.
-   - After a solved conflict, run the Gradle gate before `git rebase --continue`:
-     `./gradlew build detekt ktlintCheck test integrationTest` (no `clean`: it breaks other builds in the same
-     tree). `scripts/gate.sh` refuses a tree in the middle of a rebase; it runs on the final commit in step 3.
-     In a worktree this command needs the login from the main checkout first:
-     `set -a; source <main checkout>/.env; set +a`.
+     A plain rebase replays the old commits of the parent and conflicts. The sign of a rewritten row:
+     `git log origin/<base>..HEAD` shows commits that are not yours. The old parent sha is then the parent of
+     your first own commit.
+   - After a solved conflict, run the Gradle gate before `git rebase --continue`. `scripts/gate.sh` refuses a
+     tree in the middle of a rebase; it runs on the final commit in step 3. Use one Bash call, because variables
+     do not survive to the next one. No `clean`: it breaks other builds in the same tree.
 
-3. **Run the gate after the last commit.** `scripts/gate.sh`; with `--row` only for a stack row that has a
+     ```bash
+     git add <solved files>
+     set -a; source <main checkout>/.env; set +a
+     JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew build detekt ktlintCheck test integrationTest
+     ```
+
+3. **Run the gate after the last commit.** If this is the last PR of an order, or the only PR of its issue, first
+   do step 9: its commit must be in the gate. Then `scripts/gate.sh`; with `--row` only for a stack row that has a
    child. This holds for docs and test PRs too, because the guard asks for a pass of the exact commit.
    - Run it in the background with the output in a log file. Read the `gate: PASS` line, not the exit code of
      a pipe.
    - One failed test is a failed gate. Do not call it "only load" or "only a timeout": find the cause, or run
      the gate again alone on a clean tree and write down both results.
-   - If the log shows no progress for 15 minutes, stop the run that you started. Never stop a Gradle run that
-     you did not start.
+   - The gate log is silent during a long test task. Look at `<module>/build/test-logs/<task>.log` too. If
+     neither file grows for 15 minutes, stop the run that you started. Never stop a Gradle run that you did not
+     start.
 
-4. **Push in a command of its own.** `git push -u origin <branch>` the first time. After a rebase:
-   `git push --force-with-lease=<branch>:<old remote sha> origin <branch>`. The explicit sha matters: without
-   it, a `git fetch` in between makes the lease accept work of another session. Then check that
-   `git rev-parse HEAD` equals `gh pr view <N> --json headRefOid`.
+4. **Push in a command of its own.** `git push -u origin <branch>` the first time, `git push origin <branch>` for a new commit.
+   After a rebase: `git push --force-with-lease=<branch>:<sha from step 2> origin <branch>`. The explicit sha
+   matters: without it, a `git fetch` in between makes the lease accept work of another session. After each push,
+   `git ls-remote origin refs/heads/<branch>` must show the sha of `git rev-parse HEAD`.
 
-5. **Create the draft PR and link it, in this order.** GitHub makes the link only while the base is the default
+5. **Create the draft PR right after the first push, and link it, in this order.** GitHub makes the link only while the base is the default
    branch, and it locks the base as soon as the PR is in a stack.
    1. `gh pr create --draft --base develop`, with one line `Closes #N` per issue in the body.
    2. Wait 5 seconds. `gh pr view <N> --json closingIssuesReferences` must list every issue.
    3. Only if the real base is another branch: `gh pr edit <N> --base <real base>`. The link stays.
-   4. Only for a stack: `gh stack link --base <base of the bottom row> <PR> <PR> ...`, bottom to top. Without
-      `--base` the bottom PR goes to `develop`. Check `baseRefName` of the bottom PR.
+   4. If the base is the branch of another open PR, the two form a stack:
+      `gh stack link --base <base of the bottom row> <PR> <PR> ...`, bottom to top. To add to an existing stack:
+      `gh stack link <stack number> <PR>`. Without `--base` the bottom PR of a new stack goes to `develop`: check
+      its `baseRefName`. Use PR numbers, never branch names: with a name the command pushes that branch,
+      and no gate is checked.
 
    `Part of #N` makes no link. If the PR does only a part of an issue, first move the rest into a new issue
-   (labels, milestone and sub-issue link like its parent), then close the smaller issue with this PR.
+   (labels, milestone and sub-issue link like the old one), and cut the old issue down to what this PR does. Then
+   the PR closes the old issue in full.
    The link is the job of this session, also for a PR that one of its agents opened.
 
 6. **Wait until the remote is green.** All of these must hold for the head commit of the PR:
    - **CI:** `gh pr checks <N>` shows only passed checks.
    - **A new Sonar analysis.** Sonar starts only after a successful CI run. The analysis is new when its
-     `analysisDate` is later than the end of that CI run. Do not compare the commit sha: Sonar shows the sha of
+     `analysisDate` is later than the end of that CI run (`gh run list --commit <sha> --json name,updatedAt`). Do not compare the commit sha: Sonar shows the sha of
      the default branch there.
-   - **Gate status `OK`.** `NONE` means that there is no analysis, and then "0 issues" proves nothing.
+   - **Gate status `OK`.** `NONE` means that there is no analysis, and then "0 issues" proves nothing. This
+     happens when the PR did not exist yet when CI ended: `gh run rerun <run id>`, and Sonar follows.
    - **0 open issues and 0 hotspots to review.** The gate can be `OK` with an open issue.
-   - **New coverage at least 80 %, new duplication at most 3 %.** A PR with only docs or tests has no value
-     here. The value is in `periods[0].value`.
+   - **New coverage at least 80 %, new duplication at most 3 %.** An empty `measures`
+     list means that the PR has no new code that Sonar measures: that is fine. The value is in
+     `periods[0].value`.
 
    The API answers without a login:
 
@@ -83,18 +98,18 @@ steps 2 to 4 and 6.
 7. **If the remote is red, find out why first.**
    - The code: reproduce the failing step on this machine, fix it, and go back to step 1.
    - Not the code (HTTP 429 from Maven Central, a runner that was lost, the 45-minute job limit): wait until
-     the cause is gone, then `gh run rerun <run id> --failed`. A red run without a test result is a missing
+     the cause is gone, then `gh run rerun <run id> --failed`. A job that hangs: `gh run cancel <run id>` first.
+     A red run without a test result is a missing
      result, not a pass.
 
 8. **Hand over.** The PR text says what changed, what was checked with its numbers, what is not done, and "needs
-   a reviewer session before the merge". Role reviews inside the build session do not replace that session. If a
-   reviewer session runs (`ListAgents`), send it the PR number and the head sha, and run
-   `git checkout --detach` in your worktree so that it can take the branch. After that, do not push to
-   the PR. A later finding goes into a PR comment. The owner merges.
+   a reviewer session before the merge". Role reviews inside the build session do not replace that session. Always
+   run `git checkout --detach` in your worktree at the end, so that the reviewer session can take the branch. If
+   one runs (`ListAgents`), send it the PR number and the head sha. After that, do not push to the PR. A later finding goes into a PR comment. The owner merges.
 
-9. **Write the real numbers.** If this is the last PR of an order or an issue, fill in its row in
-   `docs/ESTIMATE_ACTUALS.md` in this PR, before the final gate. The merge date is not known yet: write
-   the days to the handover and say so.
+9. **Write the real numbers (before the gate of step 3).** The last PR of an order, or the only PR of an issue with
+   a row in `docs/ESTIMATE_ACTUALS.md`, fills in that row. The merge date is not known yet: write the days
+   to the handover and say so.
 
 ## Keep this skill current
 

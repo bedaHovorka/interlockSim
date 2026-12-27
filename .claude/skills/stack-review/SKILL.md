@@ -12,22 +12,32 @@ times. The review of one row is the job of `pr-review`. This skill holds only wh
 the rebase, one gate pass per row, and notes that survive a compaction.
 
 **One row at a time.** The rows above a changed row are rebased on this machine only. Each row is gated and
-pushed when its turn comes. A gate takes about 13 minutes, so gating all rows above after each fix costs about 28
-extra gates in a stack of 8 rows. This way it costs about 8.
+pushed when its turn comes. With a fix in each row of a stack of 8, gating all rows above after each fix costs 28 extra
+gates of about 13 minutes. This way it costs 7: one more for each row that was rebased.
 
-## Before the first row (plan mode)
+## Plan (plan mode, read-only)
 
-1. Create your own worktree under `.worktrees/`, and stay in it. Never use the main checkout: it belongs to the
-   owner. One worktree is enough for the whole stack, because the `gh stack` commands switch branches in it.
-   If another worktree holds a branch of the stack, ask its session to run `git checkout --detach` there.
+1. Build a table, bottom to top: PR, branch, base, issue, open threads, CI, Sonar, head sha. Source:
+   `gh pr list --json number,headRefName,baseRefName,headRefOid`, then the checks of `pr-handover`, step 6.
+2. Show the owner the table, and say:
+   - which rows do not meet the start condition of `pr-review`, and if there are more than 8 rows (the limit is 8);
+   - if `develop` (or another trunk) moved, or a row is behind the row below: should the whole stack be rebased
+     first, or stay on its old base? Without a rebase, the rows stay as they are until the owner merges;
+   - the time: a row with a fix costs up to two gates and two CI runs, one after the other. The last CI run of
+     PR #1878 took about 37 minutes, and Sonar comes after it.
+
+The approval covers pushes to the branches of this stack. Then work alone.
+
+## Set up (after the approval)
+
+1. Create your own worktree: `git worktree add --detach .worktrees/<name> origin/<trunk>`, and stay in it. Never
+   use the main checkout: it belongs to the owner. One worktree is enough for the whole stack, because the
+   `gh stack` commands switch branches in it. If another worktree holds a branch of the stack, free it as in
+   step 1 of `pr-review`: `gh stack up` does not move to such a branch, it prints a note and stays.
 2. `git config rerere.enabled true`, `git config remote.pushDefault origin`, then `gh stack checkout <stack>`
    and `gh stack view --short`. `⚠` means "needs rebase".
-3. Show the owner a table, bottom to top: PR, branch, base, issue, open threads, CI, Sonar, head sha. Say which
-   rows do not meet the start condition of `pr-review`. More than 8 rows: say so, the limit is 8.
-4. Open the notes `~/.cache/stack-review-<stack>/progress.md` with this table. The head shas in it are the
-   leases for the later pushes and the way back after a mistake.
-
-After the plan is approved, work alone. The approval covers pushes to the branches of this stack.
+3. Open the notes `~/.cache/stack-review-<stack>/progress.md` with the table. The head shas in it are the leases
+   for the later pushes and the way back after a mistake.
 
 ## For each row, bottom to top
 
@@ -47,16 +57,15 @@ After the plan is approved, work alone. The approval covers pushes to the branch
    report: the build session makes it green. If your rebase or a fix of yours in a lower row made it red, you
    repair it.
 
-4. **Run `pr-review`** for this PR. Its base is the branch of the row below. In its step 6, skip the
-   rebase onto the base (this skill did it), and use the gate mode from step 2 here. A row with no finding
-   needs no commit, no gate and no push.
+4. **Run `pr-review`** for this PR, in this worktree. Its base is the branch of the row below. Two differences:
+   in its step 1, create no worktree, only check that `HEAD` equals `origin/<branch>`; in its step 6, skip the
+   rebase and use the gate mode from step 2 here. A row with no finding needs nothing after step 2.
 
 5. **Rebase the rows above, on this machine only.** Do this if the row got a commit:
    `gh stack rebase --upstack --no-trunk`. `--no-trunk` keeps a newer `develop` out of the middle of the
-   campaign. After a conflict: solve it, run the Gradle gate (`pr-handover`, step 2), then
-   `gh stack rebase --continue`. `gh stack rebase --abort` restores all branches. Do not push the rows above
-   now.
-   On GitHub they are behind until their turn. That is expected.
+   campaign. After a conflict: solve it, `git add` and the Gradle gate as in `pr-handover`, step 2, then
+   `gh stack rebase --continue`. It ends on the row where you started. `gh stack rebase --abort` restores all
+   branches. Do not push the rows above now. On GitHub they are behind until their turn. That is expected.
 
 6. **Write the notes:** PR, commits, threads, gate, CI, Sonar numbers, the new head sha on the remote, and "rows
    above rebased locally: yes or no". After a compaction, read the notes first and compare them with
@@ -64,12 +73,11 @@ After the plan is approved, work alone. The approval covers pushes to the branch
 
 ## After the top row
 
-1. `gh stack view --short` shows no `⚠`, and every local branch equals its `origin/` branch. If one does not,
-   gate it and push it; when every row has a gate pass, `gh stack push` does all rows in one step.
+1. Every local branch equals its `origin/` branch. If one does not, treat it as in step 2 above.
+   `gh stack view --short` shows no `⚠` between two rows. On the bottom row it only says that the trunk moved.
 2. Every PR shows only its own changes: `git diff --stat origin/<base>...origin/<branch>`.
 3. Every row is green in CI and Sonar for its current head.
-4. If a row touches `sim/`, `context/navigation/` or kDisco use: run `heavyTest` (`:core`, `:desktop-ui`,
-   `:dispatcher-agent`) once, on the top branch.
+4. If `CLAUDE.md` ("Tests") asks for `heavyTest` for a change in any row: run it once, on the top branch.
 5. Report: one line per PR (fixes, threads, CI, Sonar numbers), the `heavyTest` result, new issues, what is
    open and why. Merge order is bottom to top, and the owner does it.
 
@@ -81,14 +89,16 @@ After the plan is approved, work alone. The approval covers pushes to the branch
 | Move | `gh stack bottom`, `gh stack up`, `gh stack down`, `gh stack top` |
 | Rebase the rows above, no push | `gh stack rebase --upstack --no-trunk` |
 | Push one row | `git push --force-with-lease=<branch>:<old sha> origin <branch>` |
-| Push all rows, each with a gate pass | `gh stack push` |
 
 Not used here:
 
 - `gh stack sync`: it rebases and pushes in one step, so no row can pass the gate first. The guard blocks it.
+- `gh stack push`: it pushes all rows, and the guard then asks for a gate pass of every branch in the stack, also
+  of a trunk such as `java25`. Push each row by its name.
 - `gh stack merge`: owner-only, blocked.
 - `gh stack submit`, `init`, `add`, `link`, `modify`, `unstack`: they change which PRs form the stack. A review does
   not do that. A stack that must change its shape is a question for the owner.
+- The personal skill `rebasing-open-pr-branches`: it rebases a whole stack onto its trunk. That is not a review.
 
 If `gh stack` cannot run (it asks a question when one trunk belongs to several stacks), do it by hand, row by
 row upwards, with the old heads from the notes:
@@ -97,9 +107,9 @@ still holds the same patches.
 
 ## Load on CI
 
-Start at most 4 CI runs at once. If a run hits the 45-minute job limit, go down to 3 for the later pushes:
-parallel runs slow the runners down. One row at a time stays below this limit by itself; `gh stack push` at the
-end does not when more than 4 rows changed, so push those rows in groups.
+Start at most 4 CI runs at once, and at most 3 after a run hit the 45-minute job limit: parallel runs slow the
+runners down. One row at a time stays below this by itself. Count the runs of other sessions too
+(`gh run list --status in_progress`).
 
 ## When the stack changes under you
 
@@ -120,5 +130,5 @@ step. A review step that you miss here belongs into `pr-review`. Changes go thro
 | "I push all rows now, so GitHub looks clean" | Each push needs a gate and starts a CI run. Wait for the row's turn. |
 | "The rebase had no conflict, so no gate is needed" | It is a new commit. The guard asks for its pass. |
 | "The row above is green on GitHub, start the review" | Not if a lower row changed: that result is for the old commit. |
-| "`develop` moved, I rebase the whole stack onto it" | Not in the middle. Ask the owner at the end. |
+| "`develop` moved, I rebase the whole stack onto it" | Not in the middle. The plan decided it; say it in the report. |
 | "I review two rows in parallel to save time" | A fix in the lower one makes the work on the upper one stale. |
