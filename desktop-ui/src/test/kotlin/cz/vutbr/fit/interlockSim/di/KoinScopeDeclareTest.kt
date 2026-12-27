@@ -12,6 +12,9 @@ import org.koin.dsl.module
 /**
  * Pins what Koin's `Scope.declare` does with a type that has no `scoped` definition (Issue #1823). In Koin 3.5
  * such an instance leaked into every later scope of the same qualifier (Issues #1317, #1348).
+ *
+ * The leak returns with `holdInstance = true`: that flag writes the declare through to the Koin root. The
+ * dispatcher-agent context slots forbid it, and the tripwire test watches both wiring files for it.
  */
 @DisplayName("A declared instance stays in the scope that declared it")
 class KoinScopeDeclareTest {
@@ -51,5 +54,14 @@ class KoinScopeDeclareTest {
 		scope.declare(Published("new"))
 
 		assertThat(scope.get<Published>().owner).isEqualTo("new")
+	}
+
+	@Test
+	fun `declare with holdInstance true serves the instance to every other scope`() {
+		val first = koin.createScope("first", qualifier)
+		first.declare(Published("first"), holdInstance = true)
+		val second = koin.createScope("second", qualifier)
+
+		assertThat(second.getOrNull<Published>()?.owner).isEqualTo("first")
 	}
 }

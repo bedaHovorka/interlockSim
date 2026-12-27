@@ -174,7 +174,7 @@ val dispatcherAgentModule: Module =
 		// to the station: 2 on vyhybna, 4 on Cerveny Ujezd. A singleton fixed every station at the
 		// vyhybna default. The caller passes the capacity explicitly — the wiring layer takes it
 		// from its own loop (ShuntingLoop.stationCapacity) — rather than this binding looking up a
-		// declared StationCapacity: in Koin 3.5 a declared instance is served to later contexts
+		// declared StationCapacity: in Koin 3.5 a declared instance was served to later contexts
 		// that declare none (Issue #1317). Resolving without the parameter fails, so no caller can
 		// fall back to the vyhybna default by accident.
 		factory<Dispatcher> { (capacity: StationCapacity) -> RuleBasedDispatcher(maxConcurrentTrains = capacity.value) }
