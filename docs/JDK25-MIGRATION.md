@@ -43,6 +43,9 @@ reason next to each. Raise httpclient5 and httpcore5 together. Remove a pin when
 
 - **CI:** the build workflow is `gradle-build.yml`, "Gradle Build with Kotlin 2.5 and Java 25". `sonarqube.yml`
   starts on that name. If you change the name, first bring a `sonarqube.yml` that accepts the new name to `develop`.
+- **Console output:** Gradle shows progress bars with test counts in a terminal, and plain text in a pipe, in Docker
+  and on CI. Only failed tests are named, and each test task prints one total line. `<module>/build/test-logs/<task>.log`
+  lists every test with its result. Deprecation warnings are one summary line: use `--warning-mode=all` to list them.
 - **detekt 2:** the plugin id is `dev.detekt`, and rule options are named `allowed…`. `detekt-baseline/` holds the
   old findings of rules that could not run before detekt 2. Do not add new code to it.
 - **Kotlin 2.5** warns about an ignored result of most standard library functions and of lambda calls, and warnings are

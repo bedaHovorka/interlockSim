@@ -190,6 +190,7 @@ jobs:
     # core-test has no @Timeout; its jvmTest XML is included so the artifact still holds
     # every JVM module the gate runs. if-no-files-found stays warn so a run that produced
     # no XML (compile failed before any test) does not fail this step on top of that.
+    # test-logs/ names every test with its result, because the console names only the failed ones (#1823).
     # wire-actual/ exists only after a failed AgentWireBodyTest: the request bodies that were really sent.
     - name: Upload test results
       uses: actions/upload-artifact@v4
@@ -206,6 +207,10 @@ jobs:
           dispatcher-agent/build/wire-actual/
           desktop-ui/build/test-results/
           core-test/build/test-results/jvmTest/
+          core/build/test-logs/
+          core-test/build/test-logs/
+          dispatcher-agent/build/test-logs/
+          desktop-ui/build/test-logs/
         retention-days: 30
         if-no-files-found: warn
 
@@ -340,6 +345,16 @@ jobs:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: ./gradlew :core:linuxX64Test --no-daemon --stacktrace
 
+    # The only record of the passed native tests: the XML report of this task is off (#1139, gradle/gradle#33990).
+    - name: Upload core native test log
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: test-logs-core-native-${{ github.sha }}
+        path: core/build/test-logs/
+        retention-days: 30
+        if-no-files-found: warn
+
   fast-sim:
     runs-on: ubuntu-latest
     permissions:
@@ -413,6 +428,17 @@ jobs:
         GITHUB_ACTOR: ${{ github.actor }}
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: ./gradlew :fast-sim:linuxX64Test --no-daemon --stacktrace
+
+    - name: Upload fast-sim native test results
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: test-results-fast-sim-native-${{ github.sha }}
+        path: |
+          fast-sim/build/test-results/linuxX64Test/
+          fast-sim/build/test-logs/
+        retention-days: 30
+        if-no-files-found: warn
 
     - name: Smoke test — native binary (shuntingLoop 1024s)
       timeout-minutes: 8

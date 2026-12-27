@@ -15,6 +15,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins {
 	kotlin("multiplatform")
 	id("interlocksim.detekt")
+	id("interlocksim.test-output")
 }
 
 // Load versions from root gradle.properties

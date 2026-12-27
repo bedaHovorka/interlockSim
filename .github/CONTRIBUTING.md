@@ -182,7 +182,8 @@ Time in the runner queue is not included.
 
 **Artifacts Produced:**
 - `interlockSim-jar-{sha}` - Compiled JAR (90 days)
-- `test-results-{sha}` - Test results XML (30 days)
+- `test-results-{sha}` - Test results XML and test logs (30 days)
+- `test-logs-core-native-{sha}`, `test-results-fast-sim-native-{sha}` - Results of the native tests (30 days)
 - `sonar-inputs-{sha}` - Compiled classes, test results, JaCoCo XML for SonarQube Analysis to reuse (7 days)
 
 #### 2. SonarQube Analysis

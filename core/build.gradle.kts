@@ -40,6 +40,7 @@ plugins {
     kotlin("multiplatform")
     kotlin("plugin.serialization")
     id("interlocksim.detekt")
+    id("interlocksim.test-output")
     id("interlocksim.ktlint")
     id("app.cash.burst")
     id("dev.mokkery")
@@ -106,25 +107,6 @@ kotlin {
             // An explicit @Timeout still wins (Issue #1821).
             systemProperty("junit.jupiter.execution.timeout.testable.method.default", "120 s")
             maxParallelForks = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
-            testLogging {
-                events("passed", "skipped", "failed")
-                exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-                showExceptions = true
-                showCauses = true
-                showStackTraces = true
-                showStandardStreams = false
-                afterSuite(
-                    KotlinClosure2({ desc: TestDescriptor, result: TestResult ->
-                        if (desc.parent == null) {
-                            println("\n:core Test Results: ${result.resultType}")
-                            println("  Tests run: ${result.testCount}")
-                            println("  Passed: ${result.successfulTestCount}")
-                            println("  Failed: ${result.failedTestCount}")
-                            println("  Skipped: ${result.skippedTestCount}")
-                        }
-                    }),
-                )
-            }
         }
     }
 
@@ -283,7 +265,7 @@ if (isLinuxHost) {
 }
 
 // ===========================================
-// linuxX64 Test Output Configuration
+// linuxX64 Test Report Configuration
 // ===========================================
 
 if (isLinuxHost) {
@@ -294,30 +276,10 @@ if (isLinuxHost) {
         // results" / IllegalArgumentException: Multiple entries with same key, failing the
         // task despite all tests passing. Unresolved upstream: gradle/gradle#33990 (KT-69896
         // tracks the Kotlin-side fix). No consumer reads this task's XML report, so disabling
-        // it sidesteps the crash without losing anything — console output (via testLogging
-        // below) still reports full pass/fail detail.
+        // it sidesteps the crash without losing anything: build/test-logs/linuxX64Test.log (the
+        // interlocksim.test-output plugin) names every test with its result.
         reports.junitXml.required.set(false)
         reports.html.required.set(false)
-
-        testLogging {
-            events("passed", "skipped", "failed")
-            exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-            showExceptions = true
-            showCauses = true
-            showStackTraces = true
-            showStandardStreams = false
-            afterSuite(
-                KotlinClosure2({ desc: TestDescriptor, result: TestResult ->
-                    if (desc.parent == null) {
-                        println("\n:core linuxX64 Test Results: ${result.resultType}")
-                        println("  Tests run: ${result.testCount}")
-                        println("  Passed: ${result.successfulTestCount}")
-                        println("  Failed: ${result.failedTestCount}")
-                        println("  Skipped: ${result.skippedTestCount}")
-                    }
-                }),
-            )
-        }
     }
 }
 
@@ -348,27 +310,6 @@ val integrationTest by tasks.registering(Test::class) {
     }
 
     maxParallelForks = 1
-
-    testLogging {
-        events("passed", "skipped", "failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-        showExceptions = true
-        showCauses = true
-        showStackTraces = true
-        showStandardStreams = false
-
-        afterSuite(
-            KotlinClosure2({ desc: TestDescriptor, result: TestResult ->
-                if (desc.parent == null) {
-                    println("\n:core Integration Test Results: ${result.resultType}")
-                    println("  Tests run: ${result.testCount}")
-                    println("  Passed: ${result.successfulTestCount}")
-                    println("  Failed: ${result.failedTestCount}")
-                    println("  Skipped: ${result.skippedTestCount}")
-                }
-            }),
-        )
-    }
 
     reports {
         junitXml.required.set(true)
@@ -406,27 +347,6 @@ val heavyTest by tasks.registering(Test::class) {
     }
 
     maxParallelForks = 1
-
-    testLogging {
-        events("passed", "skipped", "failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-        showExceptions = true
-        showCauses = true
-        showStackTraces = true
-        showStandardStreams = false
-
-        afterSuite(
-            KotlinClosure2({ desc: TestDescriptor, result: TestResult ->
-                if (desc.parent == null) {
-                    println("\n:core Heavy Test Results: ${result.resultType}")
-                    println("  Tests run: ${result.testCount}")
-                    println("  Passed: ${result.successfulTestCount}")
-                    println("  Failed: ${result.failedTestCount}")
-                    println("  Skipped: ${result.skippedTestCount}")
-                }
-            }),
-        )
-    }
 
     reports {
         junitXml.required.set(true)
@@ -623,15 +543,6 @@ val docLineAnchorCheck by tasks.registering(Test::class) {
     // integrationTest data the JaCoCo reports read.
     extensions.configure<JacocoTaskExtension> { isEnabled = false }
 
-    testLogging {
-        events("passed", "skipped", "failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-        showExceptions = true
-        showCauses = true
-        showStackTraces = true
-        showStandardStreams = false
-    }
-
     reports {
         junitXml.required.set(true)
         junitXml.outputLocation.set(file("${layout.buildDirectory.get()}/test-results/docLineAnchorCheck"))
@@ -680,15 +591,6 @@ val dtMaxSingleSiteCheck by tasks.registering(Test::class) {
     // Same reason as docLineAnchorCheck: its coverage adds nothing to the JaCoCo reports.
     extensions.configure<JacocoTaskExtension> { isEnabled = false }
 
-    testLogging {
-        events("passed", "skipped", "failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-        showExceptions = true
-        showCauses = true
-        showStackTraces = true
-        showStandardStreams = false
-    }
-
     reports {
         junitXml.required.set(true)
         junitXml.outputLocation.set(file("${layout.buildDirectory.get()}/test-results/dtMaxSingleSiteCheck"))
@@ -731,15 +633,6 @@ val navListingCallersCheck by tasks.registering(Test::class) {
 
     // Same reason as the other tripwire tasks: its coverage adds nothing to the JaCoCo reports.
     extensions.configure<JacocoTaskExtension> { isEnabled = false }
-
-    testLogging {
-        events("passed", "skipped", "failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-        showExceptions = true
-        showCauses = true
-        showStackTraces = true
-        showStandardStreams = false
-    }
 
     reports {
         junitXml.required.set(true)
@@ -785,15 +678,6 @@ val crossThreadStopCheck by tasks.registering(Test::class) {
     // Same reason as the other tripwire tasks: its coverage adds nothing to the JaCoCo reports.
     extensions.configure<JacocoTaskExtension> { isEnabled = false }
 
-    testLogging {
-        events("passed", "skipped", "failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-        showExceptions = true
-        showCauses = true
-        showStackTraces = true
-        showStandardStreams = false
-    }
-
     reports {
         junitXml.required.set(true)
         junitXml.outputLocation.set(file("${layout.buildDirectory.get()}/test-results/crossThreadStopCheck"))
@@ -831,15 +715,6 @@ val armCommandExecutionFactoryCheck by tasks.registering(Test::class) {
 
     // Same reason as the other tripwire tasks: its coverage adds nothing to the JaCoCo reports.
     extensions.configure<JacocoTaskExtension> { isEnabled = false }
-
-    testLogging {
-        events("passed", "skipped", "failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-        showExceptions = true
-        showCauses = true
-        showStackTraces = true
-        showStandardStreams = false
-    }
 
     reports {
         junitXml.required.set(true)
@@ -889,15 +764,6 @@ val emptyRouteTableCheck by tasks.registering(Test::class) {
     // Same reason as the other tripwire tasks: its coverage adds nothing to the JaCoCo reports.
     extensions.configure<JacocoTaskExtension> { isEnabled = false }
 
-    testLogging {
-        events("passed", "skipped", "failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-        showExceptions = true
-        showCauses = true
-        showStackTraces = true
-        showStandardStreams = false
-    }
-
     reports {
         junitXml.required.set(true)
         junitXml.outputLocation.set(
@@ -940,15 +806,6 @@ val renewRouteProducerCheck by tasks.registering(Test::class) {
     // Same reason as the other tripwire tasks: its coverage adds nothing to the JaCoCo reports.
     extensions.configure<JacocoTaskExtension> { isEnabled = false }
 
-    testLogging {
-        events("passed", "skipped", "failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-        showExceptions = true
-        showCauses = true
-        showStackTraces = true
-        showStandardStreams = false
-    }
-
     reports {
         junitXml.required.set(true)
         junitXml.outputLocation.set(
@@ -990,15 +847,6 @@ val deferredCancelRegistrationCheck by tasks.registering(Test::class) {
 
     // Same reason as the other tripwire tasks: its coverage adds nothing to the JaCoCo reports.
     extensions.configure<JacocoTaskExtension> { isEnabled = false }
-
-    testLogging {
-        events("passed", "skipped", "failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-        showExceptions = true
-        showCauses = true
-        showStackTraces = true
-        showStandardStreams = false
-    }
 
     reports {
         junitXml.required.set(true)
@@ -1049,15 +897,6 @@ val retiredDecisionTypesCheck by tasks.registering(Test::class) {
 
     // Same reason as the other tripwire tasks: its coverage adds nothing to the JaCoCo reports.
     extensions.configure<JacocoTaskExtension> { isEnabled = false }
-
-    testLogging {
-        events("passed", "skipped", "failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-        showExceptions = true
-        showCauses = true
-        showStackTraces = true
-        showStandardStreams = false
-    }
 
     reports {
         junitXml.required.set(true)
@@ -1200,7 +1039,7 @@ val checkCoreCommonMainPurity by tasks.registering {
             )
         }
 
-        println("commonMain purity check passed - no JVM-only code found.")
+        logger.info("commonMain purity check passed - no JVM-only code found.")
     }
 }
 

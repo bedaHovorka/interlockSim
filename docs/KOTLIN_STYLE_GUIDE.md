@@ -87,7 +87,7 @@ max_line_length = 120
 #### build.gradle.kts
 
 Ktlint, Detekt, the JaCoCo pin, and shared Sonar report-path wiring are configured in the convention plugins
-`buildSrc/src/main/kotlin/interlocksim.*.gradle.kts` (detekt, ktlint, jacoco, sonar-module). Each module applies
+`buildSrc/src/main/kotlin/interlocksim.*.gradle.kts` (detekt, ktlint, jacoco, sonar-module, test-output). Each module applies
 the relevant plugins and keeps module-specific source roots, report locations, exclusions, and task wiring:
 - **Ktlint** - Code formatting (respects .editorconfig; version comes from `ktlintPluginVersion` and `ktlintVersion` in `gradle.properties`)
 - **Detekt** - Static analysis (conservative rules in detekt.yml; version comes from `detektPluginVersion` in `gradle.properties`)
@@ -1627,7 +1627,7 @@ Dependencies are managed via Gradle with fallback strategy:
 
 Gradle automatically downloads dependencies during the build. Configuration files:
 - `build.gradle.kts` - Build configuration and dependency declarations
-- `buildSrc/src/main/kotlin/interlocksim.*.gradle.kts` - Convention plugins for detekt, ktlint, jacoco and sonar-module
+- `buildSrc/src/main/kotlin/interlocksim.*.gradle.kts` - Convention plugins for detekt, ktlint, jacoco, sonar-module and the test output
 - `settings.gradle.kts` - Project settings
 - `gradle.properties` - Version management and build properties
 

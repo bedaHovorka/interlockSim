@@ -41,6 +41,7 @@ plugins {
     kotlin("jvm")
     kotlin("plugin.serialization")
     id("interlocksim.detekt")
+    id("interlocksim.test-output")
     id("interlocksim.ktlint")
     id("interlocksim.jacoco")
     id("interlocksim.sonar-module")
@@ -173,11 +174,6 @@ tasks.test {
         excludeTags("integration-test", "heavy-test", "ollama-test")
     }
     jvmArgs("-ea")
-
-    testLogging {
-        events("passed", "skipped", "failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-    }
 }
 
 /**
@@ -216,14 +212,6 @@ val integrationTest by tasks.registering(Test::class) {
     // inherit -D, so it is forwarded only when set; unset, the default profile runs.
     providers.systemProperty("interlocksim.dispatcher.profile").orNull?.let {
         systemProperty("interlocksim.dispatcher.profile", it)
-    }
-
-    testLogging {
-        events("passed", "skipped", "failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-        showExceptions = true
-        showCauses = true
-        showStackTraces = true
     }
 
     reports {
@@ -279,15 +267,6 @@ val heavyTest by tasks.registering(Test::class) {
 
     jvmArgs("-ea")
     maxParallelForks = 1
-
-    testLogging {
-        events("passed", "skipped", "failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-        showExceptions = true
-        showCauses = true
-        showStackTraces = true
-        showStandardStreams = false
-    }
 
     reports {
         junitXml.required.set(true)
@@ -346,15 +325,6 @@ val removedTypesCheck by tasks.registering(Test::class) {
 
     // A tripwire's coverage adds nothing to the JaCoCo reports.
     extensions.configure<JacocoTaskExtension> { isEnabled = false }
-
-    testLogging {
-        events("passed", "skipped", "failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-        showExceptions = true
-        showCauses = true
-        showStackTraces = true
-        showStandardStreams = false
-    }
 
     reports {
         junitXml.required.set(true)
@@ -423,11 +393,8 @@ val modelAcceptance by tasks.registering(Test::class) {
         val suffix = if (dirty.get().isNotBlank()) "-dirty" else ""
         systemProperty("interlocksim.acceptance.commit", commit.get().trim() + suffix)
     }
-    testLogging {
-        events("passed", "skipped", "failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-        showStandardStreams = true
-    }
+    // A long manual run: its live output is its progress report.
+    testLogging.showStandardStreams = true
     reports {
         junitXml.outputLocation.set(file("${layout.buildDirectory.get()}/test-results/modelAcceptance"))
         html.outputLocation.set(file("${layout.buildDirectory.get()}/reports/tests/modelAcceptance"))
