@@ -181,7 +181,7 @@ under "Code Modification Guidelines".
 
 ## Testing
 
-JUnit 5 with AssertK assertions. Tag vocabulary:
+JUnit 6 with AssertK assertions. Tag vocabulary:
 
 - *(untagged)* - unit tests; run with `./gradlew test`
 - `integration-test` - run with `./gradlew integrationTest`
