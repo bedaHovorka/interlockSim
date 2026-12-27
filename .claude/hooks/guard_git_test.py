@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+"""Tests of guard_git.py. Run: python3 .claude/hooks/guard_git_test.py
+
+Each case feeds one Bash tool call to the guard in a throwaway git repository and checks the exit code:
+2 = blocked, 0 = allowed.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+GUARD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "guard_git.py")
+
+
+def sh(args, cwd):
+    subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True)
+
+
+class GuardTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.repo = os.path.join(cls.tmp.name, "repo")
+        cls.other = os.path.join(cls.tmp.name, "other")
+        for path in (cls.repo, cls.other):
+            os.makedirs(path)
+            sh(["git", "init", "-q", "-b", "develop"], path)
+            sh(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"], path)
+        sh(["git", "checkout", "-q", "-b", "feature"], cls.repo)
+        sh(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "work"], cls.repo)
+        sh(["git", "branch", "passed"], cls.repo)
+        sh(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "more"], cls.repo)
+        sh(["git", "tag", "v1"], cls.repo)
+        passed = subprocess.run(
+            ["git", "rev-parse", "passed"], cwd=cls.repo, check=True, capture_output=True, text=True
+        ).stdout.strip()
+        stamps = os.path.join(cls.repo, ".git", "gate-stamps")
+        os.makedirs(stamps)
+        with open(os.path.join(stamps, passed), "w", encoding="utf-8") as handle:
+            handle.write("mode=full\n")
+        cls.query = os.path.join(cls.repo, "close.graphql")
+        with open(cls.query, "w", encoding="utf-8") as handle:
+            handle.write("mutation { closeIssue(input: {issueId: \"x\"}) { issue { id } } }\n")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def code(self, command, cwd=None):
+        call = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd or self.repo}
+        env = dict(os.environ, CLAUDE_PROJECT_DIR=self.repo)
+        result = subprocess.run(
+            [sys.executable, GUARD], input=json.dumps(call), capture_output=True, text=True, env=env
+        )
+        if result.returncode == 2:
+            self.assertIn("Blocked by", result.stderr)
+        return result.returncode
+
+    def assert_blocked(self, command, cwd=None):
+        self.assertEqual(2, self.code(command, cwd), command)
+
+    def assert_allowed(self, command, cwd=None):
+        self.assertEqual(0, self.code(command, cwd), command)
+
+    def test_push_needs_a_gate_pass(self):
+        self.assert_blocked("git push")
+        self.assert_blocked("git push origin feature")
+        self.assert_blocked("git push -u origin feature")
+        self.assert_blocked("rtk git push origin feature")
+        self.assert_blocked("git push origin HEAD")
+        self.assert_blocked("git push origin HEAD:refs/heads/feature")
+        self.assert_blocked(f"git -C {self.repo} push origin feature", cwd=self.other)
+        self.assert_blocked(f"cd {self.repo} && git push origin feature", cwd=self.other)
+        self.assert_blocked("echo start; git push origin feature 2>&1 | tail -3")
+        self.assert_blocked("JAVA_HOME=/x git push origin feature")
+        self.assert_blocked("bash -c 'git push origin feature'")
+        self.assert_blocked("git push origin no-such-branch")
+
+    def test_push_with_a_gate_pass(self):
+        self.assert_allowed("git push origin passed")
+        self.assert_allowed("git push -u origin passed")
+        self.assert_allowed("git push --force-with-lease origin passed")
+        self.assert_allowed("rtk git push origin passed:refs/heads/passed")
+        self.assert_allowed("git push --dry-run origin feature")
+        self.assert_allowed("git push origin v1")
+        self.assert_allowed("git push origin --tags")
+
+    def test_protected_branches_and_force(self):
+        self.assert_blocked("git push origin develop")
+        self.assert_blocked("git push origin passed:develop")
+        self.assert_blocked("git push origin passed:refs/heads/main")
+        self.assert_blocked("git push --force origin passed")
+        self.assert_blocked("git push -f origin passed")
+        self.assert_blocked("git push origin +passed")
+        self.assert_blocked("git push origin --delete passed")
+        self.assert_blocked("git push origin :passed")
+        self.assert_blocked("git push --all origin")
+
+    def test_other_repositories_are_not_checked(self):
+        self.assert_allowed("git push origin develop", cwd=self.other)
+        self.assert_allowed(f"cd {self.other} && git push --force", cwd=self.repo)
+
+    def test_merge_and_close_are_owner_only(self):
+        self.assert_blocked("gh pr merge 1 --squash")
+        self.assert_blocked("rtk gh pr merge 1")
+        self.assert_blocked("gh -R owner/repo pr merge 1")
+        self.assert_blocked("gh pr close 1")
+        self.assert_blocked("gh issue close 1 --comment done")
+        self.assert_blocked("gh stack merge")
+        self.assert_blocked("gh api -X PUT repos/o/r/pulls/1/merge")
+        self.assert_blocked("gh api --method PUT repos/o/r/pulls/1/merge-async -f merge_method=squash")
+        self.assert_blocked("gh api -X PATCH repos/o/r/issues/1 -f state=closed")
+        self.assert_blocked("gh api -X DELETE repos/o/r/git/refs/heads/x")
+        self.assert_blocked("gh api graphql -f query='mutation { closeIssue(input: {issueId: \"x\"}) { issue { id } } }'")
+        self.assert_blocked(f"gh api graphql -F query=@{self.query}")
+        self.assert_blocked("gh api graphql -F query=@- <<'EOF'\nmutation { mergePullRequest(input: {}) { clientMutationId } }\nEOF")
+
+    def test_reading_stays_allowed(self):
+        self.assert_allowed("gh pr view 1 --json state")
+        self.assert_allowed("gh pr list --search 'merge in:title'")
+        self.assert_allowed("gh api repos/o/r/pulls/1/merge")
+        self.assert_allowed("gh api graphql -f query='query { viewer { login } }'")
+        self.assert_allowed("gh api -X PATCH repos/o/r/issues/1 -f title='closed loop'")
+        self.assert_allowed("gh issue comment 1 --body 'ready for gh pr merge by the owner'")
+        self.assert_allowed("git commit -m 'explain git push --force and gh pr close'")
+        self.assert_allowed("cat > note.txt <<'EOF'\ngit push origin develop\nit's done\nEOF")
+        self.assert_allowed("git log --oneline -5 && git status")
+
+    def test_pull_requests_stay_drafts(self):
+        self.assert_blocked("gh pr create --title t --body b")
+        self.assert_allowed("gh pr create --draft --title t --body b")
+        self.assert_blocked("gh pr ready 1")
+        self.assert_allowed("gh pr ready 1 --undo")
+        self.assert_blocked("gh stack submit --auto --open")
+        self.assert_blocked("gh stack sync")
+
+    def test_gradle_is_not_killed_by_pattern(self):
+        self.assert_blocked("pkill -f gradle")
+        self.assert_blocked("killall -9 GradleDaemon")
+        self.assert_allowed("kill 12345")
+        self.assert_allowed("pkill -f ollama")
+
+    def test_normal_command_forms_are_not_blocked(self):
+        self.assert_allowed("git push origin passed 2>&1")
+        self.assert_allowed("git push origin passed 2>&1 | tail -3")
+        self.assert_allowed("git push origin passed # push it")
+        self.assert_allowed("# don't merge\ngit log")
+        self.assert_allowed("gh api repos/o/r/issues/1/comments -f body='we set state=closed here'")
+        self.assert_allowed(
+            "gh api graphql -f query='mutation { addPullRequestReviewThreadReply(input: {body: \"x\"})"
+            " { comment { id } } }' -f note='closeIssue(now)'"
+        )
+        self.assert_allowed("gh api 'repos/o/r/issues?state=closed'\ngh api repos/o/r/issues/1/comments -f body=hi")
+        self.assert_allowed("gh pr create --draft=true --title t --body b")
+        self.assert_allowed("gh pr create -dt x")
+        self.assert_allowed("gh pr merge --help")
+        self.assert_allowed("rtk grep gh pr merge")
+        self.assert_allowed("timeout 5 cat gh pr merge")
+        self.assert_allowed("cat > note.txt <<'END-MSG'\nit's a push to develop\nEND-MSG")
+        self.assert_allowed("echo $((1 + 2)) && git status")
+        self.assert_allowed("git commit -m 'use `gh pr merge` and $(git push origin develop) later'")
+        self.assert_allowed("echo \"$(git log --oneline -1)\" && git status")
+
+    def test_a_push_after_a_step_that_moves_the_branch(self):
+        self.assert_blocked("git commit --allow-empty -m x && git push origin passed")
+        self.assert_blocked("git checkout develop && git push")
+        self.assert_blocked("gh stack rebase && gh stack push")
+
+    def test_a_push_that_the_guard_cannot_read(self):
+        self.assert_blocked('for b in passed; do git push origin "$b"; done')
+        self.assert_blocked("cd $SOME_UNSET_DIR && git push origin passed", cwd=self.other)
+        self.assert_blocked("D=x; cd $D && git push origin passed", cwd=self.other)
+        self.assert_blocked('git -C "$W" push origin passed', cwd=self.other)
+        self.assert_blocked('cd "$(git rev-parse --show-toplevel)" && git push origin passed', cwd=self.other)
+        self.assert_blocked('git push origin "$(git branch --show-current)"')
+        self.assert_blocked("cd - && git push origin passed", cwd=self.other)
+
+    def test_directory_changes_are_followed(self):
+        self.assert_blocked(f"cd -- {self.repo} && git push origin develop", cwd=self.other)
+        self.assert_blocked(f"(cd {self.other} && ls); git push origin develop")
+        self.assert_blocked(f"pushd {self.other}; popd; git push origin develop")
+        self.assert_allowed(f"(cd {self.repo} && ls); git push origin develop", cwd=self.other)
+
+    def test_substitutions_comments_and_wrappers_do_not_hide_a_command(self):
+        self.assert_blocked('out="$(git push origin develop 2>&1)"')
+        self.assert_blocked('url="$(gh pr create --title x --body y)"')
+        self.assert_blocked("echo `gh pr merge 1`")
+        self.assert_blocked("# don't push\ngit push origin develop\n# it's done")
+        self.assert_blocked("# don't wait\ngh pr create --title x")
+        self.assert_blocked("echo 'explain <<EOF'\ngit push origin develop")
+        self.assert_blocked("env -u X gh pr merge 1")
+        self.assert_blocked("sudo -u beda git push origin develop")
+        self.assert_blocked("time -p git push origin develop")
+        self.assert_blocked("stdbuf -oL git push origin develop")
+        self.assert_blocked("setsid git push origin develop")
+        self.assert_blocked("bash <<'EOF'\ngh pr merge 1\nEOF")
+        self.assert_blocked("git push origin passed:heads/develop")
+
+    def test_more_merge_and_close_routes(self):
+        self.assert_blocked("gh pr new --title x --body y")
+        self.assert_blocked("gh api -X POST repos/o/r/merges -f base=develop -f head=x")
+        self.assert_blocked("gh api -X PATCH repos/o/r/git/refs/heads/develop -f sha=1")
+        self.assert_blocked('gh api graphql -f query="$(cat close.graphql)"')
+        self.assert_blocked("pgrep -f gradle | xargs kill")
+        self.assert_blocked("kill $(pgrep -f gradle)")
+        self.assert_allowed("pgrep -f gradle")
+
+    def test_second_review_round_normal_forms(self):
+        self.assert_allowed(
+            "git commit -m \"$(cat <<'EOF'\nFix guard\n\n1) block `git push origin develop`\nEOF\n)\""
+        )
+        self.assert_allowed("x=$(grep -c ')' f) && git push origin passed")
+        self.assert_allowed(
+            "gh api graphql -f query=\"$(cat <<'EOF'\nmutation { resolveReviewThread(input: {threadId: \"x\"})"
+            " { thread { isResolved } } }\nEOF\n)\""
+        )
+        self.assert_allowed("gh pr comment 1 --body $'it\\'s ready'")
+        self.assert_allowed("cat > f <<\\EOF\nit's a new push\nEOF")
+        self.assert_allowed("git tag v9 && git push origin v9")
+        self.assert_allowed("git checkout -- f && git push origin passed")
+        self.assert_allowed(f"git -C {self.other} commit -m x; git push origin passed")
+        self.assert_allowed("git push origin passed > >(tee /tmp/guard-test.log) 2>&1")
+        self.assert_allowed("pgrep -f gradle; echo 'I do not kill it'")
+        self.assert_allowed("git push --help")
+        self.assert_allowed("echo $((1 << 2))\ngit status")
+        self.assert_allowed(f"cd {self.other} && out=$(git push origin develop)")
+
+    def test_second_review_round_misses(self):
+        self.assert_blocked("git commit -m x && out=$(git push origin passed 2>&1)")
+        self.assert_blocked("out=$(git commit -m x) && git push origin passed")
+        self.assert_blocked("bash -c 'git commit -am x' && git push origin passed")
+        self.assert_blocked("gh stack add -Am msg b2 && git push origin passed")
+        self.assert_blocked("git checkout develop && git push origin HEAD")
+        self.assert_blocked(f"cd {self.repo} && out=$(git push origin develop 2>&1)", cwd=self.other)
+        self.assert_blocked("echo $((1 << 2))\ngit push origin develop")
+        self.assert_blocked(f"(cd {self.other}; ls)>/dev/null; git push origin develop")
+        self.assert_blocked("git worktree add ../zz foo && cd ../zz && git push origin develop")
+        self.assert_blocked("cd /nonexistent-dir-xyz; git push origin develop")
+        self.assert_blocked("gh api graphql --field=query='mutation{closeIssue(input:{})}'")
+        self.assert_blocked("gh api graphql -fquery='mutation{closeIssue(input:{})}'")
+        self.assert_blocked(
+            "gh api graphql -f query=\"$(cat <<'EOF'\nmutation { closeIssue(input: {}) { issue { id } } }\nEOF\n)\""
+        )
+        self.assert_blocked("gh api -X PATCH repos/o/r/issues/1 -fstate=closed")
+        self.assert_blocked("gh api -X PATCH repos/o/r/issues/1 --field=state=closed")
+        self.assert_blocked("echo '{\"state\":\"closed\"}' | gh api -X PATCH repos/o/r/issues/1 --input -")
+        self.assert_blocked("ps aux | grep gradle | awk '{print $2}' | xargs kill")
+
+    def test_copilot_review_cases(self):
+        self.assert_blocked("git push --repo=origin passed:develop")
+        self.assert_blocked("git push --repo origin passed")
+        payload = os.path.join(self.repo, "close.json")
+        with open(payload, "w", encoding="utf-8") as handle:
+            handle.write('{"state": "closed"}')
+        self.assert_blocked(f"gh api -X PATCH repos/o/r/issues/1 --input={payload}")
+        self.assert_blocked(f"gh api -X PATCH repos/o/r/issues/1 --input {payload}")
+        self.assert_blocked(f"gh api graphql --field=query=@{self.query}")
+        self.assert_blocked(f"(cd {self.other} && printf done); git push origin develop")
+
+    def test_push_without_a_branch_name_follows_the_git_config(self):
+        sh(["git", "checkout", "-q", "passed"], self.repo)
+        try:
+            self.assert_allowed("git push origin")
+            sh(["git", "config", "remote.origin.push", "refs/heads/passed:refs/heads/develop"], self.repo)
+            self.assert_blocked("git push origin")
+            self.assert_blocked("git push")
+            self.assert_allowed("git push origin passed")
+        finally:
+            subprocess.run(["git", "config", "--unset-all", "remote.origin.push"], cwd=self.repo, check=False)
+            sh(["git", "checkout", "-q", "feature"], self.repo)
+
+    def test_second_copilot_review(self):
+        self.assert_blocked("cat <<EOF\n$(gh pr close 1)\nEOF")
+        self.assert_blocked("cat > f <<EOF\nit's `gh pr merge 1`\nEOF")
+        self.assert_allowed("cat <<'EOF'\n$(gh pr close 1) and `gh pr merge 1`\nEOF")
+        self.assert_allowed("cat <<EOF\nit's \\$(gh pr close 1), $HOME and $(date)\nEOF\ngit status")
+        self.assert_blocked('W=/x; cd "$W" && gh stack push')
+        self.assert_blocked('cd "$W" && gh stack submit --auto')
+        work = os.path.join(self.repo, "work")
+        os.makedirs(work, exist_ok=True)
+        with open(os.path.join(work, "payload.json"), "w", encoding="utf-8") as handle:
+            handle.write('{"state": "closed"}')
+        self.assert_blocked("cd work && gh api -X PATCH repos/o/r/issues/1 --input payload.json")
+        self.assert_blocked(
+            "cat > new.json <<'EOF'\n{\"state\": \"closed\"}\nEOF\ngh api -X PATCH repos/o/r/issues/1 --input new.json"
+        )
+        self.assert_blocked("gh pr create --title t --body '- Updated docs'")
+        self.assert_blocked("gh pr create -t 'add d' -b '-d'")
+        self.assert_allowed("gh pr create -d -t x -b '- Updated docs'")
+        self.assert_allowed("gh pr create --draft --title t --body '- Updated docs'")
+
+
+if __name__ == "__main__":
+    unittest.main()

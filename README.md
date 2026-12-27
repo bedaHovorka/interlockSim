@@ -282,7 +282,7 @@ The default model is `qwen2.5:7b-instruct`. The first pull is about 4.7 GB.
 java -ea -jar desktop-ui/build/libs/interlockSim.jar example shuntingLoopAI 333
 ```
 
-For the Docker route, see "Quick Start with Docker" above and the AI dispatcher notes in `CLAUDE.md`.
+For the Docker route, see "Quick Start with Docker" above and `docs/SP1_5_OLLAMA_EXECUTOR_SETUP.md`.
 
 **Known limits of the AI dispatcher** (at the close of Goal 9B, 2026-12; the open work is Goal 9C, #1841):
 
@@ -422,7 +422,7 @@ java -jar desktop-ui/build/libs/interlockSim.jar (sim|simgui|edit|example|exampl
 - `exampleGui [name] [endTime]` - Run built-in example with animated GUI. `prahaHlavniNadrazi` also takes an optional seed as third argument.
 - `aiSweep --grid <grid.json> [--out <dir>] [--dry-run]` - Run the dispatcher reliability sweep.
   Manual only, never in CI; the LLM arm needs a live Ollama. No grid files are committed —
-  write the grid for the campaign you run. See CLAUDE.md for an example grid.
+  write the grid for the campaign you run. See `dispatcher-agent/CLAUDE.md` for an example grid.
 
 **Note:** For memory-constrained environments, add `-Xmx300m`.
 

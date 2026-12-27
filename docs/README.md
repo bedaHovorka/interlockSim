@@ -20,6 +20,7 @@ Directories covered as a single history entry (their files are not listed one by
 - [PATH_DISCOVERY_MIGRATION_GUIDE.md](PATH_DISCOVERY_MIGRATION_GUIDE.md) - migrating from the deprecated mixed-concern path APIs to the path discovery services.
 - [MANUAL_TEST_PLAN_GOAL_3.md](MANUAL_TEST_PLAN_GOAL_3.md) - manual test plan for Goal 3 (collision detection).
 - [KOIN_SCOPE_LIFECYCLE_TESTS.md](KOIN_SCOPE_LIFECYCLE_TESTS.md) - what the Koin scope lifecycle tests cover and how they work.
+- [ESTIMATE_ACTUALS.md](ESTIMATE_ACTUALS.md) - living table of planned against real numbers (pull requests, days, run hours); the reference for every new estimate.
 - [JDK25-MIGRATION.md](JDK25-MIGRATION.md) - move to JDK 25, Kotlin 2.5 and Gradle 9.8, issue #1823: setup, changed tools, how to raise a version (2026-12).
 
 ## Architecture
@@ -71,6 +72,10 @@ Start with [GRID_PARAMETERIZATION_README.md](GRID_PARAMETERIZATION_README.md), t
 ## History
 
 Dated summaries, retrospectives, decisions, and reports. Kept for context; do not treat as current.
+
+### Whole project
+
+- [RETROSPECTIVE_2026.md](RETROSPECTIVE_2026.md) - one year of work: why #1823 went well, where Goal 9B grew, dispatcher plans against results, Koog gaps, and the lessons with the rule that enforces each (history, 2026-12).
 
 ### AnimatedSim milestone
 
