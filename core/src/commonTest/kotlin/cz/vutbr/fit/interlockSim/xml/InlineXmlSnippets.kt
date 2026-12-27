@@ -34,6 +34,21 @@ internal object InlineXmlSnippets {
 		"""<?xml version="1.0"?>
 			<unknown X="10" Y="10"/>"""
 
+	/** Attribute value with an unknown entity: xmlutil 1.x rejects it; 0.91.0 silently dropped it (#1823). */
+	const val NET_UNKNOWN_ENTITY_IN_ATTRIBUTE: String =
+		"""<?xml version="1.0"?>
+			<net X="10" Y="10">
+				<InOut X="1" Y="1" SpatialType="HORIZONTAL" orientation="false" name="a&nosuchentity;b"/>
+			</net>"""
+
+	/** Element text with an unknown entity: still ignored by the reader under xmlutil 1.x (#1823). */
+	const val NET_UNKNOWN_ENTITY_IN_ELEMENT_TEXT: String =
+		"""<?xml version="1.0"?>
+			<net X="10" Y="10">
+				&nosuchentity;
+				<InOut X="1" Y="1" SpatialType="HORIZONTAL" orientation="false" name="A"/>
+			</net>"""
+
 	/**
 	 * Valid `<net>` per XSD schema (permissive XSD accepts unknown children).
 	 * Used by [cz.vutbr.fit.interlockSim.xml.XmlSchemaValidatorTest] only —
