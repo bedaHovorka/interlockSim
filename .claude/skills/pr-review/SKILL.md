@@ -43,7 +43,7 @@ fixes, and nobody knows later which change repaired what.
 
    | Changed | Agent |
    |---|---|
-   | `sim/`, event timing, path reservation, kDisco use | `traffic-simulation-expert` |
+   | `sim/`, `context/navigation/`, event timing, physics, path discovery and reservation, kDisco use, a changed golden value or event hash | `traffic-simulation-expert` |
    | Other Kotlin code, build scripts, CI files, hooks, settings, skills | `kotlin-tech-lead` |
    | Layouts (XML), interlocking rules, dispatcher behaviour | `railway-civil-engineer` |
    | Prompts, tools, Koog, Ollama | `agent-architect` |
@@ -78,9 +78,13 @@ fixes, and nobody knows later which change repaired what.
    - Coverage value under 80 %, or a changed branch with no test (no value at all is fine): use `superpowers:brainstorming` to find
      tests that check behaviour. The role agent that owns the code answers its questions, not the owner. An
      `inline fun` can show as not covered although tests run it.
-   - Duplication: use `/simplify`. It also looks for a helper that exists already.
+   - Duplication: use `/simplify`. It also looks for a helper that exists already. Not in `sim/` or
+     `context/navigation/`: there, ask the `traffic-simulation-expert` first (`core/CLAUDE.md`, "sim/ Package
+     Rules").
 
-6. **Commit, gate, push, wait.** Put the fixes into a new commit; do not amend commits that were reviewed. Then
+6. **Commit, gate, push, wait.** Put the fixes into a new commit; do not amend commits that were reviewed.
+   If the commit changes production code in `sim/` or `context/navigation/`, or how `:core` uses kDisco, give its
+   diff to the `traffic-simulation-expert` before the gate. The gate starts only after it approves. Then
    steps 2 to 4 and 6 of `pr-handover`: rebase, gate, push, CI, new Sonar analysis. If something is red now, it is
    yours to fix. No fix: no commit, no gate and no push. For a stack row, `stack-review` says which gate mode and which rebase to use.
 
@@ -96,17 +100,22 @@ fixes, and nobody knows later which change repaired what.
    Threads that the owner opened get an answer and stay open: the owner resolves them.
    Read the threads once more. A push can bring new ones.
 
-8. **End.** The review is done when no finding and no thread is unanswered, CI is green, and Sonar is green on a
-   new analysis for the last head. A second Copilot run is not a condition. If Copilot comments again before
+8. **End.** The review is done when no finding and no thread is unanswered, CI is green, Sonar is green on a new
+   analysis for the last head, and `heavyTest` passed on that head if this change needs it (for a stack row,
+   `stack-review` checks that at the end). A second Copilot run is not a condition. If Copilot comments again before
    the end, treat it as step 3.
 
 9. **Report** in one PR comment and to the session or owner that asked: head sha, what was fixed, findings that
    were wrong and why, threads (answered, resolved, left for the owner), CI, Sonar numbers (issues, coverage,
    duplication), new issues, what is open. If something is not green, say it in the first line.
 
-Do not merge, close or mark the PR ready. If `CLAUDE.md` ("Tests") asks for `heavyTest` for this
-change, run it on the last head and put the result into the report. The push does not wait for it. For a
-stack row, `stack-review` runs it once on the top row instead.
+Do not merge, close or mark the PR ready.
+
+**heavyTest.** If `CLAUDE.md` ("Tests") asks for it for this change, run it on the last head, before the report.
+The push does not wait for it, but the end of the review does. Do not switch branches or edit files in this
+worktree while it runs. A failed heavy test is a finding: find the cause with the `traffic-simulation-expert`, fix
+it, and go back to step 6. Do not call it flaky without a run of the same test on the base that fails in the
+same way. For a stack row, `stack-review` runs it once on the top row instead.
 
 ## Keep this skill current
 

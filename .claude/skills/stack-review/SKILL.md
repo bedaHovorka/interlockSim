@@ -22,7 +22,8 @@ gates of about 13 minutes. This way it costs 7: one more for each row that was r
 2. Show the owner the table, and say:
    - which rows do not meet the start condition of `pr-review`, and if there are more than 8 rows (the limit is 8);
    - if `develop` (or another trunk) moved, or a row is behind the row below: should the whole stack be rebased
-     first, or stay on its old base? Without a rebase, the rows stay as they are until the owner merges;
+     first, or stay on its old base? Recommend the rebase if the trunk moved in `sim/`, `context/navigation/` or
+     the kDisco version: without it, the gates do not cover the combination that gets merged;
    - the time: a row with a fix costs up to two gates and two CI runs, one after the other. The last CI run of
      PR #1878 took about 37 minutes, and Sonar comes after it.
 
@@ -38,14 +39,18 @@ The approval covers pushes to the branches of this stack. Then work alone.
    and `gh stack view --short`. `⚠` means "needs rebase".
 3. Open the notes `~/.cache/stack-review-<stack>/progress.md` with the table. The head shas in it are the leases
    for the later pushes and the way back after a mistake.
+4. Only if the owner chose a rebase first: `gh stack rebase` moves the whole stack onto the trunk, on this
+   machine only. If only the rows were behind each other, go to the lowest row that is out of step and use
+   `gh stack rebase --upstack --no-trunk`. Conflicts: as in row step 5. Push nothing now. Write into the notes
+   which rows changed. Each of them, also the bottom row, starts with step 2 below.
 
 ## For each row, bottom to top
 
 1. **Go to the row.** `gh stack bottom` first, later `gh stack up`. Check the branch name before you do
    anything. Do not switch branches and do not edit files while a gate runs in this worktree.
 
-2. **Bring the row to the remote,** if the rebase of a lower row changed it (never needed for the bottom row, or
-   when no lower row changed):
+2. **Bring the row to the remote,** if its local head differs from `origin/<branch>` because of a rebase, in the
+   set-up or after a fix in a lower row. If the two are equal, skip this step:
    - Gate: `scripts/gate.sh --row`, and `scripts/gate.sh` (full, with the Docker build) for the top row. The guard
      cannot see which row is the top one, so this is your job.
    - Push only this row, in a command of its own:
@@ -77,8 +82,12 @@ The approval covers pushes to the branches of this stack. Then work alone.
    `gh stack view --short` shows no `⚠` between two rows. On the bottom row it only says that the trunk moved.
 2. Every PR shows only its own changes: `git diff --stat origin/<base>...origin/<branch>`.
 3. Every row is green in CI and Sonar for its current head.
-4. If `CLAUDE.md` ("Tests") asks for `heavyTest` for a change in any row: run it once, on the top branch.
-5. Report: one line per PR (fixes, threads, CI, Sonar numbers), the `heavyTest` result, new issues, what is
+4. If `CLAUDE.md` ("Tests") asks for `heavyTest` for a change in any row: run it once, on the top branch, and
+   do not switch branches while it runs. If it fails, the stack is not done. Run the failed test on lower rows
+   until you find the first row that fails, fix it there, and go through "For each row" again from that row.
+   Then run `heavyTest` again on the new top. If the bottom row fails too, run the test on the trunk: a failure
+   that is there already gets its own issue and goes into the first line of the report.
+5. Report: the trunk sha, one line per PR (fixes, threads, CI, Sonar numbers), the `heavyTest` result, new issues, what is
    open and why. Merge order is bottom to top, and the owner does it.
 
 ## Commands

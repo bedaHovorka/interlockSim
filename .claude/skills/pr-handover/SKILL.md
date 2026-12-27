@@ -47,6 +47,10 @@ steps 2 to 4 and 6.
      a pipe.
    - One failed test is a failed gate. Do not call it "only load" or "only a timeout": find the cause, or run
      the gate again alone on a clean tree and write down both results.
+   - A golden test that fails, or a conflict in golden values, is a change of behaviour until the opposite is
+     shown. Never record new values, and never pick one side of the conflict, only to make the gate pass. Find
+     the commit that moved the values. The `traffic-simulation-expert` rules on it, and the PR text gives the
+     reason for each changed value. This also holds for a stack row that changed only through a rebase.
    - The gate log is silent during a long test task. Look at `<module>/build/test-logs/<task>.log` too. If
      neither file grows for 15 minutes, stop the run that you started. Never stop a Gradle run that you did not
      start.
@@ -102,8 +106,8 @@ steps 2 to 4 and 6.
      A red run without a test result is a missing
      result, not a pass.
 
-8. **Hand over.** The PR text says what changed, what was checked with its numbers, what is not done, and "needs
-   a reviewer session before the merge". Role reviews inside the build session do not replace that session. Always
+8. **Hand over.** The PR text says what changed, what was checked with its numbers, what is not done, the
+   `heavyTest` result (or "not run") if `CLAUDE.md` asks for it, and "needs a reviewer session before the merge". Role reviews inside the build session do not replace that session. Always
    run `git checkout --detach` in your worktree at the end, so that the reviewer session can take the branch. If
    one runs (`ListAgents`), send it the PR number and the head sha. After that, do not push to the PR. A later finding goes into a PR comment. The owner merges.
 

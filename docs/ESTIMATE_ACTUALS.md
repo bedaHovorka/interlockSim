@@ -24,7 +24,7 @@ pull request of the work fills in the real numbers.
 | Goal 9B Order 13 (#1448) | live run | not recorded | not recorded | 15 | 1 (#1834) | 1 | 6.9 | One run of 5400 simulated seconds; measured rate 0.217, planned with 0.1 |
 | #986 CLAUDE.md split | documents | none | none | 0 | 1 | under 1 | 0 | +612 / -504 lines, 8 files |
 | #1874 Claude Code setup, part 1 | documents and hooks | 1 | 1 (0.5 to 1.5) | 0 | 1 (#1878) | 0.1 (opened and merged on 2026-12-27; 0.5 with the work before the PR) | 0 | Reference: #986. Not planned: four review rounds after the first push, mostly for the push guard |
-| #1877 Claude Code setup, part 2 | documents and local notes | 1 | 0.5 (0.5 to 1) | 0 | | | | Reference: #1874 part 1 |
+| #1877 Claude Code setup, part 2 | documents and local notes | 1 | 0.5 (0.5 to 1) | 0 | 1 | 0.1 to handover on 2026-12-27; the merge date is open | 0 | Reference: #1874 part 1. Two reviews and a dry run of the new skills found 11 serious gaps before the first push |
 
 ## How to read it
 
