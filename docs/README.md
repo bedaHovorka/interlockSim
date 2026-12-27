@@ -94,7 +94,7 @@ Dated summaries, retrospectives, decisions, and reports. Kept for context; do no
 - [ISSUE_219_IMPLEMENTATION.md](ISSUE_219_IMPLEMENTATION.md) - migrating the Koin performance test to JMH, issue #219 (history).
 - [MOCKK_MIGRATION_PHASE4_RETROSPECTIVE.md](MOCKK_MIGRATION_PHASE4_RETROSPECTIVE.md) - MockK migration phase 4 retrospective, issue #332 (history, 2026-02).
 - [JDK25_KOTLIN25_LIBRARY_SUMMARY.md](JDK25_KOTLIN25_LIBRARY_SUMMARY.md) - what is new in the libraries of that move and what it means for open issues and goals (history, 2026-12).
-- [JAVA21-MIGRATION-SUMMARY.md](JAVA21-MIGRATION-SUMMARY.md) - Java 11 to Java 21 migration summary (history, 2026-01).
+- [JAVA21-MIGRATION-SUMMARY.md](JAVA21-MIGRATION-SUMMARY.md) - Java 11 to Java 21 migration summary (history, 2026-01; information only, not guidance).
 
 ### Fixes, tests, and implementation summaries
 

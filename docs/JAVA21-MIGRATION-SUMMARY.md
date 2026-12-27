@@ -1,6 +1,7 @@
 # Java 21 LTS Migration Summary
 
 **History.** The project moved to JDK 25 in December 2026, see [JDK25-MIGRATION.md](JDK25-MIGRATION.md).
+This file is a record of the finished Java 21 migration — information only, not guidance for later upgrades.
 
 **Project:** InterlockSim - Railway Interlocking Simulator
 **Migration Date:** January 2026

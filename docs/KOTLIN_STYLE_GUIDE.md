@@ -42,7 +42,7 @@ The interlockSim codebase is a working 2007 BSc thesis project with:
 ```kotlin
 // CORRECT - Uses tabs (width 4)
 class Train(val id: Int) {
-	private val logger = LoggerFactory.getLogger(javaClass)
+	private val logger = KotlinLogging.logger {}
 
 	fun move() {
 		if (id > 0) {
@@ -53,7 +53,7 @@ class Train(val id: Int) {
 
 // WRONG - Uses spaces
 class Train(val id: Int) {
-    private val logger = LoggerFactory.getLogger(javaClass)
+    private val logger = KotlinLogging.logger {}
 
     fun move() {
         if (id > 0) {
@@ -223,14 +223,11 @@ val trains: MutableList<Train> = ArrayList()  // Keep Java type if modified
 **Use string templates instead of concatenation**:
 
 ```kotlin
-// Java
-logger.info("Train " + train.getId() + " at position " + position);
+// String templates - the text builds only when the level is active (the lambda)
+logger.info { "Train ${train.id} at position $position" }
 
-// Kotlin - String templates
-logger.info("Train ${train.id} at position $position")
-
-// Complex expressions - Use braces
-logger.info("Train ${train.getId()} speed ${train.getSpeed()}")
+// Complex expressions - use braces
+logger.info { "Train ${train.id} speed ${train.speed}" }
 ```
 
 ### Data Classes
@@ -457,7 +454,6 @@ train?.let {
 // Java
 public class Main {
     public static final String PROGRAM_NAME = "InterlockSim";
-    private static final Logger logger = LoggerFactory.getLogger(Main.class);
 
     public static void main(String[] args) { /* ... */ }
 }
@@ -466,7 +462,7 @@ public class Main {
 class Main {
 	companion object {
 		const val PROGRAM_NAME = "InterlockSim"  // const for primitive/String constants
-		private val logger = LoggerFactory.getLogger(Main::class.java)
+		private val logger = KotlinLogging.logger {}
 
 		@JvmStatic
 		fun main(args: Array<String>) { /* ... */ }
@@ -871,28 +867,23 @@ only links that survive every move.
 ### Logger Declaration
 
 ```kotlin
-// Java
-private static final Logger logger = LoggerFactory.getLogger(ClassName.class);
+// Top-level logger for the file - the usual form
+// (with import io.github.oshai.kotlinlogging.KotlinLogging)
+private val logger = KotlinLogging.logger {}
 
-// Kotlin - Companion object
-companion object {
-	private val logger = LoggerFactory.getLogger(ClassName::class.java)
+// Logger inside a class - only when it must be per-instance
+class SomeClass {
+	private val logger = KotlinLogging.logger {}
 }
-
-// Kotlin - Property (if logger is per-instance)
-private val logger = LoggerFactory.getLogger(javaClass)
 ```
 
-### SLF4J Logging with Lambda
+### Lambda Logging
 
 ```kotlin
-// Java style (still valid)
-logger.debug("Train {} at position {}", train.id, position)
-
-// Kotlin style (lazy evaluation)
+// The lambda body runs only when the level is active (lazy evaluation)
 logger.debug { "Train ${train.id} at position $position" }
 
-// With complex computation (lambda prevents unnecessary work)
+// With complex computation (the lambda prevents unnecessary work)
 logger.debug { "State: ${computeExpensiveState()}" }
 ```
 
@@ -1554,6 +1545,9 @@ Use for complex matrices reusable across test files. Provider lives in `testutil
 
 ```kotlin
 // In testutil/providers/SwitchActiveSegmentsProvider.kt
+
+import org.junit.jupiter.params.support.ParameterDeclarations
+
 class SwitchActiveSegmentsProvider : ArgumentsProvider {
 	// JUnit 6 added the first parameter: org.junit.jupiter.params.support.ParameterDeclarations
 	override fun provideArguments(
@@ -1919,6 +1913,11 @@ Build outputs copied to `./artifacts/`: `app/interlockSim.jar`, `text/bakalarka.
 
 InterlockSim uses **kotlin-logging** (SLF4J wrapper) with Logback backend. Configuration: `src/main/resources/logback.xml`
 
+kotlin-logging 8 prints a startup line on stdout when a logger is first created. The `interlockSim.jar`
+keeps it; the `fast-sim` binary turns it off, because its stdout carries only results (a CI check fails
+the run if a line like that comes back). Without code access, the env `KOTLIN_LOGGING_STARTUP_MESSAGE=false`
+silences it.
+
 ### Usage in Kotlin Code
 
 ```kotlin
@@ -1934,11 +1933,11 @@ logger.warn { "State: ${computeExpensiveState()}" }  // Lambda prevents unnecess
 ### Benefits of Lambda-Based Logging
 
 ```kotlin
-// Old style (always evaluates arguments)
-logger.debug("State: " + computeExpensiveState())  // computeExpensiveState() called even if debug disabled
+// Mistake - the arguments build the message even when the level is off
+logger.debug("State: " + computeExpensiveState())  // computeExpensiveState() runs even if debug disabled
 
-// New style (lazy evaluation)
-logger.debug { "State: ${computeExpensiveState()}" }  // computeExpensiveState() only called if debug enabled
+// Lambda - the body runs only when the message is needed
+logger.debug { "State: ${computeExpensiveState()}" }  // computeExpensiveState() runs only if debug enabled
 ```
 
 ### Changing Log Levels

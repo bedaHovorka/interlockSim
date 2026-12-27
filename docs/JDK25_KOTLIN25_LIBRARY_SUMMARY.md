@@ -68,6 +68,10 @@ State of 2026-12-26: all steps passed the full gate (build, detekt, ktlint, unit
 
 ## Impact on open issues
 
+The findings of this file live in two places only: this file and the summary comment on #1823
+(2026-12-27). The issues in the table are not annotated with a link back to this file; that is an
+open follow-up of #1823.
+
 | Issue | Title (short) | What changes | Why |
 |:--|:--|:--|:--|
 | #1830 | Koog drops a tool call beside text | Needs an upstream change or our own fix | Checked on 1.5.0: same bytecode in `singleRunStrategy`, and `AgentWireBodyTest` still pins the lost call. Upstream fix 2175 is open. Our local fix was built on 1.1.1 and never run on 1.5.0 |

@@ -65,7 +65,7 @@ Since 2026 it is rewritten in Kotlin. kDisco, the jDisco-based engine of this pr
   - `cz.ksimulantenbande.kdisco:kdisco-core` (from GitHub Packages, or `mavenLocal()`; version comes from `kdiscoVersion` in `gradle.properties`)
   - Koin - dependency injection (version comes from `koinVersion` in `gradle.properties`)
   - Koog - LLM agent framework, used by `:dispatcher-agent` (version comes from `koogVersion` in `gradle.properties`)
-  - JUnit 6 (from Maven Central; version comes from `junitJupiterVersion` in `gradle.properties`)
+  - JUnit 6 (from Maven Central; versions come from `junitJupiterVersion` and `junitPlatformVersion` in `gradle.properties`)
   - assertk - assertions (version comes from `assertkVersion` in `gradle.properties`)
   - MockK - Kotlin-native mocking for sealed classes (version comes from `mockkVersion` in `gradle.properties`)
   - Burst and Mokkery - multiplatform test parameterization and mocking (version comes from `burstVersion` and `mokkeryVersion` in `gradle.properties`)
