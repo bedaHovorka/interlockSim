@@ -1,0 +1,97 @@
+---
+name: agent-design
+description: Use when you design, plan, estimate or review anything about the LLM dispatcher agent in interlockSim - a prompt, a tool, a Koog or Ollama setting, a model choice, an acceptance bar, a live campaign - or when you change the agent files in .claude/agents
+---
+
+# Agent design
+
+## Why
+
+Every dispatcher stage of 2026 was too optimistic about what the model and Koog can do, and most misses
+have one cause: a design or a pass bar rested on something that nobody had measured.
+`docs/RETROSPECTIVE_2026.md` lists them (seed that Koog cannot send, `maxTokens` that Koog drops, a 20/20
+bar that the interface makes a correct model fail, a campaign planned at 72 h that needs about 300 h).
+
+So the rule of this skill is: railway requirements first, several options, a small spike for each, then
+a ladder that starts easy. Nothing big starts before something small has passed.
+
+## The sequence
+
+Do the steps in this order. Each arrow is a handover with a written result.
+
+1. **Railway requirements** - call `railway-civil-engineer`. Result: numbered requirements, the simplest
+   real situation that has value, the harder ones in order, and what "correct" means in railway terms.
+   Skip this step only for work with no effect on dispatcher behaviour (for example a pure refactoring),
+   and say so in the plan.
+
+2. **Design** - call `agent-architect` (it runs on opus; do not pass a model). Give it the task, the
+   requirements from step 1 and the files. Its report must hold: sources read with versions, assumptions
+   marked measured or unmeasured, at least three options with the simplest first, a spike per option, a
+   ladder for the chosen option, an estimate, stop conditions, open questions. If a part is missing, send
+   the report back; do not fill the gap yourself.
+
+3. **Spikes** - run the spike of each option that survived on paper. The main session or a
+   `kotlin-junior-dev` agent runs them, because the architect writes no files. A spike takes at most
+   1 hour, uses a small fixture and the real model through Koog, and ends with the number that was named
+   in advance. Check the GPU and Ollama state first (`ollama ps`, `nvidia-smi`) and run no Gradle build at
+   the same time, or the timing is worthless. Record the raw numbers and the commands in the session
+   ledger. A spike is thrown away.
+
+4. **Choice** - give the spike results to the `agent-architect` and get the recommendation. An option
+   that failed its spike is out, also when it looked best on paper.
+
+5. **Blind second estimate** - start a fresh `general-purpose` agent on opus. Give it the list of ladder
+   steps and `docs/ESTIMATE_ACTUALS.md`. Do not give it the architect's numbers. It estimates PRs, days
+   and run hours alone. Compare the two estimates. If any number differs by more than 2x, the plan shows
+   both and the owner rules.
+
+6. **Review** - call `traffic-simulation-expert` on the plan with both estimates. For work with railway
+   effect, the `railway-civil-engineer` reviews the plan too.
+
+7. **Owner approval** - through the `plan-session` skill.
+
+8. **Ladder** - build level by level:
+   - L0: a direct Ollama call with the real prompt
+   - L1: one Koog agent with one tool
+   - L2: one small scenario end to end
+   - L3: the campaign
+   Each level has a pass mark that is a number. Record the pass (numbers, command, commit) before you
+   plan the next level in detail. If a level fails, stop and go back to step 2 with the evidence; do not
+   raise the level and do not lower the bar on your own.
+
+9. **Close** - write the real PRs, days and run hours next to the estimate in `docs/ESTIMATE_ACTUALS.md`.
+
+## Rules that past misses taught
+
+- **Measure the interface before you set a bar.** Know how many calls Koog or Ollama lose on a correct
+  model before you demand 20 of 20.
+- **Check the interface before you blame the model.** Read the request body (`AgentWireBodyTest`, the
+  wire check in `dispatcher-agent/CLAUDE.md`) before you conclude that a model is too weak.
+- **A Koog gap is not fixed in the goal that finds it.** Record it as a known limit, file an issue, and
+  retest it on each new Koog version before you call it fixed.
+- **Calculate campaign hours from code** and from a measured rate. A measured rate is valid only for the
+  model, Koog version and hardware state it was measured on.
+- **Run a cheap live check on the first change of what the model reads** (a prompt, a tool schema, a
+  message format). A V2 format stalled in 3 of 6 runs, and that showed only late (#1736).
+- **Do not build behind an open live gate.** If a live run decides whether the design works, run it
+  before the next PRs, not after them.
+- **Simple first.** The first level must be reachable with today's model, Koog version and GPU. A goal
+  that needs a better model than we have is not a plan; say so and offer the smaller goal.
+
+## Keep this skill current
+
+The rules above come from the lessons table in `docs/RETROSPECTIVE_2026.md` (lessons 6 to 10 and 12) and
+from the Koog gap table there. After each ladder level and each campaign, write the real numbers into
+`docs/ESTIMATE_ACTUALS.md`. When a miss shows a second time, it becomes a rule in this file, with the
+issue number as its evidence. When a new Koog or Ollama version removes a gap, retest it and take the
+rule out. Changes to this file are proposed by the agent-architect and go through a pull request.
+
+## Red flags
+
+| Thought | What is true |
+|---|---|
+| "Koog surely supports this setting" | Read the source jar for `koogVersion`. Four such beliefs were wrong. |
+| "One option is clearly best, no spike needed" | The spike costs an hour. The wrong option cost Goal 9B weeks. |
+| "The architect's estimate looks fine" | Get the blind second number first. |
+| "L1 passed, so L3 will work" | Small results do not prove the campaign. Run L2. |
+| "The bar is 20/20 because that is what correct means" | Ask what a correct model scores through this interface. |
