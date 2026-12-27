@@ -16,6 +16,7 @@ plugins {
     id("interlocksim.jacoco")
     id("interlocksim.ktlint")
     id("interlocksim.detekt")
+    id("interlocksim.test-output")
     id("interlocksim.sonar-module")
     id("me.champeau.jmh")
     // NOTE: org.sonarqube is NOT applied here — root handles it
@@ -147,27 +148,6 @@ tasks.test {
 
     maxParallelForks = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
 
-    testLogging {
-        events("passed", "skipped", "failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-        showExceptions = true
-        showCauses = true
-        showStackTraces = true
-        showStandardStreams = false
-
-        afterSuite(
-            KotlinClosure2({ desc: TestDescriptor, result: TestResult ->
-                if (desc.parent == null) {
-                    println("\nTest Results: ${result.resultType}")
-                    println("  Tests run: ${result.testCount}")
-                    println("  Passed: ${result.successfulTestCount}")
-                    println("  Failed: ${result.failedTestCount}")
-                    println("  Skipped: ${result.skippedTestCount}")
-                }
-            }),
-        )
-    }
-
     reports {
         junitXml.required.set(true)
         html.required.set(true)
@@ -186,27 +166,6 @@ val integrationTest by tasks.registering(Test::class) {
     }
 
     maxParallelForks = 1
-
-    testLogging {
-        events("passed", "skipped", "failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-        showExceptions = true
-        showCauses = true
-        showStackTraces = true
-        showStandardStreams = false
-
-        afterSuite(
-            KotlinClosure2({ desc: TestDescriptor, result: TestResult ->
-                if (desc.parent == null) {
-                    println("\nIntegration Test Results: ${result.resultType}")
-                    println("  Tests run: ${result.testCount}")
-                    println("  Passed: ${result.successfulTestCount}")
-                    println("  Failed: ${result.failedTestCount}")
-                    println("  Skipped: ${result.skippedTestCount}")
-                }
-            }),
-        )
-    }
 
     reports {
         junitXml.required.set(true)
@@ -234,27 +193,6 @@ val heavyTest by tasks.registering(Test::class) {
     }
 
     maxParallelForks = 1
-
-    testLogging {
-        events("passed", "skipped", "failed")
-        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-        showExceptions = true
-        showCauses = true
-        showStackTraces = true
-        showStandardStreams = false
-
-        afterSuite(
-            KotlinClosure2({ desc: TestDescriptor, result: TestResult ->
-                if (desc.parent == null) {
-                    println("\nHeavy Test Results: ${result.resultType}")
-                    println("  Tests run: ${result.testCount}")
-                    println("  Passed: ${result.successfulTestCount}")
-                    println("  Failed: ${result.failedTestCount}")
-                    println("  Skipped: ${result.skippedTestCount}")
-                }
-            }),
-        )
-    }
 
     reports {
         junitXml.required.set(true)
@@ -336,7 +274,9 @@ tasks.shadowJar {
     // Shadow 9 drops duplicates before the transformers see them, so mergeServiceFiles() needs
     // every copy of a service file. Without this, entries are lost with only a warning.
     // Do not add META-INF/*.kotlin_module here: nothing merges those files, so the last copy would
-    // win: two libraries (xmlutil and OpenTelemetry) ship a core.kotlin_module. Shadow's warning is harmless.
+    // win: two libraries (xmlutil and OpenTelemetry) ship a core.kotlin_module.
+    // Module remapping only matters when packages are relocated. We relocate none, and it warns once per such file.
+    enableKotlinModuleRemapping.set(false)
     filesMatching("META-INF/services/**") {
         duplicatesStrategy = DuplicatesStrategy.INCLUDE
     }
@@ -768,6 +708,7 @@ tasks.named("jmhCompileGeneratedClasses") {
 // with only a warning). Do not run the benchmark jar with "java -jar": JMH nests the dependency
 // jars inside it, so the classloader cannot reach them — run benchmarks via ":desktop-ui:jmh".
 tasks.jmhJar {
+    enableKotlinModuleRemapping.set(false)
     filesMatching("META-INF/services/**") {
         duplicatesStrategy = DuplicatesStrategy.INCLUDE
     }

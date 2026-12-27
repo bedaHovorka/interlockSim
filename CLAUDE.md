@@ -105,7 +105,7 @@ Gradle subprojects (see `settings.gradle.kts`):
 
 Other locations:
 
-- `buildSrc/` - Convention plugins `interlocksim.*` (detekt, ktlint, jacoco, sonar-module) applied by the module scripts
+- `buildSrc/` - Convention plugins `interlocksim.*` (detekt, ktlint, jacoco, sonar-module, test-output) applied by the module scripts
 - `docs/` - Project documentation
 - `text/` - LaTeX thesis sources
 - `desktop-ui/build/libs/interlockSim.jar` - Packaged application (produced by `shadowJar`)
@@ -194,6 +194,10 @@ JUnit 6 with AssertK assertions. Tag vocabulary:
   its `jvmTest` task
 
 The default pre-push gate is `test` + `integrationTest`.
+
+The console names only failed tests (with the full stack trace) and prints one total line per test task.
+Every test with its result is in `<module>/build/test-logs/<task>.log`, written live. The rules are in the
+`interlocksim.test-output` convention plugin: do not add `testLogging` blocks to the module scripts.
 
 **Heavy tests are manual-only and never run in CI.** `test`, `integrationTest`, and
 `build` all exclude them. Launch `heavyTest` only in these situations:

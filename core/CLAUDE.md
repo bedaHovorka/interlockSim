@@ -74,7 +74,8 @@ simulation engine integration, and XML layer. Targets: `jvm` (primary) and
   ([gradle/gradle#33990](https://github.com/gradle/gradle/issues/33990), KT-69896)
   where concurrent stdout/stderr forwarding corrupts Gradle's binary test-result
   index (`Multiple entries with same key`) even when all tests pass. Do not
-  re-enable without confirming the upstream fix.
+  re-enable without confirming the upstream fix. The record of this task is
+  `core/build/test-logs/linuxX64Test.log` (CI artifact `test-logs-core-native-<sha>`).
   The same `Could not write XML test results` symptom has been seen on JVM test
   tasks: on `:desktop-ui`/`:dispatcher-agent` `integrationTest` with 0 real
   failures ([#1011](https://github.com/bedaHovorka/interlockSim/issues/1011)), and

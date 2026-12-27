@@ -55,10 +55,11 @@ val checkKdisco by tasks.registering {
             )
 
         if (kdiscoJar.exists()) {
-            println("✓ kDisco $kdiscoVersion found in mavenLocal: ${kdiscoJar.absolutePath}")
+            logger.info("✓ kDisco $kdiscoVersion found in mavenLocal: ${kdiscoJar.absolutePath}")
         } else {
-            println("⚠ kDisco $kdiscoVersion not found in mavenLocal")
-            println("  To install: cd ~/work/kdisco && ./gradlew :kdisco-core:publishToMavenLocal")
+            // Normal when kDisco comes from GitHub Packages; settings.gradle.kts warns when its credentials are missing too.
+            logger.info("⚠ kDisco $kdiscoVersion not found in mavenLocal")
+            logger.info("  To install: cd ~/work/kdisco && ./gradlew :kdisco-core:publishToMavenLocal")
         }
     }
 }
