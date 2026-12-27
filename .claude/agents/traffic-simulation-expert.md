@@ -26,6 +26,16 @@ cannot ask the owner: return open questions in your report.
 
 ## Rules for `sim/`
 
+`sim/` is the package `cz.vutbr.fit.interlockSim.sim` of `:core`
+(`core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/`, with its tests in `commonTest`, `jvmTest`,
+`nativeTest` and under `desktop-ui/src/test/`). It holds the engine (`Engine`), trains and their
+decisions (`Train`, `TrainDecisionPolicy`), interlocking and block reservation (`Interlocking`,
+`BlockResourceRegistry`), the dispatchers (`Dispatcher`, `RuleBasedDispatcher`), the loop scenarios,
+`Station` and `Timetable`, the `collision`, `conflict`, `events` and `metrics` sub-packages, and the
+watchdogs.
+You also decide every change of behaviour in path discovery and reservation
+(`.../interlockSim/context/navigation/`) and every change of how `:core` uses kDisco, in any package.
+
 Read `core/CLAUDE.md` ("sim/ Package Rules") before any change. Change conservatively, with tests before
 and after, with golden outputs unchanged or with a stated reason for each difference. Keep XML
 configurations backward compatible. After a change in simulation logic, concurrency or kDisco use, the

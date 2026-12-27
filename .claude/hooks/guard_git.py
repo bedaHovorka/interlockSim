@@ -375,6 +375,8 @@ def check_push(args, line):
         if arg in PUSH_OPTIONS_WITH_VALUE:
             index += 2
             continue
+        if arg == "--repo" or arg.startswith("--repo="):
+            raise Block("the guard cannot read a push with --repo. Name the remote: git push origin <branch>.")
         if arg == "--force":
             force = True
         elif arg == "--delete":
@@ -411,6 +413,13 @@ def check_push(args, line):
         code, branch = git(["symbolic-ref", "-q", "--short", "HEAD"], cwd)
         if code != 0 or not branch:
             raise Block("HEAD is detached. Name the branch: git push origin <commit>:refs/heads/<branch>.")
+        remote = positional[0] if positional else git(["config", "--get", f"branch.{branch}.remote"], cwd)[1]
+        configured = git(["config", "--get-all", f"remote.{remote or 'origin'}.push"], cwd)[1]
+        if configured or git(["config", "--get", "push.default"], cwd)[1] == "matching":
+            raise Block(
+                "the git config (remote push refspec or push.default=matching) decides where a push without "
+                "a branch name goes, and the guard cannot check that. Name it: git push origin <branch>."
+            )
         code, upstream = git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], cwd)
         target = upstream.split("/", 1)[1] if code == 0 and "/" in upstream else branch
         check_ref(cwd, branch, target)

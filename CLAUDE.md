@@ -52,7 +52,7 @@ update the tests that assert on it. Do not bypass this with `@Suppress` or a com
 Claude Code loads a module guide when you work with files in that module:
 
 - [core/CLAUDE.md](core/CLAUDE.md) - KMP domain model, simulation engine, XML; the stricter rules for the
-  `sim/` package; purity gate; known issues
+  `sim/` package (`cz.vutbr.fit.interlockSim.sim`); purity gate; known issues
 - [core-test/CLAUDE.md](core-test/CLAUDE.md) - shared test fixtures, repetition caps
 - [dispatcher-agent/CLAUDE.md](dispatcher-agent/CLAUDE.md) - LLM dispatcher, Ollama setup, the manual-only
   `aiSweep` and `modelAcceptance`
@@ -79,8 +79,9 @@ guard reads the command text only; it is a safety net, not a reason to try anoth
 
 - Changed code is covered by tests. Convert a test that no longer fits; do not delete it.
 - Never disable a ktlint task and never add a workaround comment for it. The only exception is the JMH
-  source set (desktop-ui/CLAUDE.md). `detekt-strict.yml` is not a Gradle task: a module opts in through
-  its own `detekt` task, and only `:fast-sim` does.
+  source set (desktop-ui/CLAUDE.md). detekt has two rule files in the repository root: `detekt.yml` for all
+  modules and `detekt-strict.yml` for new Kotlin code. The strict file is not a Gradle task: a module opts
+  in through its own `detekt` task, and only `:fast-sim` does (`fast-sim/build.gradle.kts`).
 - Koin: a context is never a `single` (use `factory` or `scope`), because each simulation needs its own.
   Inject factories, not their products. Call `stopKoin()` in test teardown.
 - Docs under `docs/` name code by symbol, never by a `Name.kt:123` line anchor;
@@ -101,7 +102,7 @@ owns this: do not add `testLogging` blocks to module scripts.
 Heavy tests and the `aiSweep` dispatcher sweep never run in CI or in the gate. Run `heavyTest`
 (`:core`, `:desktop-ui`, `:dispatcher-agent`) by hand after a change to simulation logic, to
 `waitUntil`/`hold` or the `Process`/`Continuous` lifecycle, to kDisco use, when you chase an intermittent
-failure, and before a branch that touches `sim/` or `context/navigation/` is merged.
+failure, and before a branch that touches the `sim` or `context/navigation` package of `:core` is merged.
 
 ## Docker
 

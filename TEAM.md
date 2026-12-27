@@ -15,6 +15,10 @@ the owner, so its report ends with its open questions.
 | `java-senior-dev` | Nothing (analysis only) | Regression against the Java baseline (git tag `java`); null-safety questions | Nothing | sonnet |
 | `qa-engineer` | Nothing (advises) | GUI change, test plan, regression check, UX and accessibility review | Test plans, scenarios, test data | sonnet |
 
+`sim/` in this file and in the agent files is the package `cz.vutbr.fit.interlockSim.sim` of `:core`
+(`core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/`) with its tests: engine, trains, interlocking,
+block reservation, dispatchers, loop scenarios. `core/CLAUDE.md` has its stricter change rules.
+
 ## Rules
 
 - **Who rules.** The role that owns the topic rules on an open question. If two roles disagree, the

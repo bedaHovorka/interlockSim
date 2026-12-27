@@ -24,11 +24,11 @@ Do the steps in this order. Each arrow is a handover with a written result.
    Skip this step only for work with no effect on dispatcher behaviour (for example a pure refactoring),
    and say so in the plan.
 
-2. **Design** - call `agent-architect` (it runs on opus; do not pass a model). Give it the task, the
-   requirements from step 1 and the files. Its report must hold: sources read with versions, assumptions
-   marked measured or unmeasured, at least three options with the simplest first, a spike per option, a
-   ladder for the chosen option, an estimate, stop conditions, open questions. If a part is missing, send
-   the report back; do not fill the gap yourself.
+2. **Options** - call `agent-architect` (it runs on opus; do not pass a model). Give it the task, the
+   requirements from step 1 and the files. This first report must hold: sources read with versions,
+   assumptions marked measured or unmeasured, at least three options with the simplest first, and for
+   each option the spike and the number that decides. It holds no recommendation, ladder or estimate
+   yet: the spikes have not run. If a part is missing, send the report back; do not fill the gap yourself.
 
 3. **Spikes** - run the spike of each option that survived on paper. The main session or a
    `kotlin-junior-dev` agent runs them, because the architect writes no files. A spike takes at most
@@ -37,8 +37,10 @@ Do the steps in this order. Each arrow is a handover with a written result.
    the same time, or the timing is worthless. Record the raw numbers and the commands in the session
    ledger. A spike is thrown away.
 
-4. **Choice** - give the spike results to the `agent-architect` and get the recommendation. An option
-   that failed its spike is out, also when it looked best on paper.
+4. **Choice** - call the `agent-architect` again with the spike results. This second report must hold
+   the rest: the recommendation with its reasons, the ladder with a pass mark per level, the estimate,
+   the stop conditions and the open questions. An option that failed its spike is out, also when it
+   looked best on paper.
 
 5. **Blind second estimate** - start a fresh `general-purpose` agent on opus. Give it the list of ladder
    steps and `docs/ESTIMATE_ACTUALS.md`. Do not give it the architect's numbers. It estimates PRs, days

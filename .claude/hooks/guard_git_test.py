@@ -249,6 +249,29 @@ class GuardTest(unittest.TestCase):
         self.assert_blocked("echo '{\"state\":\"closed\"}' | gh api -X PATCH repos/o/r/issues/1 --input -")
         self.assert_blocked("ps aux | grep gradle | awk '{print $2}' | xargs kill")
 
+    def test_copilot_review_cases(self):
+        self.assert_blocked("git push --repo=origin passed:develop")
+        self.assert_blocked("git push --repo origin passed")
+        payload = os.path.join(self.repo, "close.json")
+        with open(payload, "w", encoding="utf-8") as handle:
+            handle.write('{"state": "closed"}')
+        self.assert_blocked(f"gh api -X PATCH repos/o/r/issues/1 --input={payload}")
+        self.assert_blocked(f"gh api -X PATCH repos/o/r/issues/1 --input {payload}")
+        self.assert_blocked(f"gh api graphql --field=query=@{self.query}")
+        self.assert_blocked(f"(cd {self.other} && printf done); git push origin develop")
+
+    def test_push_without_a_branch_name_follows_the_git_config(self):
+        sh(["git", "checkout", "-q", "passed"], self.repo)
+        try:
+            self.assert_allowed("git push origin")
+            sh(["git", "config", "remote.origin.push", "refs/heads/passed:refs/heads/develop"], self.repo)
+            self.assert_blocked("git push origin")
+            self.assert_blocked("git push")
+            self.assert_allowed("git push origin passed")
+        finally:
+            subprocess.run(["git", "config", "--unset-all", "remote.origin.push"], cwd=self.repo, check=False)
+            sh(["git", "checkout", "-q", "feature"], self.repo)
+
 
 if __name__ == "__main__":
     unittest.main()
