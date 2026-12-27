@@ -42,9 +42,9 @@ dependencies {
 }
 
 tasks.withType<Test>().configureEach {
-	// Run these only where they are called for: `./gradlew -p buildSrc test` (CI runs them; run
-	// them locally too when you touch the listener or this plugin). Gradle never runs buildSrc
-	// tasks as part of the root build.
+	// Gradle rebuilds buildSrc — including this test task — before the root build whenever the
+	// buildSrc sources change. This CI step keeps that suite always visible regardless of staleness;
+	// locally run it the same way: `./gradlew -p buildSrc test`.
 	useJUnitPlatform()
 	testLogging {
 		events(TestLogEvent.FAILED)
