@@ -41,15 +41,18 @@ The approval covers pushes to the branches of this stack. Then work alone.
    for the later pushes and the way back after a mistake.
 4. Only if the owner chose a rebase first: `gh stack rebase` moves the whole stack onto the trunk, on this
    machine only. If only the rows were behind each other, go to the lowest row that is out of step and use
-   `gh stack rebase --upstack --no-trunk`. Conflicts: as in row step 5. Push nothing now. Write into the notes
-   which rows changed. Each of them, also the bottom row, starts with step 2 below.
+   `gh stack rebase --upstack --no-trunk`. Conflicts: as in row step 6. Push nothing now. Write into the notes
+   which rows changed. Each of them, also the bottom row, goes through step 3 below.
 
 ## For each row, bottom to top
 
 1. **Go to the row.** `gh stack bottom` first, later `gh stack up`. Check the branch name before you do
    anything. Do not switch branches and do not edit files while a gate runs in this worktree.
 
-2. **Bring the row to the remote,** if its local head differs from `origin/<branch>` because of a rebase, in the
+2. **Check the state before the campaign.** If the table says that this row was red before you touched it, stop
+   here, push nothing, and report: the build session makes it green.
+
+3. **Bring the row to the remote,** if its local head differs from `origin/<branch>` because of a rebase, in the
    set-up or after a fix in a lower row. If the two are equal, skip this step:
    - Gate: `scripts/gate.sh --row`, and `scripts/gate.sh` (full, with the Docker build) for the top row. The guard
      cannot see which row is the top one, so this is your job.
@@ -57,28 +60,26 @@ The approval covers pushes to the branches of this stack. Then work alone.
      `git push --force-with-lease=<branch>:<sha in the notes> origin <branch>`.
    - Wait for CI and for a new Sonar analysis (`pr-handover`, step 6).
 
-3. **Check the start condition** of `pr-review` for the head that is on the remote now. It holds for every row,
-   also after a rebase. If the row was red before you touched it, stop the campaign at this row and
-   report: the build session makes it green. If your rebase or a fix of yours in a lower row made it red, you
-   repair it.
+4. **Check the start condition** of `pr-review` for the head that is on the remote now. It holds for every row,
+   also after a rebase. If your rebase or a fix of yours in a lower row made the row red, you repair it.
 
-4. **Run `pr-review`** for this PR, in this worktree. Its base is the branch of the row below. Two differences:
+5. **Run `pr-review`** for this PR, in this worktree. Its base is the branch of the row below. Two differences:
    in its step 1, create no worktree, only check that `HEAD` equals `origin/<branch>`; in its step 6, skip the
-   rebase and use the gate mode from step 2 here. A row with no finding needs nothing after step 2.
+   rebase and use the gate mode from step 3 here. A row with no finding needs nothing more.
 
-5. **Rebase the rows above, on this machine only.** Do this if the row got a commit:
+6. **Rebase the rows above, on this machine only.** Do this if the row got a commit:
    `gh stack rebase --upstack --no-trunk`. `--no-trunk` keeps a newer `develop` out of the middle of the
    campaign. After a conflict: solve it, `git add` and the Gradle gate as in `pr-handover`, step 2, then
    `gh stack rebase --continue`. It ends on the row where you started. `gh stack rebase --abort` restores all
    branches. Do not push the rows above now. On GitHub they are behind until their turn. That is expected.
 
-6. **Write the notes:** PR, commits, threads, gate, CI, Sonar numbers, the new head sha on the remote, and "rows
+7. **Write the notes:** PR, commits, threads, gate, CI, Sonar numbers, the new head sha on the remote, and "rows
    above rebased locally: yes or no". After a compaction, read the notes first and compare them with
    `gh stack view --json` and `git rev-parse origin/<branch>`.
 
 ## After the top row
 
-1. Every local branch equals its `origin/` branch. If one does not, treat it as in step 2 above.
+1. Every local branch equals its `origin/` branch. If one does not, treat it as in row step 3.
    `gh stack view --short` shows no `⚠` between two rows. On the bottom row it only says that the trunk moved.
 2. Every PR shows only its own changes: `git diff --stat origin/<base>...origin/<branch>`.
 3. Every row is green in CI and Sonar for its current head.

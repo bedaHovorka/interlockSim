@@ -60,7 +60,9 @@ fixes, and nobody knows later which change repaired what.
        comments(first: 20) { nodes { author { login } body } } } } } } }
    ```
 
-   `gh api graphql -F query=@threads.graphql -F n=<PR>`. Read the normal PR comments too
+   `gh api graphql -F query=@threads.graphql -F n=<PR>`. If `hasNextPage` is true, or a thread has 20 comments, get
+   the rest too (`pageInfo { hasNextPage endCursor }` and `after:`): an open thread or the last answer can be there.
+   Read the normal PR comments too
    (`gh pr view <PR> --comments`).
 
 4. **Decide each finding in the code,** the ones of the agents and the ones in the threads. Use

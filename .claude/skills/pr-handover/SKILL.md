@@ -77,9 +77,13 @@ steps 2 to 4 and 6.
    The link is the job of this session, also for a PR that one of its agents opened.
 
 6. **Wait until the remote is green.** All of these must hold for the head commit of the PR:
-   - **CI:** `gh pr checks <N>` shows only passed checks.
+   - **CI:** the run of the Gradle build workflow for this head sha ended with `success`:
+     `gh run list --workflow gradle-build.yml --commit <sha> --json conclusion,updatedAt`. `gh pr checks <N>` also
+     lists the Copilot review. That is not CI, and you do not wait for it.
    - **A new Sonar analysis.** Sonar starts only after a successful CI run. The analysis is new when its
-     `analysisDate` is later than the end of that CI run (`gh run list --commit <sha> --json name,updatedAt`). Do not compare the commit sha: Sonar shows the sha of
+     `analysisDate` is later than the end of that CI run, and no CI run of an older commit of this PR ended in
+     between. If one did (a rerun, for example), its analysis can be the one you see: find the run in
+     `gh run list --workflow sonarqube.yml` that started right after the CI run of this head, and read its log. Do not compare the commit sha: Sonar shows the sha of
      the default branch there.
    - **Gate status `OK`.** `NONE` means that there is no analysis, and then "0 issues" proves nothing. This
      happens when the PR did not exist yet when CI ended: `gh run rerun <run id>`, and Sonar follows.
