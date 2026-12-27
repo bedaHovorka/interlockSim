@@ -1,3 +1,4 @@
+import org.gradle.api.GradleException
 import org.gradle.api.logging.Logger
 import org.gradle.api.tasks.testing.TestDescriptor
 import org.gradle.api.tasks.testing.TestListener
@@ -14,21 +15,32 @@ import java.io.PrintWriter
  * Every line is flushed: a run that is killed or times out keeps the tests that finished. The start line of
  * each class names the class that hangs. With parallel test JVMs the lines of several classes mix, so every
  * test line carries its class name.
+ *
+ * A write that fails (a full disk, for example), a file that does not close cleanly, or a log directory
+ * that cannot be created fails the build with the log path. A hard abort (a killed worker, a canceled
+ * build) can end the log without its totals line; the per-test lines survive through the per-line flush.
  */
 class TestLogListener(
 	private val taskPath: String,
-	private val logFile: File,
-	private val logger: Logger
+	private val resolveLogFile: () -> File,
+	private val logger: Logger,
+	private val openLogWriter: (File) -> PrintWriter = { it.printWriter() },
 ) : TestListener {
 	private var writer: PrintWriter? = null
+	private var logFilePath: String = ""
 
 	@Synchronized
 	override fun beforeSuite(suite: TestDescriptor) {
 		if (suite.parent == null) {
-			logFile.parentFile.mkdirs()
-			writer = logFile.printWriter()
+			val logFile = resolveLogFile()
+			val parent = logFile.parentFile
+			if (parent != null && !parent.mkdirs() && !parent.isDirectory) {
+				throw GradleException("Could not create the parent directory of the test log file: ${logFile.path}")
+			}
+			writer = openLogWriter(logFile)
+			logFilePath = logFile.path
 		} else if (suite.className != null && suite.parent?.className != suite.className) {
-			writeLine("START   ${suite.className}")
+			writeLine("START   ${oneLine(suite.className)}")
 		}
 	}
 
@@ -46,7 +58,7 @@ class TestLogListener(
 				TestResult.ResultType.SKIPPED -> "SKIPPED"
 			}
 		val millis = result.endTime - result.startTime
-		writeLine("$outcome ${testDescriptor.className} > ${testDescriptor.displayName} ($millis ms)")
+		writeLine("$outcome ${oneLine(testDescriptor.className)} > ${oneLine(testDescriptor.displayName)} ($millis ms)")
 		result.exceptions.forEach { writeLine(it.stackTraceToString().trimEnd().prependIndent("        ")) }
 	}
 
@@ -59,16 +71,31 @@ class TestLogListener(
 		val totals =
 			"$taskPath: ${result.testCount} tests, ${result.successfulTestCount} passed, " +
 				"${result.failedTestCount} failed, ${result.skippedTestCount} skipped"
-		writeLine(totals)
-		writer?.close()
-		writer = null
+		try {
+			writeLine(totals)
+		} catch (e: GradleException) {
+			// The console total must survive a lost log file.
+			logger.lifecycle(totals)
+			writer?.close()
+			writer = null
+			throw e
+		}
 		logger.lifecycle(totals)
+		val closing = writer
+		closing?.close()
+		writer = null
+		if (closing != null && closing.checkError()) {
+			throw GradleException("Could not fully write the test log file: $logFilePath")
+		}
 	}
 
 	private fun writeLine(line: String) {
 		writer?.run {
 			println(line)
 			flush()
+			if (checkError()) throw GradleException("Could not write to the test log file: $logFilePath")
 		}
 	}
+
+	private fun oneLine(text: String?): String = text.orEmpty().replace('\r', ' ').replace('\n', ' ')
 }

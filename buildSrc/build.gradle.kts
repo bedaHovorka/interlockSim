@@ -1,5 +1,8 @@
 import java.util.Properties
 
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+import org.gradle.api.tasks.testing.logging.TestLogEvent
+
 plugins { `kotlin-dsl` }
 
 // buildSrc has its own build; read the root gradle.properties so plugin
@@ -9,6 +12,8 @@ val detektPluginVersion: String = rootProps.getProperty("detektPluginVersion")
 val ktlintPluginVersion: String = rootProps.getProperty("ktlintPluginVersion")
 val sonarPluginVersion: String = rootProps.getProperty("sonarPluginVersion")
 val kotlinVersion: String = rootProps.getProperty("kotlinVersion")
+val junitJupiterVersion: String = rootProps.getProperty("junitJupiterVersion")
+val junitPlatformVersion: String = rootProps.getProperty("junitPlatformVersion")
 
 repositories { gradlePluginPortal(); mavenCentral() }
 
@@ -27,4 +32,22 @@ dependencies {
 	// this classpath. The root build.gradle.kts therefore applies org.sonarqube without a
 	// version: a plugin already on the buildSrc classpath cannot be requested with one.
 	implementation("org.sonarsource.scanner.gradle:sonarqube-gradle-plugin:$sonarPluginVersion")
+	// Unit tests for the convention-plugin code in this build (TestLogListener). They cover our own
+	// build tooling only — the application's tests live in the modules. kotlin-test on JUnit
+	// Jupiter, in the platform versions the modules use (see gradle.properties).
+	testImplementation("org.jetbrains.kotlin:kotlin-test-junit5:$kotlinVersion")
+	testImplementation("org.junit.jupiter:junit-jupiter-api:$junitJupiterVersion")
+	testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:$junitJupiterVersion")
+	testRuntimeOnly("org.junit.platform:junit-platform-launcher:$junitPlatformVersion")
+}
+
+tasks.withType<Test>().configureEach {
+	// Run these only where they are called for: `./gradlew -p buildSrc test` (CI runs them; run
+	// them locally too when you touch the listener or this plugin). Gradle never runs buildSrc
+	// tasks as part of the root build.
+	useJUnitPlatform()
+	testLogging {
+		events(TestLogEvent.FAILED)
+		exceptionFormat = TestExceptionFormat.FULL
+	}
 }

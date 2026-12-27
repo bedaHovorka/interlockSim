@@ -89,7 +89,15 @@ jobs:
       # The module list is deliberate: :fast-sim runs its own ktlintCheck inside the
       # linuxX64 job, and an unqualified ktlintCheck would run it twice here. A new
       # module that applies the ktlint plugin must be added to this line.
-      run: ./gradlew :desktop-ui:ktlintCheck :core:ktlintCheck :dispatcher-agent:ktlintCheck --no-daemon --stacktrace
+      run: ./gradlew :desktop-ui:ktlintCheck :core:ktlintCheck :dispatcher-agent:ktlintCheck --no-daemon --warning-mode=all --stacktrace
+
+    # buildSrc owns the test-output convention plugin and TestLogListener; its unit tests run only
+    # when they are called for (Issue #1823) — CI runs them here, and locally with
+    # `./gradlew -p buildSrc test`. buildSrc needs no credentials: its repositories are the
+    # Gradle Plugin Portal and Maven Central.
+    - name: buildSrc unit tests
+      timeout-minutes: 5
+      run: ./gradlew -p buildSrc test --no-daemon --warning-mode=all --stacktrace
 
     - name: Run unit tests
       timeout-minutes: 20
@@ -119,7 +127,7 @@ jobs:
       # exercised only by a :dispatcher-agent test is counted (see PR #945). The
       # unqualified jacocoTestReport name selects every module's report task, so no
       # module is named on this line either.
-      run: ./gradlew jacocoTestReport jacocoAggregatedReport --no-daemon --stacktrace
+      run: ./gradlew jacocoTestReport jacocoAggregatedReport --no-daemon --warning-mode=all --stacktrace
 
     # The sonar-inputs-<sha> artifact feeds sonarqube.yml (workflow_run): it reuses the
     # compiled classes, test XML and JaCoCo XML plus the raw .exec files, so the Sonar run
@@ -158,7 +166,7 @@ jobs:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         echo "Validating Koin dependency injection container..."
-        ./gradlew verifyKoinConfiguration --no-daemon --stacktrace
+        ./gradlew verifyKoinConfiguration --no-daemon --warning-mode=all --stacktrace
         echo ""
         echo "✓ Koin DI container initialized and configured successfully"
 
@@ -167,7 +175,7 @@ jobs:
       env:
         GITHUB_ACTOR: ${{ github.actor }}
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      run: ./gradlew shadowJar --no-daemon --stacktrace
+      run: ./gradlew shadowJar --no-daemon --warning-mode=all --stacktrace
 
     - name: Upload compiled JAR artifact
       uses: actions/upload-artifact@v4
@@ -207,6 +215,7 @@ jobs:
           dispatcher-agent/build/wire-actual/
           desktop-ui/build/test-results/
           core-test/build/test-results/jvmTest/
+          buildSrc/build/test-results/
           core/build/test-logs/
           core-test/build/test-logs/
           dispatcher-agent/build/test-logs/
@@ -343,7 +352,7 @@ jobs:
       env:
         GITHUB_ACTOR: ${{ github.actor }}
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      run: ./gradlew :core:linuxX64Test --no-daemon --stacktrace
+      run: ./gradlew :core:linuxX64Test --no-daemon --warning-mode=all --stacktrace
 
     # The only record of the passed native tests: the XML report of this task is off (#1139, gradle/gradle#33990).
     - name: Upload core native test log
@@ -396,7 +405,7 @@ jobs:
       env:
         GITHUB_ACTOR: ${{ github.actor }}
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      run: ./gradlew :fast-sim:ktlintCheck --no-daemon --stacktrace
+      run: ./gradlew :fast-sim:ktlintCheck --no-daemon --warning-mode=all --stacktrace
 
     - name: detekt (strict) for :fast-sim
       # Runs after a ktlint failure on purpose (not success()), so the SARIF is still produced.
@@ -405,7 +414,7 @@ jobs:
       env:
         GITHUB_ACTOR: ${{ github.actor }}
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      run: ./gradlew :fast-sim:detekt --no-daemon --stacktrace
+      run: ./gradlew :fast-sim:detekt --no-daemon --warning-mode=all --stacktrace
 
     - name: Upload detekt SARIF
       if: ${{ !cancelled() && hashFiles('fast-sim/build/reports/detekt/detekt.sarif') != '' }}
@@ -420,14 +429,14 @@ jobs:
       env:
         GITHUB_ACTOR: ${{ github.actor }}
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      run: ./gradlew :fast-sim:linkReleaseExecutableLinuxX64 --no-daemon --stacktrace
+      run: ./gradlew :fast-sim:linkReleaseExecutableLinuxX64 --no-daemon --warning-mode=all --stacktrace
 
     - name: Run fast-sim native tests
       timeout-minutes: 10
       env:
         GITHUB_ACTOR: ${{ github.actor }}
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      run: ./gradlew :fast-sim:linuxX64Test --no-daemon --stacktrace
+      run: ./gradlew :fast-sim:linuxX64Test --no-daemon --warning-mode=all --stacktrace
 
     - name: Upload fast-sim native test results
       uses: actions/upload-artifact@v4

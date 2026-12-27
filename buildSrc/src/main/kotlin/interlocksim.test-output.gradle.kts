@@ -21,7 +21,8 @@ tasks.withType<AbstractTestTask>().configureEach {
 	}
 
 	val testLog = layout.buildDirectory.file("test-logs/$name.log")
-	// A declared output, so a test task that comes from the build cache brings its log back.
+	// A declared output, so a JVM test task that comes from the build cache brings its log back. The
+	// native test tasks carry no @CacheableTask, so their log is always freshly written (Issue #1823).
 	outputs.file(testLog).withPropertyName("testLog")
-	addTestListener(TestLogListener(path, testLog.get().asFile, logger))
+	addTestListener(TestLogListener(path, { testLog.get().asFile }, logger))
 }
