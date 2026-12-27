@@ -1052,8 +1052,12 @@ public abstract class SimpleTrack extends AbstractTrack
 package cz.vutbr.fit.interlockSim.objects.tracks
 
 import java.util.IdentityHashMap
-import org.slf4j.LoggerFactory
+import io.github.oshai.kotlinlogging.KotlinLogging
 import cz.vutbr.fit.interlockSim.objects.paths.PathSeparator
+
+// A file-level logger is the usual form; the companion-object form stays allowed (the real
+// SimpleTrack.kt file uses one).
+private val logger = KotlinLogging.logger {}
 
 abstract class SimpleTrack(
 	end1: PathSeparator,
@@ -1062,10 +1066,6 @@ abstract class SimpleTrack(
 	maxSpeed1: Double,
 	maxSpeed2: Double
 ) : AbstractTrack(), TrackSection, TrackFacility {
-
-	companion object {
-		private val logger = LoggerFactory.getLogger(SimpleTrack::class.java)
-	}
 
 	private val speeds: IdentityHashMap<PathSeparator, Double> = IdentityHashMap()
 	private val ends: Array<PathSeparator>
@@ -1084,10 +1084,7 @@ abstract class SimpleTrack(
 	}
 
 	fun enter(occupant: TrackOccupant) {
-		if (logger.isInfoEnabled) {
-			logger.info("Block {} ENTRY: occupant={}, state={}->OCCUPIED",
-				this, occupant, state)
-		}
+		logger.info { "Block $this ENTRY: occupant=$occupant, state=$state->OCCUPIED" }
 		assert(`in` == null)
 		`in` = occupant
 		from = null
@@ -1095,10 +1092,7 @@ abstract class SimpleTrack(
 
 	fun isFreeFrom(seg: PathSeparator): Boolean {
 		val isFree = state == State.FREE
-		if (logger.isDebugEnabled) {
-			logger.debug("Track {} isFreeFrom: from={}, state={}, result={}",
-				this, seg, state, isFree)
-		}
+		logger.debug { "Track $this isFreeFrom: from=$seg, state=$state, result=$isFree" }
 		return isFree
 	}
 
@@ -1113,9 +1107,9 @@ abstract class SimpleTrack(
 2. `in` became `` `in` `` (backticks for keyword)
 3. `final` → `val`, mutable fields → `var`
 4. Nullable types: `in` and `from` are `?` (can be null)
-5. Logger in companion object (static equivalent)
+5. Static SLF4J logger → top-level `KotlinLogging.logger {}`; the lambda replaces the `isInfoEnabled()` guard
 6. `IllegalArgumentException` → `require()` (more Kotlin-idiomatic)
-7. Preserved method structure and logging exactly
+7. Preserved method structure and log messages exactly
 
 ### Before and After: Doubleton.java to Doubleton.kt
 

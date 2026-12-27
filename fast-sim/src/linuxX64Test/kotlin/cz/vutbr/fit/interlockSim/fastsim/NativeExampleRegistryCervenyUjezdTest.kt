@@ -31,19 +31,19 @@ class NativeExampleRegistryCervenyUjezdTest {
 		const val CAPACITY = 4
 	}
 
-	private var previousLogLevel: Level = KotlinLoggingConfiguration.logLevel
+	private var previousLogLevel: Level = KotlinLoggingConfiguration.direct.logLevel
 
 	@BeforeTest
 	fun setUp() {
-		previousLogLevel = KotlinLoggingConfiguration.logLevel
-		KotlinLoggingConfiguration.logLevel = Level.WARN
+		previousLogLevel = KotlinLoggingConfiguration.direct.logLevel
+		KotlinLoggingConfiguration.direct.logLevel = Level.WARN
 		startKoin { modules(coreModule) }
 	}
 
 	@AfterTest
 	fun tearDown() {
 		stopKoin()
-		KotlinLoggingConfiguration.logLevel = previousLogLevel
+		KotlinLoggingConfiguration.direct.logLevel = previousLogLevel
 	}
 
 	@Test
