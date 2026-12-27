@@ -143,6 +143,71 @@ class GuardTest(unittest.TestCase):
         self.assert_allowed("kill 12345")
         self.assert_allowed("pkill -f ollama")
 
+    def test_normal_command_forms_are_not_blocked(self):
+        self.assert_allowed("git push origin passed 2>&1")
+        self.assert_allowed("git push origin passed 2>&1 | tail -3")
+        self.assert_allowed("git push origin passed # push it")
+        self.assert_allowed("# don't merge\ngit log")
+        self.assert_allowed("gh api repos/o/r/issues/1/comments -f body='we set state=closed here'")
+        self.assert_allowed(
+            "gh api graphql -f query='mutation { addPullRequestReviewThreadReply(input: {body: \"x\"})"
+            " { comment { id } } }' -f note='closeIssue(now)'"
+        )
+        self.assert_allowed("gh api 'repos/o/r/issues?state=closed'\ngh api repos/o/r/issues/1/comments -f body=hi")
+        self.assert_allowed("gh pr create --draft=true --title t --body b")
+        self.assert_allowed("gh pr create -dt x")
+        self.assert_allowed("gh pr merge --help")
+        self.assert_allowed("rtk grep gh pr merge")
+        self.assert_allowed("timeout 5 cat gh pr merge")
+        self.assert_allowed("cat > note.txt <<'END-MSG'\nit's a push to develop\nEND-MSG")
+        self.assert_allowed("echo $((1 + 2)) && git status")
+        self.assert_allowed("git commit -m 'use `gh pr merge` and $(git push origin develop) later'")
+        self.assert_allowed("echo \"$(git log --oneline -1)\" && git status")
+
+    def test_a_push_after_a_step_that_moves_the_branch(self):
+        self.assert_blocked("git commit --allow-empty -m x && git push origin passed")
+        self.assert_blocked("git checkout develop && git push")
+        self.assert_blocked("gh stack rebase && gh stack push")
+
+    def test_a_push_that_the_guard_cannot_read(self):
+        self.assert_blocked('for b in passed; do git push origin "$b"; done')
+        self.assert_blocked("cd $SOME_UNSET_DIR && git push origin passed", cwd=self.other)
+        self.assert_blocked("D=x; cd $D && git push origin passed", cwd=self.other)
+        self.assert_blocked('git -C "$W" push origin passed', cwd=self.other)
+        self.assert_blocked('cd "$(git rev-parse --show-toplevel)" && git push origin passed', cwd=self.other)
+        self.assert_blocked('git push origin "$(git branch --show-current)"')
+        self.assert_blocked("cd - && git push origin passed", cwd=self.other)
+
+    def test_directory_changes_are_followed(self):
+        self.assert_blocked(f"cd -- {self.repo} && git push origin develop", cwd=self.other)
+        self.assert_blocked(f"(cd {self.other} && ls); git push origin develop")
+        self.assert_blocked(f"pushd {self.other}; popd; git push origin develop")
+        self.assert_allowed(f"(cd {self.repo} && ls); git push origin develop", cwd=self.other)
+
+    def test_substitutions_comments_and_wrappers_do_not_hide_a_command(self):
+        self.assert_blocked('out="$(git push origin develop 2>&1)"')
+        self.assert_blocked('url="$(gh pr create --title x --body y)"')
+        self.assert_blocked("echo `gh pr merge 1`")
+        self.assert_blocked("# don't push\ngit push origin develop\n# it's done")
+        self.assert_blocked("# don't wait\ngh pr create --title x")
+        self.assert_blocked("echo 'explain <<EOF'\ngit push origin develop")
+        self.assert_blocked("env -u X gh pr merge 1")
+        self.assert_blocked("sudo -u beda git push origin develop")
+        self.assert_blocked("time -p git push origin develop")
+        self.assert_blocked("stdbuf -oL git push origin develop")
+        self.assert_blocked("setsid git push origin develop")
+        self.assert_blocked("bash <<'EOF'\ngh pr merge 1\nEOF")
+        self.assert_blocked("git push origin passed:heads/develop")
+
+    def test_more_merge_and_close_routes(self):
+        self.assert_blocked("gh pr new --title x --body y")
+        self.assert_blocked("gh api -X POST repos/o/r/merges -f base=develop -f head=x")
+        self.assert_blocked("gh api -X PATCH repos/o/r/git/refs/heads/develop -f sha=1")
+        self.assert_blocked('gh api graphql -f query="$(cat close.graphql)"')
+        self.assert_blocked("pgrep -f gradle | xargs kill")
+        self.assert_blocked("kill $(pgrep -f gradle)")
+        self.assert_allowed("pgrep -f gradle")
+
 
 if __name__ == "__main__":
     unittest.main()

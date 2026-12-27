@@ -72,8 +72,8 @@ scripts/gate.sh --row    # Gradle gate only, for a stack row that has a child
 ```
 
 The push guard (`.claude/hooks/guard-git.sh`) refuses a push of a commit that has no recorded pass, so
-run the gate after your last commit. The guard reads the command text only; it is a safety net, not a
-reason to try another route.
+run the gate after your last commit, and push in a command of its own (not after `git commit &&`). The
+guard reads the command text only; it is a safety net, not a reason to try another route.
 
 ## Code rules that tools do not enforce
 

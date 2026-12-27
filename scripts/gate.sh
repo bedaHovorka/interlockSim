@@ -26,14 +26,20 @@ sha=$(git rev-parse HEAD)
 common=$(git rev-parse --path-format=absolute --git-common-dir)
 
 # A worktree has no .env of its own: the GitHub Packages login lives in the main checkout.
+# The file is read as KEY=VALUE lines, not run as shell code, so a value with a space or a `$` is safe.
+# A variable that the shell already has wins over the file.
 for env_file in .env "$(dirname "$common")/.env"; do
-	if [[ -f "$env_file" ]]; then
-		set -a
-		# shellcheck disable=SC1090
-		. "$env_file"
-		set +a
-		break
-	fi
+	[[ -f "$env_file" ]] || continue
+	while IFS= read -r env_line || [[ -n "$env_line" ]]; do
+		[[ "$env_line" =~ ^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]] || continue
+		env_key=${BASH_REMATCH[2]}
+		env_value=${BASH_REMATCH[3]}
+		if [[ "$env_value" =~ ^\"(.*)\"$ || "$env_value" =~ ^\'(.*)\'$ ]]; then
+			env_value=${BASH_REMATCH[1]}
+		fi
+		[[ -n "${!env_key+set}" ]] || export "$env_key=$env_value"
+	done < "$env_file"
+	break
 done
 if [[ -z "${JAVA_HOME:-}" && -d /usr/lib/jvm/java-25-openjdk ]]; then
 	export JAVA_HOME=/usr/lib/jvm/java-25-openjdk
