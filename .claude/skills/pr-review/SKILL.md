@@ -1,0 +1,111 @@
+---
+name: pr-review
+description: Use when a session is asked to review one pull request of interlockSim, to resolve its review threads (Copilot, owner, other sessions), or to fix its SonarCloud findings before the owner merges it; also for each row of a stack, called by stack-review
+---
+
+# PR review
+
+## Why
+
+Every PR gets a reviewer session before the owner merges it, because the session that built the code reads it
+with the same assumptions that produced it. This session reviews **and fixes**: it hands the owner a PR with no
+open finding, not a list of remarks. For a whole stack, start with `stack-review`; it calls this skill per row.
+
+## Start condition
+
+CI and the Sonar gate are green on the remote for the head commit of the PR. Check it as in step 6 of
+`pr-handover`.
+
+If they are not green, stop. Change nothing. Tell the build session (`ListAgents`, `SendMessage`) or, if none
+runs, the owner, what is red. The build session makes it green first. A review on a red PR mixes two kinds of
+fixes, and nobody knows later which change repaired what.
+
+## Steps
+
+1. **Take the PR.** Read the PR text, its issue and the boxes in it. `git fetch origin`, then work in your own
+   worktree on the remote head:
+   `git worktree add -b <branch> .worktrees/<name> origin/<branch>`. If the branch exists on this machine,
+   check that it equals `origin/<branch>`; if it does not, ask the session that owns it. If another
+   worktree holds the branch, ask its session to run `git checkout --detach` there. An old worktree is not the
+   PR: a review of a stale one called a real defect false (#853). Note the head sha.
+
+2. **Review only the PR's own change:** `git diff origin/<base>...HEAD`, not against `develop` when the base is
+   another branch.
+   - Run `superpowers:requesting-code-review` with the issue as the requirement, `git merge-base origin/<base>
+     HEAD` as the base sha, and the worktree path. Do not tell the reviewer your own opinion.
+   - Call the role agents that own the changed code. Give them the diff range, not a summary.
+
+   | Changed | Agent |
+   |---|---|
+   | `sim/`, event timing, path reservation, kDisco use | `traffic-simulation-expert` |
+   | Other Kotlin code, build scripts, hooks, skills | `kotlin-tech-lead` |
+   | Layouts (XML), interlocking rules, dispatcher behaviour | `railway-civil-engineer` |
+   | Prompts, tools, Koog, Ollama, agent files | `agent-architect` |
+   | GUI | `qa-engineer` |
+   | Code that the Java version also had, null safety | `java-senior-dev` |
+
+3. **Read every open review thread.** No open thread is old. Put the query into a file; a long query on the
+   command line fails:
+
+   ```graphql
+   query($n: Int!) { repository(owner: "bedaHovorka", name: "interlockSim") { pullRequest(number: $n) {
+     reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { id isResolved isOutdated path line
+       comments(first: 20) { nodes { author { login } body } } } } } } }
+   ```
+
+   `gh api graphql -F query=@threads.graphql -F n=<PR>`. Read the normal PR comments too
+   (`gh pr view <PR> --comments`).
+
+4. **Decide each finding in the code,** the ones of the agents and the ones in the threads. Use
+   `superpowers:receiving-code-review`.
+   - Right: fix it, and add or change a test that fails without the fix.
+   - Wrong: say why, with the place in the code (symbol name) that shows it.
+   - Right, but large or not part of this PR: search for an existing issue, else file one with labels, milestone
+     and parent. A small thing is fixed here, not filed.
+   - Two agents disagree: the arbitration rule of `TEAM.md`. A question of scope goes to the owner.
+
+5. **Fix the Sonar findings of the PR,** also when the gate is `OK`.
+   - New issues and hotspots: fix them in the code. Mark one as false positive only with a written reason, and
+     name it in the report.
+   - Coverage under 80 %, or a changed branch with no test: use `superpowers:brainstorming` to find
+     tests that check behaviour. The role agent that owns the code answers its questions, not the owner. An
+     `inline fun` can show as not covered although tests run it.
+   - Duplication: use `/simplify`. It also looks for a helper that exists already.
+
+6. **Commit, gate, push, wait.** Put the fixes into a new commit; do not amend commits that were reviewed. Then
+   steps 2 to 4 and 6 of `pr-handover`: rebase, gate, push, CI, new Sonar analysis. If something is red now, it is
+   yours to fix. For a stack row, `stack-review` says which gate mode and which rebase to use.
+
+7. **Answer and resolve the threads after the push,** with the sha of the fix.
+   `addPullRequestReviewThreadReply` (`pullRequestReviewThreadId`, `body`), then `resolveReviewThread`
+   (`threadId`). Threads that the owner opened get an answer and stay open: the owner resolves them.
+   Read the threads once more. A push can bring new ones.
+
+8. **End.** The review is done when no finding and no thread is unanswered, CI is green, and Sonar is green on a
+   new analysis for the last head. A second Copilot run is not a condition. If Copilot comments again before
+   the end, treat it as step 3.
+
+9. **Report** in one PR comment and to the session or owner that asked: head sha, what was fixed, findings that
+   were wrong and why, threads (answered, resolved, left for the owner), CI, Sonar numbers (issues, coverage,
+   duplication), new issues, what is open. If something is not green, say it in the first line.
+
+Do not merge, close or mark the PR ready. If the PR touches `sim/`, `context/navigation/` or kDisco use, run
+`heavyTest` on the last head and put the result into the report. The push does not wait for it. For a stack row,
+`stack-review` runs it once on the top row instead.
+
+## Keep this skill current
+
+After each review, ask which finding came late: from the owner, from Copilot, or after the merge. If a step
+here had to find it and did not, change that step and name the PR. If a kind of finding shows up in every
+review, it belongs into detekt, a hook or an agent file, not into this text. Changes go through a pull request.
+
+## Red flags
+
+| Thought | What is true |
+|---|---|
+| "CI is red, but I can fix it while I review" | Stop and report. The build session makes it green first. |
+| "This thread is outdated, skip it" | Outdated means that the line moved. Check the point in the code. |
+| "Copilot said it, so I change it" | Check it first. A wrong finding gets a reason, not a change. |
+| "The reviewer found nothing, so I am done" | Threads, Sonar issues, coverage and duplication are separate steps. |
+| "Coverage is 79 %, one more assert will do" | A test must fail when the behaviour breaks. |
+| "I wait for Copilot to run again" | It is not a condition. Finish when step 8 holds. |

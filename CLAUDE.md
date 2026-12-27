@@ -41,6 +41,8 @@ update the tests that assert on it. Do not bypass this with `@Suppress` or a com
 - **Every PR** is a draft, is linked to its issue, and gets a separate reviewer session before the owner
   merges it. The session that hands over the last PR of an order writes the real numbers into
   docs/ESTIMATE_ACTUALS.md.
+- **PR skills.** The session that builds uses `pr-handover` (rebase, gate, push, draft PR, link, CI and
+  Sonar). The reviewer session uses `pr-review` for one PR and `stack-review` for a stack.
 - **Work in your own worktree** under `.worktrees/`. The main checkout belongs to the owner, who can
   build there at the same time. A worktree has no `.env` (the GitHub Packages login that
   Gradle needs for kDisco): source the main checkout's `.env`. `scripts/gate.sh` reads it by itself.
