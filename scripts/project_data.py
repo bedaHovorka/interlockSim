@@ -554,8 +554,8 @@ def main():
     except Exception as error:  # noqa: BLE001 - a crash must not end with 1: that code means "check-pr found a gap".
         print(f"No result, the script failed: {type(error).__name__}: {error}", file=sys.stderr)
         return 2
-    # Windows consoles use another encoding by default, and titles hold any character.
-    sys.stdout.reconfigure(encoding="utf-8")
+    # Output to a pipe or a file on Windows is not UTF-8 by default, and titles hold any character.
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     print("\n".join(lines))
     return code
 

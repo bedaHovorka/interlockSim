@@ -25,6 +25,14 @@ import rebaseline_timeouts as script
 RUNS = ("r1", "r2", "r3", "r4")
 SOURCES = {"core": "core/src/jvmTest/kotlin", "desktop-ui": "desktop-ui/src/test/kotlin"}
 TASKS = {"core": "jvmTest", "desktop-ui": "test"}
+# `relative_to` gives what it gives on Windows: a path that prints with `\`.
+WINDOWS_PATHS = r"""
+import pathlib, runpy, sys
+real = pathlib.PurePath.relative_to
+pathlib.PurePath.relative_to = lambda self, *a, **k: pathlib.PureWindowsPath(real(self, *a, **k).as_posix())
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
 # Writes text as Python does on Windows when the caller names no line end.
 WINDOWS_WRITE = r"""
 import pathlib, runpy, sys
@@ -193,6 +201,25 @@ class RebaselineTest(unittest.TestCase):
         result = self.run_script(PYTHONIOENCODING="cp1252")
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn("unresolved core pkg.P\u0159ejezdTest x4", result.stdout)
+
+    def test_csv_names_a_windows_path_with_slashes(self):
+        self.source("PathTest.kt", kclass("PathTest", function("one", "@Test", timeout(60))))
+        self.write_timings()
+        result = self.run_python("-c", WINDOWS_PATHS, SCRIPT, *self.arguments())
+        self.assertEqual(0, result.returncode, result.stderr)
+        text = (self.out / "rebaseline.csv").read_text(encoding="utf-8")
+        self.assertIn(f"{SOURCES['core']}/PathTest.kt", text)
+        self.assertNotIn("\\", text)
+
+    def test_run_set_name_that_is_not_utf8_is_still_printed(self):
+        self.write_timings()
+        try:
+            (self.timings / "r4").rename(self.timings / os.fsdecode(b"r\xff"))
+        except (OSError, UnicodeError):
+            self.skipTest("this file system takes only Unicode names")
+        result = self.run_python(SCRIPT, *self.arguments())
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("r\\udcff", result.stdout)
 
     # rule
 

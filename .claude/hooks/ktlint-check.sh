@@ -6,14 +6,21 @@
 set -uo pipefail
 
 INPUT=$(cat)
-FILE_PATH=$(echo "$INPUT" | python3 -c '
+# The last line of the answer is the path, or the reason why Python failed.
+STATUS=0
+ANSWER=$(python3 -c '
 import json, sys
 sys.stdin.reconfigure(encoding="utf-8", errors="replace")
 sys.stdout.reconfigure(encoding="utf-8")
-print(json.load(sys.stdin).get("tool_input", {}).get("file_path", ""))' \
-    2>/dev/null || echo "")
+print(json.load(sys.stdin).get("tool_input", {}).get("file_path", ""))' <<<"$INPUT" 2>&1) || STATUS=$?
+ANSWER=${ANSWER##*$'\n'}
 # Python on Windows ends the line with \r\n, and Bash keeps the \r.
-FILE_PATH=${FILE_PATH%$'\r'}
+ANSWER=${ANSWER%$'\r'}
+if ((STATUS)); then
+    echo "ktlint-check: python3 could not read the call, so no ktlintCheck ran (code $STATUS): $ANSWER" >&2
+    exit 1
+fi
+FILE_PATH=$ANSWER
 
 [[ "$FILE_PATH" == *.kt ]] || exit 0
 

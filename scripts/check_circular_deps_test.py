@@ -4,6 +4,7 @@
 The script finds the sources beside its own folder, so each test copies it into a made-up repository.
 """
 
+import os
 import shutil
 import subprocess
 import tempfile
@@ -31,10 +32,11 @@ class CircularDepsTest(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"package {package}\n\n" + "\n".join(lines) + "\n", encoding="utf-8")
 
-    def run_script(self, start=None):
+    def run_script(self, start=None, script=None, stdout=subprocess.PIPE, **env):
         return subprocess.run(
-            [shutil.which("bash"), (self.repo / "scripts" / SCRIPT.name).as_posix()],
-            check=False, capture_output=True, encoding="utf-8", cwd=start or self.repo,
+            [shutil.which("bash"), script or (self.repo / "scripts" / SCRIPT.name).as_posix()],
+            check=False, stdout=stdout, stderr=subprocess.PIPE, encoding="utf-8", cwd=start or self.repo,
+            env={**os.environ, **env},
         )
 
     def test_no_such_import_exits_zero(self):
@@ -61,6 +63,31 @@ class CircularDepsTest(unittest.TestCase):
         self.source("cells", "cells/Part.kt", PREFIX + "paths.Route")
         result = self.run_script(start=self.repo.parent)
         self.assertEqual(1, result.returncode, result.stderr)
+
+    def test_cdpath_does_not_change_the_result(self):
+        result = self.run_script(script=f"scripts/{SCRIPT.name}", CDPATH=self.repo.as_posix())
+        self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_search_that_fails_exits_two(self):
+        stand_in = self.repo / "bin"
+        stand_in.mkdir()
+        (stand_in / "grep").write_text("#!/bin/sh\nexit 2\n", encoding="utf-8", newline="\n")
+        (stand_in / "grep").chmod(0o755)
+        # PATH is set inside bash: a Windows launcher of bash puts its own folders first.
+        result = subprocess.run(
+            [shutil.which("bash"), "-c", 'PATH="$PWD/bin:$PATH" exec "$BASH" "$0"', f"scripts/{SCRIPT.name}"],
+            check=False, capture_output=True, encoding="utf-8", cwd=self.repo,
+        )
+        self.assertEqual(2, result.returncode, result.stdout + result.stderr)
+        self.assertIn("grep ended with 2", result.stderr)
+
+    @unittest.skipUnless(os.path.exists("/dev/full"), "no /dev/full on this system")
+    def test_report_that_cannot_be_written_exits_two(self):
+        for imports in ([], [PREFIX + "paths.Route"]):
+            with self.subTest(imports=imports), open("/dev/full", "w", encoding="utf-8") as full:
+                self.source("cells", "cells/Part.kt", *imports)
+                result = self.run_script(stdout=full)
+                self.assertEqual(2, result.returncode, result.stderr)
 
     def test_missing_folder_exits_two(self):
         for package in PACKAGES:

@@ -28,11 +28,21 @@ class Missing(pathlib.PureWindowsPath):
         return False
 pathlib.Path = Missing
 """ + RUN
+# Listing the folder named in LOCKED is refused. A chmod would not stop root, nor work on Windows.
+LOCKED_FOLDER = """
+import os, pathlib, runpy, sys
+real = os.scandir
+def scandir(path="."):
+    if os.path.basename(os.fspath(path)) == os.environ["LOCKED"]:
+        raise PermissionError(13, "Permission denied", os.fspath(path))
+    return real(path)
+os.scandir = scandir
+""" + RUN
 BROKEN_DISK = """
 import pathlib, runpy, sys
 def refuse(*a, **k):
     raise PermissionError("no access")
-pathlib.Path.rglob = refuse
+pathlib.Path.iterdir = refuse
 """ + RUN
 
 
@@ -288,6 +298,29 @@ class MemoryCheckTest(unittest.TestCase):
         self.assertEqual(64, result.returncode, result.stderr)
         self.assertIn("C:/notes/memory/MEMORY.md", result.stderr)
         self.assertNotIn("\\", result.stderr)
+
+    def test_file_name_that_is_not_utf8_is_still_reported(self):
+        self.clean_memory()
+        try:
+            self.put(self.memory, os.fsdecode(b"bad\xff.md"), "nobody links here\n")
+        except (OSError, UnicodeError):
+            self.skipTest("this file system takes only Unicode names")
+        result = self.run_check()
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertEqual(1, self.count_line(result.stdout, "not reachable from MEMORY.md"))
+        self.assertIn("bad\\udcff.md", result.stdout)
+
+    def test_unreadable_subfolder_exits_two_and_is_named(self):
+        self.clean_memory()
+        for folder in (self.archive, self.backup):
+            with self.subTest(folder=folder.name):
+                locked = folder / f"locked-{folder.name}"
+                locked.mkdir()
+                result = self.run_python("-c", LOCKED_FOLDER, CHECK, self.memory, self.backup, LOCKED=locked.name)
+                locked.rmdir()
+                self.assertEqual(2, result.returncode, result.stdout + result.stderr)
+                self.assertIn(locked.resolve().as_posix(), result.stderr)
+                self.assertEqual("", result.stdout)
 
     def test_crash_exits_two(self):
         self.clean_memory()

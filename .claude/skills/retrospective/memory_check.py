@@ -12,6 +12,7 @@ checked. Notes with a changed text are named, but they are no error.
 
 import re
 import sys
+from fnmatch import fnmatch
 from pathlib import Path
 
 LIMIT = 6 * 1024
@@ -40,6 +41,16 @@ def read_text(path):
         return path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return None
+
+
+def files_under(folder):
+    """All files below a folder. Unlike `rglob`, it fails on a folder that it cannot read."""
+
+    def refuse(error):
+        raise OSError(f"cannot read {Path(error.filename).as_posix()}: {error.strerror}") from error
+
+    paths = (top / name for top, _, names in folder.walk(on_error=refuse) for name in names)
+    return [path for path in paths if path.is_file()]
 
 
 def slug_home(notes):
@@ -84,10 +95,10 @@ def link_slugs(text):
 
 def check(memory, backup):
     archive = memory.parent / "memory-archive"
-    archive_files = [path for path in archive.rglob("*") if path.is_file()]
+    archive_files = files_under(archive)
     index = set(re.findall(r"[\w.-]+\.\w+", read_text(archive / "INDEX.md") or ""))
-    notes = {path: read_text(path) for path in sorted(memory.glob("*.md"))}
-    archive_notes = {path: read_text(path) for path in sorted(archive.rglob("*.md"))}
+    notes = {path: read_text(path) for path in sorted(memory.iterdir()) if fnmatch(path.name, "*.md")}
+    archive_notes = {path: read_text(path) for path in sorted(archive_files) if fnmatch(path.name, "*.md")}
     if notes or archive_notes:
         known = set().union(
             *(
@@ -98,7 +109,7 @@ def check(memory, backup):
     else:
         known = set()
     home = slug_home(notes)
-    now = {path.name for folder in (memory, archive) for path in folder.rglob("*") if path.is_file()}
+    now = {path.name for folder in (memory, archive) for path in files_under(folder)}
     found = reachable(memory, home)
     size = (memory / "MEMORY.md").stat().st_size
 
@@ -125,7 +136,7 @@ def check(memory, backup):
     )
     return {
         "lost (in the backup, now in neither folder)": sorted(
-            path.name for path in backup.rglob("*") if path.is_file() and path.name not in now
+            path.name for path in files_under(backup) if path.name not in now
         ),
         "in both folders": sorted(
             path.name for path in memory.iterdir() if path.is_file() and (archive / path.name).exists()
@@ -166,10 +177,8 @@ def check(memory, backup):
 def changed(memory, backup, archive):
     """Notes whose text differs from their backup copy. A person must read these."""
     different = set()
-    targets = [target for folder in (memory, archive) for target in folder.rglob("*") if target.is_file()]
-    for path in backup.rglob("*"):
-        if not path.is_file():
-            continue
+    targets = [target for folder in (memory, archive) for target in files_under(folder)]
+    for path in files_under(backup):
         for target in targets:
             if target.name == path.name and path.read_bytes() != target.read_bytes():
                 different.add(path.relative_to(backup).as_posix())
@@ -199,9 +208,9 @@ def run():
 
 
 def main():
-    # Windows consoles use another encoding by default, and file names hold any character.
+    # Output to a pipe or a file on Windows is not UTF-8 by default, and file names hold any character.
     for stream in (sys.stdout, sys.stderr):
-        stream.reconfigure(encoding="utf-8")
+        stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     try:
         return run()
     except Exception as error:  # noqa: BLE001 - a crash must not end with 1: that code means "found something".

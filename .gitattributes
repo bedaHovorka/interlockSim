@@ -1,4 +1,5 @@
 gradle/verification-metadata.xml linguist-generated=true
 dispatcher-agent/src/test/resources/agent_wire_*_golden.json -text
+gradlew text eol=lf
 *.sh text eol=lf
 *.py text eol=lf

@@ -4,7 +4,8 @@ set -uo pipefail
 DATE=$(date '+%Y-%m-%d')
 BRANCH=$(git branch --show-current 2>/dev/null || echo "unknown")
 COMMITS=$(git log --oneline -5 2>/dev/null || echo "(no commits)")
-CHANGED=$(git diff --name-only HEAD~5 HEAD 2>/dev/null || echo "")
+# Without quotePath=false git quotes a name that is not ASCII, and no folder matches it.
+CHANGED=$(git -c core.quotePath=false diff --name-only HEAD~5 HEAD 2>/dev/null || echo "")
 
 count_files() { echo "$CHANGED" | { grep -c "^${1}/" || true; }; }
 list_files()  { echo "$CHANGED" | grep "^${1}/" | head -3 | tr '\n' ',' | sed 's/,$//'; }

@@ -51,13 +51,13 @@ class KtlintCheckTest(unittest.TestCase):
         subprocess.run(["git", "init", "-q", self.repo], check=True, capture_output=True)
         script(self.repo / "gradlew", GRADLEW)
 
-    def run_hook(self, file_path, path=None, **variables):
+    def run_hook(self, file_path, path=None, raw=None, **variables):
         env = dict(os.environ, **variables)
         if path:
             env["PATH"] = str(path) + os.pathsep + env["PATH"]
         call = {"tool_name": "Edit", "tool_input": {"file_path": str(file_path)}}
         result = subprocess.run(
-            [shutil.which("bash"), HOOK], check=False, input=json.dumps(call, ensure_ascii=False),
+            [shutil.which("bash"), HOOK], check=False, input=raw or json.dumps(call, ensure_ascii=False),
             capture_output=True, encoding="utf-8", env=env,
         )
         self.message = result.stderr
@@ -93,6 +93,16 @@ class KtlintCheckTest(unittest.TestCase):
             self.root / "Outside.kt",
         ):
             self.assertEqual(0, self.run_hook(path), path)
+        self.assertEqual([], self.gradle_calls())
+
+    def test_a_python_that_does_not_answer(self):
+        tools = self.root / "tools"
+        tools.mkdir()
+        script(tools / "python3", "#!/usr/bin/env bash\nexit 49\n")
+        for arguments in ({"path": tools}, {"raw": "no JSON"}):
+            self.assertEqual(1, self.run_hook(self.source, **arguments), self.message)
+            self.assertEqual(1, len(self.message.splitlines()), self.message)
+            self.assertIn("ktlint-check: python3 could not read the call", self.message)
         self.assertEqual([], self.gradle_calls())
 
     def test_a_windows_path(self):

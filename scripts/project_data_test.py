@@ -414,6 +414,13 @@ class ProjectDataTest(unittest.TestCase):
             self.assertEqual(64, result.returncode, args)
             self.assertEqual("", result.stdout, args)
 
+    def test_title_that_utf8_cannot_hold_is_still_printed(self):
+        self.issue(1)
+        self.world["issue"]["1"]["title"] = "half a pair \ud800"
+        result = self.run_script("status", 1)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("half a pair \\ud800", result.stdout)
+
     def test_run_hours_from_recorded_windows(self):
         result = self.run_script("run-hours", "--windows", "12:05-12:36", "23:40-00:10", "--source", "windows=#1809")
         self.assertEqual("1.0", self.cell(result.stdout, "Run hours"))

@@ -8,6 +8,9 @@ Each case feeds one Bash tool call to the guard in a throwaway git repository an
 import json
 import os
 import posixpath
+import re
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,6 +22,7 @@ sys.dont_write_bytecode = True
 import guard_git
 
 GUARD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "guard_git.py")
+WRAPPER = Path(__file__).resolve().with_name("guard-git.sh")
 
 # A stand-in for gh: `gh stack view --json` prints the file that a test wrote with stack().
 FAKE_GH = """\
@@ -525,6 +529,8 @@ class GuardTest(unittest.TestCase):
             self.assertTrue(blocked(f"{patch} --input /q/closed.json"))
             self.assertTrue(blocked(f"{patch} --input /q/missing.json"))
             self.assertTrue(blocked("gh api graphql -F query=@/q/repo/close.graphql"))
+            self.assertEqual(self.other, guard_git.call_directory("/q/other"))
+            self.assertIsNone(guard_git.call_directory("/q/missing"))
 
     @unittest.skipUnless(sys.platform == "win32", "/c/x is a drive path only on Windows")
     def test_git_bash_paths_on_windows(self):
@@ -560,14 +566,87 @@ class GuardTest(unittest.TestCase):
             '{"tool_input": {"command": null, "description": "%s"}}',
             '{"tool_input": ["x\\n%s"]}',
         )
+        # Nothing but the JSON line break stands before the word.
+        self.assertEqual(2, self.code_of_input(b'{"tool_input": ["x\\npush"]}'))
         for form in forms:
             self.assertEqual(2, self.code_of_input((form % "git push").encode()), form)
             self.assertEqual(0, self.code_of_input((form % "git log").encode()), form)
         self.assertEqual(2, self.code_of_input(b"[" * 100000 + b"push"))
         for empty in (b"", b"{}", b'{"tool_input": {}}'):
             self.assertEqual(0, self.code_of_input(empty), empty)
-        call = {"tool_input": {"command": "git push origin develop"}, "cwd": ["x"]}
-        self.assertEqual(2, self.code_of_input(json.dumps(call).encode()))
+
+    def test_a_call_from_a_directory_that_is_none(self):
+        for cwd in (["x"], 7, posixpath.join(self.root, "gone")):
+            self.assert_blocked("git push origin passed", cwd=cwd)
+            self.assertIn("cannot follow the directory", self.reason)
+            self.assert_blocked("git push origin develop", cwd=cwd)
+            self.assert_allowed("git log --oneline -1", cwd=cwd)
+        # No cwd at all: the directory of the guard is the one of the call.
+        for call in ({}, {"cwd": None}, {"cwd": ""}):
+            call["tool_input"] = {"command": "git log"}
+            self.assertEqual(0, self.code_of_input(json.dumps(call).encode()), self.reason)
+
+    def test_the_reason_is_utf_8(self):
+        sh(["git", "branch", "větev-č"], self.repo)
+        try:
+            self.assert_blocked_in_cp1252("git push origin větev-č")
+        finally:
+            sh(["git", "branch", "-D", "větev-č"], self.repo)
+        self.assertIn("větev-č", self.reason)
+
+    def assert_blocked_in_cp1252(self, command):
+        self.assertEqual(2, self.code(command, PYTHONIOENCODING="cp1252"), self.reason)
+
+    def code_of_wrapper(self, raw, path):
+        """The exit code of guard-git.sh for these bytes, with `path` as PATH."""
+        result = subprocess.run(
+            [shutil.which("bash"), WRAPPER.as_posix()], check=False, input=raw, capture_output=True,
+            env=dict(os.environ, CLAUDE_PROJECT_DIR=self.repo, PATH=path),
+        )
+        self.reason = result.stderr.decode("utf-8", errors="replace")
+        if result.returncode == 2:
+            self.assertIn("Blocked by", self.reason)
+        return result.returncode
+
+    def path_with_python(self, script):
+        """PATH with a stand-in for python3 in front: a Bash script with this text."""
+        folder = tempfile.mkdtemp(dir=self.root)
+        fake = Path(folder, "python3")
+        fake.write_text(f"#!/usr/bin/env bash\n{script}\n", encoding="utf-8", newline="\n")
+        fake.chmod(0o755)
+        return folder + os.pathsep + os.environ["PATH"]
+
+    def test_the_wrapper_passes_the_answer_of_the_guard_on(self):
+        path = os.environ["PATH"]
+        for command, code in (("git push origin develop", 2), ("git push origin passed", 0), ("git log", 0)):
+            call = {"tool_input": {"command": command}, "cwd": self.repo}
+            self.assertEqual(code, self.code_of_wrapper(json.dumps(call).encode(), path), self.reason)
+        # The stand-in shows that the call reaches Python as it came.
+        seen = posixpath.join(self.root, "stdin-of-python")
+        self.assertEqual(0, self.code_of_wrapper(b'{"a": "b\\n"}', self.path_with_python(f"cat >{shlex.quote(seen)}")))
+        self.assertEqual(b'{"a": "b\\n"}\n', Path(seen).read_bytes())
+
+    def test_the_wrapper_blocks_when_python_does_not_answer(self):
+        empty = tempfile.mkdtemp(dir=self.root)
+        broken = [empty] + [self.path_with_python(f"exit {code}") for code in (1, 49, 127)]
+        risky = (
+            b'{"tool_input": {"command": "git push"}}',
+            b'{"tool_input": {"command": "x\\npush"}}',
+            b'{"tool_input": {"command": "x\\tmerge\\r"}}',
+            b"x\x00push",
+            b"first line\nclose",
+        )
+        harmless = (b'{"tool_input": {"command": "git log"}}', b"pushed renewal", b"git_push", b"pu\x00sh", b"")
+        for path in broken:
+            for raw in risky:
+                self.assertEqual(2, self.code_of_wrapper(raw, path), (raw, self.reason))
+            for raw in harmless:
+                self.assertEqual(0, self.code_of_wrapper(raw, path), (raw, self.reason))
+
+    def test_the_wrapper_knows_the_risky_words_of_the_guard(self):
+        words = re.search(r"^RISKY_WORDS='([^']+)'$", WRAPPER.read_text(encoding="utf-8"), re.MULTILINE)
+        self.assertIsNotNone(words)
+        self.assertEqual(guard_git.RISKY_WORDS.pattern, rf"\b({words[1]})\b")
 
 
 if __name__ == "__main__":

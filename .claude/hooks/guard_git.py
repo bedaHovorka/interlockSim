@@ -25,6 +25,8 @@ a script file or an alias, or arguments that xargs adds, or a gh api payload tha
 or `<` from another file, or that the same line copies from one. It does not run for the PowerShell tool on
 Windows, and it does not know if a row is the top of a stack (a `--row` pass is enough for it). It is a safety net for mistakes, not a
 security boundary. Branch protection on GitHub is the stronger lock.
+On Windows a rooted Git Bash path such as /tmp/x is read against the current drive, so the guard can read
+another folder if C:\\tmp\\x exists.
 """
 
 import json
@@ -893,8 +895,16 @@ def read_call(raw):
     command = tool_input.get("command", "")
     if not isinstance(command, str):
         raise TypeError("the command is no text")
-    cwd = call.get("cwd") or os.getcwd()
-    return command, cwd if isinstance(cwd, str) else project_dir()
+    return command, call.get("cwd")
+
+
+def call_directory(cwd):
+    """The directory of the call. None (unknown, so no push passes) when the call names one that is no
+    folder: another folder in its place would have the guard check another checkout."""
+    if cwd is None or cwd == "":
+        return os.getcwd()
+    path = native_path(cwd) if isinstance(cwd, str) else ""
+    return path if os.path.isdir(path) else None
 
 
 def main():
@@ -906,9 +916,7 @@ def main():
     try:
         raw = sys.stdin.read()
         command, cwd = read_call(raw)
-        if not os.path.isdir(cwd):
-            cwd = project_dir()
-        check_command(command, Line(cwd, [], command))
+        check_command(command, Line(call_directory(cwd), [], command))
     except Block as block:
         print(f"Blocked by .claude/hooks/guard-git.sh: {block}", file=sys.stderr)
         return 2

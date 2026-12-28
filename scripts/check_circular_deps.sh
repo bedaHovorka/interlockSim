@@ -5,14 +5,19 @@
 # Exit code 0: no such import. 1: found. 2: no result, a folder is missing or cannot be read.
 set -euo pipefail
 
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd) || exit 2
+fail() {
+	echo "No result: $*" >&2 || true
+	exit 2
+}
+
+# An empty CDPATH: else `cd` can go elsewhere and print the folder into root.
+root=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd) || exit 2
 objects=core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/objects
 packages=(cells paths tracks)
 
 for package in "${packages[@]}"; do
 	if [[ ! -d "$root/$objects/$package" ]]; then
-		echo "No result: folder not found: $root/$objects/$package" >&2
-		exit 2
+		fail "folder not found: $root/$objects/$package"
 	fi
 done
 cd "$root" || exit 2
@@ -29,8 +34,7 @@ for package in "${packages[@]}"; do
 	status=0
 	found=$(grep -rnE --include='*.kt' "$pattern" "$objects/$package") || status=$?
 	if ((status > 1)); then
-		echo "No result: could not search $objects/$package (grep ended with $status)" >&2
-		exit 2
+		fail "could not search $objects/$package (grep ended with $status)"
 	fi
 	count=0
 	if [[ -n "$found" ]]; then
@@ -41,15 +45,12 @@ for package in "${packages[@]}"; do
 	total=$((total + count))
 done
 
-echo "Dependency Analysis:"
-printf '%s\n' "${summary[@]}"
-echo ""
-
+# Printed in one call: a report that cannot be written must not end with 1, which means "found".
+report="Dependency Analysis:"$'\n'"$(printf '%s\n' "${summary[@]}")"$'\n\n'
 if ((total == 0)); then
-	echo "No circular dependencies detected: all three packages depend only on core/"
-	exit 0
+	report+="No circular dependencies detected: all three packages depend only on core/"$'\n'
+else
+	report+="Circular dependencies found: $total violations"$'\n\n'"$details"
 fi
-echo "Circular dependencies found: $total violations"
-echo ""
-printf '%s' "$details"
-exit 1
+printf '%s' "$report" || fail "cannot write the report"
+((total == 0)) || exit 1

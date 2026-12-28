@@ -6,7 +6,8 @@ Purpose
     script reads the JUnit XML of at least MIN_RUN_SETS complete gate runs, maps every <testcase>
     back to the @Timeout annotation that governs it, and proposes (or applies) a tighter value. It
     was written for Issue #753; docs/KOTLIN_STYLE_GUIDE.md ("Test Timeouts") states the rule for
-    humans.
+    humans. Today it stops on the real tree, because it does not parse a @Timeout with a constant
+    (a later issue).
 
 Inputs
     --repo     the checkout whose @Timeout lines are read and, with --apply, rewritten. Kotlin test
@@ -856,8 +857,8 @@ def main() -> int:
     ap.add_argument("--include-coupled", action="store_true", help="also re-baseline BUDGET_COUPLED annotations")
     ap.add_argument("--include-ollama", action="store_true", help=f'also re-baseline @Tag("{OLLAMA_TAG}") scopes')
     args = ap.parse_args()
-    # Windows consoles use another encoding by default, and test names hold any character.
-    sys.stdout.reconfigure(encoding="utf-8")
+    # Output to a pipe or a file on Windows is not UTF-8 by default, and test names hold any character.
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
 
     index = Index(args.repo)
     if not index.annotations:
