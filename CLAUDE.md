@@ -41,8 +41,11 @@ update the tests that assert on it. Do not bypass this with `@Suppress` or a com
 - **Every PR** is a draft, is linked to its issue, and gets a separate reviewer session before the owner
   merges it. The session that hands over the last PR of an order writes the real numbers into
   docs/ESTIMATE_ACTUALS.md.
+- **End of an order or goal:** the skill `retrospective`, before the gate of the last PR.
 - **PR skills.** The session that builds uses `pr-handover` (rebase, gate, push, draft PR, link, CI and
   Sonar). The reviewer session uses `pr-review` for one PR and `stack-review` for a stack.
+- **Live LLM runs** follow the skill `dispatcher-run`. A run starts only if an approved plan names it with its
+  hours; a smoke run of up to 15 minutes needs no plan.
 - **Work in your own worktree** under `.worktrees/`. The main checkout belongs to the owner, who can
   build there at the same time. A worktree has no `.env` (the GitHub Packages login that
   Gradle needs for kDisco): source the main checkout's `.env`. `scripts/gate.sh` reads it by itself.
@@ -58,8 +61,8 @@ Claude Code loads a module guide when you work with files in that module:
 - [core/CLAUDE.md](core/CLAUDE.md) - KMP domain model, simulation engine, XML; the stricter rules for the
   `sim/` package (`cz.vutbr.fit.interlockSim.sim`); purity gate; known issues
 - [core-test/CLAUDE.md](core-test/CLAUDE.md) - shared test fixtures, repetition caps
-- [dispatcher-agent/CLAUDE.md](dispatcher-agent/CLAUDE.md) - LLM dispatcher, Ollama setup, the manual-only
-  `aiSweep` and `modelAcceptance`
+- [dispatcher-agent/CLAUDE.md](dispatcher-agent/CLAUDE.md) - LLM dispatcher: rules for code changes, known
+  limits, configuration, Ollama setup
 - [desktop-ui/CLAUDE.md](desktop-ui/CLAUDE.md) - Swing GUI, `Main` and its modes, run tasks, `shadowJar`
 - [fast-sim/CLAUDE.md](fast-sim/CLAUDE.md) - native linuxX64 binary; glibc-only runtime; the one module on
   `detekt-strict.yml`

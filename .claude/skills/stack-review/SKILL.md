@@ -18,14 +18,15 @@ gates of about 13 minutes. This way it costs 7: one more for each row that was r
 ## Plan (plan mode, read-only)
 
 1. Build a table, bottom to top: PR, branch, base, issue, open threads, CI, Sonar, head sha. Source:
-   `gh pr list --json number,headRefName,baseRefName,headRefOid`, then the checks of `pr-handover`, step 6.
+   `gh pr list --json number,headRefName,baseRefName,headRefOid`, `git ls-remote origin <branch>`, the open threads
+   as in `pr-review`, step 3, then the checks of `pr-handover`, step 6.
 2. Show the owner the table, and say:
    - which rows do not meet the start condition of `pr-review`, and if there are more than 8 rows (the limit is 8);
    - if `develop` (or another trunk) moved, or a row is behind the row below: should the whole stack be rebased
      first, or stay on its old base? Recommend the rebase if the trunk moved in `sim/`, `context/navigation/` or
      the kDisco version: without it, the gates do not cover the combination that gets merged;
-   - the time: a row with a fix costs up to two gates and two CI runs, one after the other. The last CI run of
-     PR #1878 took about 37 minutes, and Sonar comes after it.
+   - the time: a row with a fix costs up to two gates, and two CI runs if you push before the review. A CI run
+     takes 25 to 40 minutes, and Sonar comes after it. Stack #1888 (3 rows, a fix in each) took 2.4 hours.
 
 The approval covers pushes to the branches of this stack. Then work alone.
 
@@ -38,7 +39,8 @@ The approval covers pushes to the branches of this stack. Then work alone.
    step 1 of `pr-review`: `gh stack up` does not move to such a branch, it prints a note and stays.
 2. `git config rerere.enabled true` writes the shared config of the repo (there is no per-worktree config), so
    the main checkout and every worktree read it too; the value is already on, the line is only insurance. Do not
-   set `remote.pushDefault`: every push of this skill names `origin`. Then `gh stack checkout <stack>` and
+   set `remote.pushDefault`: every push of this skill names `origin`. Then `git switch <branch of the bottom row>`,
+   because `gh stack checkout` refuses on a detached `HEAD`, then `gh stack checkout <stack>` and
    `gh stack view --short`. `⚠` means "needs rebase".
 3. Open the notes `~/.cache/stack-review-<stack>/progress.md` with the table. The head shas in it are the leases
    for the later pushes and the way back after a mistake.
@@ -65,6 +67,12 @@ The approval covers pushes to the branches of this stack. Then work alone.
 
 4. **Check the start condition** of `pr-review` for the head that is on the remote now. It holds for every row,
    also after a rebase. If your rebase or a fix of yours in a lower row made the row red, you repair it.
+   Two exceptions save about 30 minutes each (stack #1888), for a row that was green before your rebase:
+   - The read-only role reviews can run during the gate and CI of this row. If they find something before the push,
+     fix it first: one push and one CI run are enough. Edit no file in this worktree while the gate runs.
+   - You need not wait for CI of the row below if that row is reviewed and its last commit has a gate pass. If that
+     CI then goes red, this row needs one more gate and CI run.
+   Threads get their answers, and the row counts as done, only after CI and Sonar are green.
 
 5. **Run `pr-review`** for this PR, in this worktree. Its base is the branch of the row below. Two differences:
    in its step 1, create no worktree, only check that `HEAD` equals `origin/<branch>`; in its step 6, skip the
@@ -106,8 +114,8 @@ The approval covers pushes to the branches of this stack. Then work alone.
 Not used here:
 
 - `gh stack sync`: it rebases and pushes in one step, so no row can pass the gate first. The guard blocks it.
-- `gh stack push`: it pushes all rows, and the guard then asks for a gate pass of every branch in the stack, also
-  of a trunk such as `java25`. Push each row by its name.
+- `gh stack push`: it pushes all open rows at once, so the guard asks for a gate pass of each. Push each row by its
+  name when its turn comes.
 - `gh stack merge`: owner-only, blocked.
 - `gh stack submit`, `init`, `add`, `link`, `modify`, `unstack`: they change which PRs form the stack. A review does
   not do that. A stack that must change its shape is a question for the owner.
@@ -121,7 +129,7 @@ still holds the same patches.
 ## Load on CI
 
 Start at most 4 CI runs at once, and at most 3 after a run hit the 45-minute job limit: parallel runs slow the
-runners down. One row at a time stays below this by itself. Count the runs of other sessions too
+runners down. Count the runs of other sessions too
 (`gh run list --status in_progress`).
 
 ## When the stack changes under you
@@ -141,8 +149,8 @@ by number, so renumbering a step needs a check of `pr-handover` and `pr-review`.
 
 | Thought | What is true |
 |---|---|
-| "I push all rows now, so GitHub looks clean" | Each push needs a gate and starts a CI run. Wait for the row's turn. |
+| "I push all rows now, so GitHub looks clean" | Each push needs a gate and starts a CI run. A row's turn comes when the row below is reviewed, has its last commit and a gate pass (row step 4). |
 | "The rebase had no conflict, so no gate is needed" | It is a new commit. The guard asks for its pass. |
 | "The row above is green on GitHub, start the review" | Not if a lower row changed: that result is for the old commit. |
 | "`develop` moved, I rebase the whole stack onto it" | Not in the middle. The plan decided it; say it in the report. |
-| "I review two rows in parallel to save time" | A fix in the lower one makes the work on the upper one stale. |
+| "I review two rows in parallel to save time" | A fix in the lower one makes the work on the upper one stale. Start the upper one when the lower one has its last commit. |

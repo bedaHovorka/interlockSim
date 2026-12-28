@@ -10,20 +10,27 @@ Blocked:
   - a push in one command line with a step that moves the branch (the pass is checked before the line runs)
   - a push to develop or main, a plain --force, a +refspec, a delete of a remote branch
   - merge and close by any route (gh pr merge, gh pr close, gh issue close, gh stack merge, gh api)
-  - a PR that is not a draft (gh pr create without --draft, gh pr ready, gh stack submit --open)
+  - a PR that is not a draft (gh pr create without --draft, gh pr ready, --open of gh stack submit and link)
+  - gh stack link with a branch name (it pushes it), with a number that a local branch uses or that the
+    same line will create as a branch, and with any row when the directory of the line cannot be read
+  - a gh api payload file that the guard cannot read, is not a plain file or is bigger than 1000000
+    bytes (when the line creates the file itself first, the text of the line counts), and a relative
+    payload after a `cd` that the guard cannot follow
   - pkill or killall on Gradle by pattern
 
 Limits: the guard reads the command text. It follows `cd`, `git -C`, `rtk`, `sh -c`, `$(...)`, subshells
 and `gh -R`, and it blocks a push whose directory or refspec it cannot read. It does not see a push inside
-a script file or an alias, it does not run for the PowerShell tool on Windows, and it does not know if a row is the top of a stack (a `--row` pass is enough
-for it). It is a safety net for mistakes, not a security boundary. Branch protection on GitHub is the
-stronger lock.
+a script file or an alias, or arguments that xargs adds, or a gh api payload that comes through a pipe
+or `<` from another file, or that the same line copies from one. It does not run for the PowerShell tool on
+Windows, and it does not know if a row is the top of a stack (a `--row` pass is enough for it). It is a safety net for mistakes, not a
+security boundary. Branch protection on GitHub is the stronger lock.
 """
 
 import json
 import os
 import re
 import shlex
+import stat
 import subprocess
 import sys
 
@@ -82,7 +89,7 @@ OWNER_ONLY = "This action belongs to the owner. Tell the owner that it is ready;
 SUBSTITUTION = "$GUARD_SUBSTITUTION_"
 PLACEHOLDER = re.compile(r"\$GUARD_SUBSTITUTION_\d+")
 COUNTER = iter(range(10 ** 9))
-RISKY_WORDS = re.compile(r"\b(push|merge|close|ready|create|new|sync|submit|pkill|killall)\b")
+RISKY_WORDS = re.compile(r"\b(push|merge|close|ready|create|new|sync|submit|link|pkill|killall)\b")
 
 
 class Block(Exception):
@@ -374,7 +381,9 @@ class Line:
         self.head_moved = False
         self.gradle_pids = False
         self.new_tags = set()
+        self.new_branches = set()
         self.values = {}
+        self.stack_link = False
         self.subshells = []
         self.pushed = []
 
@@ -383,6 +392,8 @@ class Line:
         line = Line(self.cwd, self.bodies if bodies is None else bodies, self.raw)
         line.tip_moved, line.head_moved, line.gradle_pids = self.tip_moved, self.head_moved, self.gradle_pids
         line.new_tags, line.values = self.new_tags, self.values
+        line.new_branches = set(self.new_branches)
+        line.stack_link = self.stack_link
         return line
 
     def take(self, child):
@@ -390,6 +401,8 @@ class Line:
         self.tip_moved = self.tip_moved or child.tip_moved
         self.head_moved = self.head_moved or child.head_moved
         self.gradle_pids = self.gradle_pids or child.gradle_pids
+        self.new_branches = self.new_branches | child.new_branches
+        self.stack_link = self.stack_link or child.stack_link
 
 
 def check_push(args, line):
@@ -519,55 +532,101 @@ def check_stack_push(line):
         )
     if not same_repo(line.cwd):
         return
-    if line.tip_moved:
+    if line.stack_link:
         raise Block(
-            "this command line moves a branch before the stack push. Run scripts/gate.sh on each row, "
+            "'gh stack link' in this command line changes the rows that the push reads, and the new row is "
+            "not gate-checked. Run the link, then push each row by its name in a command of its own."
+        )
+    if line.tip_moved or line.head_moved:
+        raise Block(
+            "this command line moves or switches a branch before the stack push. Run scripts/gate.sh on each row, "
             "then push in a command of its own."
         )
     cwd = line.cwd
     try:
         view = subprocess.run(["gh", "stack", "view", "--json"], cwd=cwd, capture_output=True, text=True, timeout=30)
-        data = json.loads(view.stdout) if view.returncode == 0 else None
-    except (OSError, subprocess.SubprocessError, ValueError):
-        data = None
-    _, heads = git(["for-each-ref", "--format=%(refname:short)", "refs/heads"], cwd)
-    local = set(heads.split("\n")) - PROTECTED
-    names = set()
-
-    def walk(node):
-        if isinstance(node, dict):
-            for value in node.values():
-                walk(value)
-        elif isinstance(node, list):
-            for value in node:
-                walk(value)
-        elif isinstance(node, str) and node in local:
-            names.add(node)
-
-    walk(data)
-    if not names:
+        rows = json.loads(view.stdout)["branches"] if view.returncode == 0 else []
+        readable = bool(rows)
+        # gh does not push merged and queued rows. The trunk is not a row: gh never pushes it.
+        names = [row["name"] for row in rows if not row.get("isMerged") and not row.get("isQueued")]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+        names, readable = [], False
+    if not readable:
         raise Block("the guard cannot read the branches of this stack. Push each row: git push origin <branch>.")
-    for name in sorted(names):
+    for name in names:
         check_ref(cwd, name, name)
 
 
-def read_payload(value, line):
-    """The content behind `@file` or `@-` of a gh api field, or the value itself.
+def check_stack_link(rows, line):
+    """`gh stack link` pushes each argument that is a branch name. Only numbers and URLs of PRs may pass."""
+    for row in rows:
+        if re.match(r"^https?://[^$`]+/pull/\d+([/?#][^$`]*)?$", row):
+            continue
+        if line.cwd is None:
+            raise Block(
+                "the guard cannot follow the directory of 'gh stack link' (a variable in `cd`, or `cd -`). "
+                "Write the path out, and name the pull requests by number."
+            )
+        if not same_repo(line.cwd):
+            return
+        # gh reads a PR number first and treats the argument as a branch name only when no PR with that
+        # number exists. A branch named like the number is pushed without a gate check either way, so the
+        # guard refuses the number when a local branch of that name exists, or when the same line creates one.
+        if row in line.new_branches:
+            raise Block(
+                f"this command line creates the branch '{row}' before 'gh stack link'. The argument is then "
+                "pushed as that branch without a gate check. Run the link in a command of its own."
+            )
+        if row.isdigit() and git(["show-ref", "--verify", "-q", f"refs/heads/{row}"], line.cwd)[0] != 0:
+            continue
+        if "$" in row or "`" in row:
+            raise Block("the guard cannot read 'gh stack link' with a shell variable. Write the PR number out.")
+        raise Block(
+            f"'gh stack link' pushes the branch '{row}' without a gate check. Push it with "
+            "'git push origin <branch>', open its draft PR, and link the PR numbers."
+        )
 
-    A file that this command line writes first (`cat > f <<EOF ...; gh api --input f`) is not there yet or
-    holds old text, so the text of the command line counts too.
+
+def read_payload(value, line):
+    """The content behind `@file`, `@-`, `@/dev/stdin` of a gh api field, or the value itself.
+
+    A path that the line mentions again (usually the line writes the file first) is not there yet or
+    holds old text, so the text of the command line counts too. Any other payload must be a plain file
+    of at most 1000000 bytes: a bigger file, another file type or an unreadable file is blocked. A
+    relative path after a `cd` that the guard cannot follow is blocked too, so the guard never reads a
+    file from the wrong directory.
     """
     if not value.startswith("@"):
         return value
     path = os.path.expandvars(os.path.expanduser(value[1:]))
-    if path == "-":
-        return "\n".join(line.bodies)
+    if path in ("-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"):
+        return "\n".join(line.bodies) or line.raw
+    if line.cwd is None and not os.path.isabs(path):
+        raise Block(
+            "the guard cannot follow the directory of this payload file (a variable in `cd`, or `cd -`). "
+            "Write the directory and the path out."
+        )
+    written = line.raw.count(os.path.basename(path)) > 1
     try:
+        if not stat.S_ISREG(os.stat(os.path.join(line.cwd or "", path)).st_mode):
+            raise Block(
+                f"the guard reads only a plain payload file, not '{path}'. Write the payload into a plain file."
+            )
         with open(os.path.join(line.cwd or "", path), encoding="utf-8", errors="replace") as handle:
-            content = handle.read()
+            content = handle.read(1000001)
     except OSError:
-        return line.raw
-    return content + "\n" + line.raw if line.raw.count(os.path.basename(path)) > 1 else content
+        if written:
+            return line.raw
+        raise Block(
+            f"the guard cannot read the payload file '{path}', so it cannot check it. Create the file in a "
+            "command of its own first, and write its full path out, without a variable."
+        )
+    if len(content) > 1000000:
+        raise Block(
+            f"the payload file '{path}' is bigger than 1000000 bytes, so the guard cannot check it. "
+            "Keep it smaller."
+        )
+    return content + "\n" + line.raw if written else content
 
 
 def check_gh_api(args, line):
@@ -596,7 +655,7 @@ def check_gh_api(args, line):
             fields.append(f"{key}={read_payload(content, line)}")
         elif arg == "--input":
             # `--input -` reads stdin: a heredoc, or a pipe or here-string that only the raw text shows.
-            inputs.append(read_payload("@" + value, line) or (line.raw if value == "-" else ""))
+            inputs.append(read_payload("@" + value, line))
         elif arg in GH_API_OPTIONS_WITH_VALUE:
             pass
         else:
@@ -631,12 +690,19 @@ def check_gh_api(args, line):
         raise Block(f"this API call moves {ref.group(1)}. " + OWNER_ONLY)
 
 
+def switched_on(flags, name):
+    """True when a yes/no option is on: --open or --open=true, but not --open=false. The last one wins."""
+    values = [flag for flag in flags if flag == name or flag.startswith(name + "=")]
+    return bool(values) and values[-1].partition("=")[2] not in ("false", "False", "FALSE", "f", "F", "0")
+
+
 def check_gh(args, line):
     words = []
     flags = []
     index = 0
     while index < len(args):
-        arg = args[index]
+        # `-d=false` is the short form of --draft=false.
+        arg = re.sub(r"^-d(?==|$)", "--draft", args[index])
         index += 1
         if arg in GH_OPTIONS_WITH_VALUE:
             index += 1
@@ -644,12 +710,13 @@ def check_gh(args, line):
             flags.append(arg)
         elif arg.startswith("-") and len(arg) > 1:
             # A cluster such as -dt: the first letter that takes a value ends it. The value is the rest
-            # of the word, or the next word.
+            # of the word, or the next word. `-d` in a cluster counts as a --draft at its place, so the
+            # last of `--draft` and `--draft=false` wins.
             for position, letter in enumerate(arg[1:], start=1):
                 if f"-{letter}" in GH_OPTIONS_WITH_VALUE:
                     index += position == len(arg) - 1
                     break
-                flags.append(f"-{letter}")
+                flags.append("--draft" if letter == "d" else f"-{letter}")
         else:
             words.append(arg)
     if "--help" in flags or "-h" in flags:
@@ -662,18 +729,21 @@ def check_gh(args, line):
     if action == ("pr", "ready") and "--undo" not in flags:
         raise Block("marking a pull request ready is owner-only. Pull requests stay drafts until the owner decides.")
     if action in (("pr", "create"), ("pr", "new")):
-        long_draft = any(flag == "--draft" or flag.startswith("--draft=") and flag != "--draft=false" for flag in flags)
-        if not long_draft and "-d" not in flags:
+        if not switched_on(flags, "--draft"):
             raise Block("every pull request starts as a draft. Add --draft.")
     if action == ("stack", "sync"):
         raise Block(
             "'gh stack sync' rebases and pushes in one step, so no row can pass the gate first. "
-            "Use 'gh stack rebase', run scripts/gate.sh on each row, then 'gh stack push'."
+            "Use 'gh stack rebase', run scripts/gate.sh on each row, then push each row by its name: "
+            "'git push --force-with-lease=<branch>:<old sha> origin <branch>'."
         )
-    if action == ("stack", "submit") and "--open" in flags:
+    if action in (("stack", "submit"), ("stack", "link")) and switched_on(flags, "--open"):
         raise Block("'--open' marks the pull requests ready. Pull requests stay drafts until the owner decides.")
     if action in (("stack", "push"), ("stack", "submit")):
         check_stack_push(line)
+    if action == ("stack", "link"):
+        line.stack_link = True
+        check_stack_link(words[2:], line)
     if action[:1] == ("api",):
         check_gh_api(args, line)
 
@@ -699,6 +769,28 @@ def check_git(args, line):
         line.tip_moved = line.tip_moved or here
     elif args[index] in GIT_MOVES_HEAD:
         line.head_moved = line.head_moved or here
+        # A branch that this checkout or switch creates in the same line: a following `gh stack link`
+        # pushes its number as that branch. Switch/checkout -b/-B/-c/-C, their long --create,
+        # --force-create and --orphan forms, and the attached -cname/long=value spellings.
+        pending = False
+        for arg in args[index + 1:]:
+            if pending:
+                line.new_branches.add(arg)
+                pending = False
+            elif arg in ("-b", "-B", "-c", "-C", "--orphan", "--create", "--force-create"):
+                pending = True
+            elif arg.startswith(("--create=", "--force-create=", "--orphan=")):
+                line.new_branches.add(arg.partition("=")[2])
+            elif arg.startswith("-") and len(arg) > 2 and arg[1] in "bBcC":
+                line.new_branches.add(arg[2:])
+    elif args[index] == "branch":
+        # `git branch <name> [start]` creates; -m/-M/-c/-C move or copy and name the new branch last.
+        rest = args[index + 1:]
+        if not any(arg in ("-d", "-D", "--delete") for arg in rest):
+            plain = [arg for arg in rest if not arg.startswith("-")]
+            if plain:
+                creates_last = any(arg in ("-m", "-M", "-c", "-C", "--move", "--copy", "-e", "--edit") for arg in rest)
+                line.new_branches.add(plain[-1] if creates_last else plain[0])
     elif args[index] == "tag":
         line.new_tags.update(arg for arg in args[index + 1:] if not arg.startswith("-"))
     elif args[index] == "push":

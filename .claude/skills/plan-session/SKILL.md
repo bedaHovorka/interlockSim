@@ -40,7 +40,10 @@ If the superpowers plugin is installed, this skill works together with `superpow
      replan would add an order, ask the owner what leaves the goal in exchange.
 
 5. **Estimate.** For each step give PRs, calendar days and hours of LLM/GPU runs, each with a low and a
-   high value, next to the rows of `docs/ESTIMATE_ACTUALS.md` that you compare with. Calculate run hours
+   high value, next to the rows of `docs/ESTIMATE_ACTUALS.md` that you compare with. Days count from the first
+   PR to the last merge, as in that table; work before the first PR goes into the note. For work on
+   documents, hooks and skills, start from the real days of #1874, #1877 and #1876 (0.1 to 0.2): all three estimates
+   were 2.5 to 10 times too high. Calculate run hours
    from code and measured rates (runs x cycles x seconds per cycle). If no similar past work exists, say
    so. For dispatcher or prompt work the estimate comes from the `agent-design` skill.
 

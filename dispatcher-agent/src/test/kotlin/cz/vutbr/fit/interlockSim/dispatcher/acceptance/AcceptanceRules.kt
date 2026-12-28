@@ -84,7 +84,7 @@ object AcceptanceRules {
 	const val WIRED_RUNS: Int = 3
 	const val MAX_RERUNS: Int = 2
 
-	/** The enforced GPU power limit below which a measurement is not taken (dispatcher-agent guide: at least 95 W). */
+	/** The enforced GPU power limit below which a measurement is not taken (skill `dispatcher-run`: at least 95 W). */
 	const val MIN_ENFORCED_POWER_WATTS: Double = 95.0
 
 	/** The #1445 bar of `k/20` for a set of [n] trials. */

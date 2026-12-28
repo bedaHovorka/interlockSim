@@ -44,6 +44,14 @@ class GuardTest(unittest.TestCase):
         cls.query = os.path.join(cls.repo, "close.graphql")
         with open(cls.query, "w", encoding="utf-8") as handle:
             handle.write("mutation { closeIssue(input: {issueId: \"x\"}) { issue { id } } }\n")
+        # A stand-in for gh: `gh stack view --json` prints the file that a test wrote with stack().
+        cls.bin = os.path.join(cls.tmp.name, "bin")
+        os.makedirs(cls.bin)
+        cls.view = os.path.join(cls.tmp.name, "view.json")
+        gh = os.path.join(cls.bin, "gh")
+        with open(gh, "w", encoding="utf-8") as handle:
+            handle.write(f'#!/bin/sh\nexec cat "{cls.view}"\n')
+        os.chmod(gh, 0o755)
 
     @classmethod
     def tearDownClass(cls):
@@ -51,13 +59,19 @@ class GuardTest(unittest.TestCase):
 
     def code(self, command, cwd=None):
         call = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd or self.repo}
-        env = dict(os.environ, CLAUDE_PROJECT_DIR=self.repo)
+        path = self.bin + os.pathsep + os.environ.get("PATH", "")
+        env = dict(os.environ, CLAUDE_PROJECT_DIR=self.repo, PATH=path)
         result = subprocess.run(
             [sys.executable, GUARD], input=json.dumps(call), capture_output=True, text=True, env=env
         )
         if result.returncode == 2:
             self.assertIn("Blocked by", result.stderr)
+        self.reason = result.stderr
         return result.returncode
+
+    def stack(self, view):
+        with open(self.view, "w", encoding="utf-8") as handle:
+            handle.write(view if isinstance(view, str) else json.dumps(view))
 
     def assert_blocked(self, command, cwd=None):
         self.assertEqual(2, self.code(command, cwd), command)
@@ -260,6 +274,66 @@ class GuardTest(unittest.TestCase):
         self.assert_blocked(f"gh api graphql --field=query=@{self.query}")
         self.assert_blocked(f"(cd {self.other} && printf done); git push origin develop")
 
+    def test_a_payload_file_that_cannot_be_read(self):
+        missing = os.path.join(self.tmp.name, "missing.json")
+        self.assert_blocked(f"gh api repos/o/r/issues/1 -X PATCH --input={missing}")
+        self.assert_blocked(f"gh api repos/o/r/issues/1 -X PATCH --input {missing}")
+        self.assert_blocked(f"gh api graphql -F query=@{missing}")
+        # The command line writes the file itself: the guard reads the text of the line.
+        written = "cat > {0} <<'EOF'\n{1}\nEOF\ngh api repos/o/r/issues/1 -X PATCH --input {0}"
+        self.assert_allowed(written.format(missing, '{"title": "x"}'))
+        self.assert_blocked(written.format(missing, '{"state": "closed"}'))
+        # Standard input: a heredoc or the text of the command line is all that the guard can read.
+        mutation = 'mutation { closeIssue(input: {issueId: "1"}) { clientMutationId } }'
+        self.assert_blocked(f"echo '{mutation}' | gh api graphql -F query=@-")
+        self.assert_blocked("gh api repos/o/r/issues/1 -X PATCH --input /dev/stdin <<'EOF'\n{\"state\": \"closed\"}\nEOF")
+        self.assert_allowed("gh api repos/o/r/issues/1 -X PATCH --input - <<'EOF'\n{\"title\": \"x\"}\nEOF")
+        self.assert_blocked(f"gh api repos/o/r/issues/1 --input=@{missing}")
+        self.assert_blocked(f"gh api repos/o/r/issues/1 -Fquery=@{missing}")
+        # The other spellings of the standard input are the same pipe: the heredoc holds the payload.
+        self.assert_blocked("gh api repos/o/r/issues/1 -X PATCH --input /dev/fd/0 <<'EOF'\n{\"state\": \"closed\"}\nEOF")
+        self.assert_blocked("gh api repos/o/r/issues/1 -X PATCH --input /proc/self/fd/0 <<'EOF'\n{\"state\": \"closed\"}\nEOF")
+
+    def test_a_relative_payload_with_an_unfollowable_directory(self):
+        good = os.path.join(self.tmp.name, "good")
+        os.mkdir(good)
+        with open(os.path.join(good, "payload.json"), "w", encoding="utf-8") as handle:
+            handle.write('{"title": "x"}')
+        saved = os.getcwd()
+        try:
+            os.chdir(good)
+            # A relative file under a readable directory is checked: the file is there.
+            self.assert_allowed("gh api repos/o/r/issues/1 -X PATCH --input=payload.json", cwd=good)
+            # After a cd the guard cannot follow, the guard itself would read the file from its own
+            # working directory: it must refuse instead of checking a file by its name only.
+            self.assert_blocked("cd $NOWHERE && gh api repos/o/r/issues/1 -X PATCH --input=payload.json", cwd=good)
+        finally:
+            os.chdir(saved)
+
+    def test_a_payload_that_is_not_a_plain_file_or_too_big(self):
+        if not hasattr(os, "mkfifo") or getattr(os, "geteuid", lambda: 1)() == 0:
+            self.skipTest("needs a POSIX user who is not root")
+        fifo = os.path.join(self.tmp.name, "payload.fifo")
+        os.mkfifo(fifo)
+        # The stat comes before the open: the guard must not wait on a socket or a pipe.
+        self.assert_blocked(f"gh api repos/o/r/issues/1 -X PATCH --input={fifo}")
+        no_access = os.path.join(self.tmp.name, "no-access.json")
+        with open(no_access, "w", encoding="utf-8") as handle:
+            handle.write('{"title": "x"}')
+        os.chmod(no_access, 0)
+        try:
+            self.assert_blocked(f"gh api repos/o/r/issues/1 -X PATCH --input={no_access}")
+        finally:
+            os.chmod(no_access, 0o644)
+        big = os.path.join(self.tmp.name, "big.json")
+        with open(big, "w", encoding="utf-8") as handle:
+            handle.write("x" * 1000001)
+        self.assert_blocked(f"gh api repos/o/r/issues/1 -X PATCH --input={big}")
+        exact = os.path.join(self.tmp.name, "exact.json")
+        with open(exact, "w", encoding="utf-8") as handle:
+            handle.write("x" * 1000000)
+        self.assert_allowed(f"gh api repos/o/r/issues/1 -X PATCH --input={exact}")
+
     def test_push_without_a_branch_name_follows_the_git_config(self):
         sh(["git", "checkout", "-q", "passed"], self.repo)
         try:
@@ -291,6 +365,86 @@ class GuardTest(unittest.TestCase):
         self.assert_blocked("gh pr create -t 'add d' -b '-d'")
         self.assert_allowed("gh pr create -d -t x -b '- Updated docs'")
         self.assert_allowed("gh pr create --draft --title t --body '- Updated docs'")
+
+    def test_stack_link_takes_no_branch_names(self):
+        self.assert_allowed("gh stack link 41 42 43")
+        self.assert_allowed("gh stack link --base feature 41 42")
+        self.assert_allowed("gh stack link --base=feature 7 48")
+        self.assert_allowed("gh stack link https://github.com/o/r/pull/41 https://github.com/o/r/pull/42/")
+        self.assert_allowed("gh stack link --help")
+        self.assert_allowed("gh stack link feature passed", cwd=self.other)
+        self.assert_blocked("gh stack link feature passed")
+        self.assert_blocked("gh stack link 41 passed")
+        self.assert_blocked("gh stack link --base develop 41 feature")
+        self.assert_blocked('gh stack link 41 "$BRANCH"')
+        self.assert_blocked("gh stack link 41 $(git branch --show-current)")
+        self.assert_blocked('cd "$W" && gh stack link feature passed', cwd=self.other)
+        self.assert_blocked('cd "$W" && gh stack link 41 42', cwd=self.other)
+        self.assertIn("cannot follow the directory", self.reason)
+        sh(["git", "branch", "4711"], self.repo)
+        try:
+            self.assert_blocked("gh stack link 41 4711")
+        finally:
+            sh(["git", "branch", "-D", "4711"], self.repo)
+        self.assert_blocked("git switch -c 4712 && gh stack link 41 4712")
+        self.assert_blocked("git switch --create 4712 && gh stack link 41 4712")
+        self.assert_blocked("git switch --create=4712 && gh stack link 41 4712")
+        self.assert_blocked("git switch --force-create 4712 && gh stack link 41 4712")
+        self.assert_blocked("git checkout --orphan=4712 && gh stack link 41 4712")
+        self.assert_blocked("git branch wip && gh stack link 7 wip")
+        self.assert_blocked("git branch -m gone wip && gh stack link 7 wip")
+        self.assert_allowed("git switch -c 4712 && gh stack link 41 42")
+        self.assert_allowed("git switch feature && gh stack link 41 42")
+        self.assert_allowed("git checkout -b wip start && gh stack link 41 42")
+        self.assert_blocked("gh stack link 'unbalanced")
+        self.assert_allowed("gh stack link 41 https://github.com/o/r/pull/42/files 'https://github.com/o/r/pull/43?x=1'")
+        self.assert_blocked("PR=42; gh stack link 7 $PR")
+        self.assertIn("shell variable", self.reason)
+
+    def test_stack_sync_names_the_way_out(self):
+        self.assert_blocked("gh stack sync")
+        self.assertIn("--force-with-lease", self.reason)
+        self.assertNotIn("gh stack push", self.reason)
+
+    def test_stack_commands_do_not_mark_ready(self):
+        self.assert_blocked("gh stack link --open 41 42")
+        self.assert_blocked("gh stack link 41 42 --open=true")
+        self.assert_blocked("gh stack submit --auto --open=true")
+        self.assert_allowed("gh stack link --open=false 41 42")
+        self.assert_blocked("gh pr create --draft=0 --title t --body b")
+        self.assert_blocked("gh pr create --draft --draft=false --title t --body b")
+        self.assert_blocked("gh pr create -d=false --title t --body b")
+        self.assert_blocked("gh pr create -dt title --draft=false --body b")
+        self.assert_blocked("gh pr create -d -t x -b y --draft=false")
+        self.assert_allowed("gh pr create -dt title -b b")
+        self.assert_allowed("gh pr create --draft=false -dt title -b b")
+        self.assert_blocked("gh stack link --open=false --open 41 42")
+
+    def test_stack_push_checks_the_open_rows_only(self):
+        def row(name, merged=False, queued=False):
+            return {"name": name, "isMerged": merged, "isQueued": queued}
+
+        self.stack({"trunk": "feature", "currentBranch": "passed", "branches": [row("passed")]})
+        self.assert_allowed("gh stack push")
+        self.assert_allowed("gh stack submit --auto")
+        self.stack({"trunk": "develop", "branches": [row("feature", merged=True), row("passed")]})
+        self.assert_allowed("gh stack push")
+        self.stack({"trunk": "develop", "branches": [row("feature", queued=True), row("passed")]})
+        self.assert_allowed("gh stack push")
+        self.stack({"trunk": "passed", "branches": [row("passed"), row("feature")]})
+        self.assert_blocked("gh stack push")
+        self.stack({"trunk": "develop", "branches": [row("passed", merged=True)]})
+        self.assert_allowed("gh stack push")
+        self.stack({"trunk": "develop", "branches": [row("passed")]})
+        self.assert_blocked("git checkout feature && gh stack push")
+        self.assert_blocked("gh stack checkout 7 && gh stack push")
+        self.assert_blocked("git switch feature && gh stack submit --auto")
+        self.assert_blocked("gh stack link 7 42 && gh stack push")
+        self.assert_allowed("gh stack push && gh stack link 7 42")
+        self.assert_blocked("out=$(gh stack link 7 42) && gh stack push")
+        for unknown in ("", "[]", "{}", {"branches": []}, {"branches": ["passed"]}, {"branches": [{"title": "x"}]}):
+            self.stack(unknown)
+            self.assert_blocked("gh stack push")
 
 
 if __name__ == "__main__":
