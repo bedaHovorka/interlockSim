@@ -59,7 +59,8 @@ Exit code 0: done. 1: `check-pr` found a gap. 2: GitHub did not answer in full, 
 
 1. Start with the leaf issues of the plan or planning comment, or with the caller's list. The run issue is in it. A parent
    issue is in it only if the plan names it as a leaf, or if it is the work itself (`--parent`).
-   An order has no issue of its own: its plan is a comment on the goal issue. The newest comment that plans this order wins.
+   An order of a goal often has no issue of its own: its plan is then a comment on the goal issue or on one of its
+   sub-goal issues. Look at both. The newest comment that plans this order wins.
 2. Read all comments of the run issue, and those of the goal issue that name the order. Add what was added. Take out, and
    name, an issue that moved to other work. It stays, whatever its state and milestone are now, if it is the run issue of
    this work, or if a merged pull request of this work (not the parent pull request of the goal) is linked to it.
@@ -79,7 +80,7 @@ Exit code 0: done. 1: `check-pr` found a gap. 2: GitHub did not answer in full, 
    `gh api repos/bedaHovorka/interlockSim/issues/<parent>/sub_issues -X POST -F sub_issue_id=<id>`, where `<id>` is
    `gh api repos/bedaHovorka/interlockSim/issues/<number> --jq .id`, not the issue number. Read the parent's list again as proof.
 3. **Estimate row.** Copy the estimate from the plan into a new row, with its low and high value. The real columns are
-   `open`. No estimate in the plan: write "none". Work: issue number (if there is one) and a short name. Kind: the words of
+   `open`. No estimate in the plan: write "none". A time box is no estimate: it goes into the note. Work: issue number (if there is one) and a short name. Kind: the words of
    similar rows. Note: the reference rows that the plan compares with.
 4. **Check of a pull request.** Run `check-pr` with the issues that it must close, and return each gap. The build
    session fixes them. If the issues have different milestones, return that as an open question. Already merged: say so, and report the gaps.
@@ -96,7 +97,8 @@ Exit code 0: done. 1: `check-pr` found a gap. 2: GitHub did not answer in full, 
 9. **Status table.** Run `status` with the issues or the parent, and return its table. Write no file.
 10. **Real numbers, report only.** For finished work: as task 5, up to the last merge. Write nothing; name each difference from the row.
 11. **Row of finished work.** Only when the caller asks and gives the numbers that it has checked: change the cells that it
-    names, or add a row. The estimate comes from the plan made before the work, with its place, or is "none".
+    names, or add a row. In a new row the estimate comes from the plan made before the work, with its place, or
+    is "none". Never change an estimate that is already in the table.
 
 ## Report
 

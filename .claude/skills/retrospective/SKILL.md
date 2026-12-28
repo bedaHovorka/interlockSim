@@ -102,7 +102,8 @@ below also means a single issue.
       nothing is open and that the named place holds the rule. Move only what it approves.
    5. Copy the approved details of item 3 first. Then move with `mv -n`, never delete and never change the meaning of a rule. Add one line per file to
       `memory-archive/INDEX.md`, in the table "Rules" (with what holds it now) or in the section "Project notes" (with
-      its description).
+      its description), as the last line of that table or section, not of the file. The backup of item 1 stays the
+      reference. If `diff -rq` shows that a note changed since then, make a new backup first and use it in item 7.
    6. Repair the links: a `[[name]]` or a file name of a moved note becomes `../memory-archive/<file>` (`grep -rn
       <file>`); a staying note that the moved note names becomes `../memory/<file>`. Take its line out of `MEMORY.md`
       or of `project_unmarked_index.md`. `MEMORY.md` stays under 6 KB.
