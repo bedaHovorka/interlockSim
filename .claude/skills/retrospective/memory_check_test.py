@@ -140,6 +140,46 @@ class MemoryCheckTest(unittest.TestCase):
         self.assertEqual(0, result.returncode)
         self.assertIn("changed text, read it: stale.md", result.stdout)
 
+    def test_relative_spelling_of_a_file_link_counts(self):
+        self.clean_memory()
+        self.put(self.memory, "MEMORY.md", "- [x](./kept.md) kept, the same file\n")
+        result = self.run_check()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(0, self.count_line(result.stdout, "not reachable from MEMORY.md"))
+
+    def test_a_wiki_link_to_an_archived_note_is_broken(self):
+        self.clean_memory()
+        self.put(self.memory, "kept.md", "points at [[old]] which is archived now\n")
+        result = self.run_check()
+        self.assertEqual(1, result.returncode)
+        self.assertEqual(1, self.count_line(result.stdout, "broken links"))
+        self.assertIn("kept.md: [[old]]", result.stdout)
+
+    def test_archive_subfolder_note_is_not_lost_and_is_checked(self):
+        self.clean_memory()
+        finished = self.archive / "finished"
+        finished.mkdir()
+        self.put(finished, "done.md", "[b](old.md) ok through the archive root, [[gone]] dead\n")
+        self.put(self.backup, "done.md", "the file from before the move\n")
+        result = self.run_check()
+        self.assertEqual(1, result.returncode)
+        self.assertEqual(0, self.count_line(result.stdout, "lost (in the backup, now in neither folder)"))
+        self.assertEqual(0, self.count_line(result.stdout, "links to a missing file"))
+        self.assertEqual(1, self.count_line(result.stdout, "archived without a line in INDEX.md"))
+        self.assertIn("memory-archive/finished/done.md", result.stdout)
+        self.assertEqual(1, self.count_line(result.stdout, "broken links"))
+        self.assertIn("memory-archive/finished/done.md: [[gone]]", result.stdout)
+
+    def test_changed_text_in_an_archive_subfolder_is_named(self):
+        self.clean_memory()
+        finished = self.archive / "finished"
+        finished.mkdir()
+        self.put(finished, "old.md", "moved, then truncated\n")
+        self.put(self.backup, "old.md", "full text before the move\n")
+        result = self.run_check()
+        self.assertEqual(0, result.returncode)
+        self.assertIn("changed text, read it: old.md", result.stdout)
+
     def test_unreachable_note_is_named(self):
         self.clean_memory()
         self.put(self.memory, "lonely.md", "nobody links here\n")

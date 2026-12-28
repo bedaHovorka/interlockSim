@@ -13,6 +13,9 @@ Blocked:
   - a PR that is not a draft (gh pr create without --draft, gh pr ready, --open of gh stack submit and link)
   - gh stack link with a branch name (it pushes it), with a number that a local branch uses or that the
     same line will create as a branch, and with any row when the directory of the line cannot be read
+  - a gh api payload file that the guard cannot read, is not a plain file or is bigger than 1000000
+    bytes (when the line creates the file itself first, the text of the line counts), and a relative
+    payload after a `cd` that the guard cannot follow
   - pkill or killall on Gradle by pattern
 
 Limits: the guard reads the command text. It follows `cd`, `git -C`, `rtk`, `sh -c`, `$(...)`, subshells
@@ -27,6 +30,7 @@ import json
 import os
 import re
 import shlex
+import stat
 import subprocess
 import sys
 
@@ -584,26 +588,43 @@ def check_stack_link(rows, line):
 
 
 def read_payload(value, line):
-    """The content behind `@file` or `@-` of a gh api field, or the value itself.
+    """The content behind `@file`, `@-`, `@/dev/stdin` of a gh api field, or the value itself.
 
-    A file that this command line writes first (`cat > f <<EOF ...; gh api --input f`) is not there yet or
-    holds old text, so the text of the command line counts too. Any other file that cannot be read is blocked.
+    A path that the line mentions again (usually the line writes the file first) is not there yet or
+    holds old text, so the text of the command line counts too. Any other payload must be a plain file
+    of at most 1000000 bytes: a bigger file, another file type or an unreadable file is blocked. A
+    relative path after a `cd` that the guard cannot follow is blocked too, so the guard never reads a
+    file from the wrong directory.
     """
     if not value.startswith("@"):
         return value
     path = os.path.expandvars(os.path.expanduser(value[1:]))
-    if path in ("-", "/dev/stdin"):
+    if path in ("-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"):
         return "\n".join(line.bodies) or line.raw
+    if line.cwd is None and not os.path.isabs(path):
+        raise Block(
+            "the guard cannot follow the directory of this payload file (a variable in `cd`, or `cd -`). "
+            "Write the directory and the path out."
+        )
     written = line.raw.count(os.path.basename(path)) > 1
     try:
+        if not stat.S_ISREG(os.stat(os.path.join(line.cwd or "", path)).st_mode):
+            raise Block(
+                f"the guard reads only a plain payload file, not '{path}'. Write the payload into a plain file."
+            )
         with open(os.path.join(line.cwd or "", path), encoding="utf-8", errors="replace") as handle:
-            content = handle.read()
+            content = handle.read(1000001)
     except OSError:
         if written:
             return line.raw
         raise Block(
             f"the guard cannot read the payload file '{path}', so it cannot check it. Create the file in a "
             "command of its own first, and write its full path out, without a variable."
+        )
+    if len(content) > 1000000:
+        raise Block(
+            f"the payload file '{path}' is bigger than 1000000 bytes, so the guard cannot check it. "
+            "Keep it smaller."
         )
     return content + "\n" + line.raw if written else content
 
@@ -634,7 +655,7 @@ def check_gh_api(args, line):
             fields.append(f"{key}={read_payload(content, line)}")
         elif arg == "--input":
             # `--input -` reads stdin: a heredoc, or a pipe or here-string that only the raw text shows.
-            inputs.append(read_payload("@" + value, line) or (line.raw if value == "-" else ""))
+            inputs.append(read_payload("@" + value, line))
         elif arg in GH_API_OPTIONS_WITH_VALUE:
             pass
         else:
@@ -749,14 +770,17 @@ def check_git(args, line):
     elif args[index] in GIT_MOVES_HEAD:
         line.head_moved = line.head_moved or here
         # A branch that this checkout or switch creates in the same line: a following `gh stack link`
-        # pushes its number as that branch. switch/checkout -b/-B/-c/-C/--orphan, attached -cname too.
+        # pushes its number as that branch. Switch/checkout -b/-B/-c/-C, their long --create,
+        # --force-create and --orphan forms, and the attached -cname/long=value spellings.
         pending = False
         for arg in args[index + 1:]:
             if pending:
                 line.new_branches.add(arg)
                 pending = False
-            elif arg in ("-b", "-B", "-c", "-C", "--orphan"):
+            elif arg in ("-b", "-B", "-c", "-C", "--orphan", "--create", "--force-create"):
                 pending = True
+            elif arg.startswith(("--create=", "--force-create=", "--orphan=")):
+                line.new_branches.add(arg.partition("=")[2])
             elif arg.startswith("-") and len(arg) > 2 and arg[1] in "bBcC":
                 line.new_branches.add(arg[2:])
     elif args[index] == "branch":

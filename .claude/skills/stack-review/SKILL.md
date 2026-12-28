@@ -149,7 +149,7 @@ by number, so renumbering a step needs a check of `pr-handover` and `pr-review`.
 
 | Thought | What is true |
 |---|---|
-| "I push all rows now, so GitHub looks clean" | Each push needs a gate and starts a CI run. A row's turn comes when the row below has its last commit and a gate pass (row step 4). |
+| "I push all rows now, so GitHub looks clean" | Each push needs a gate and starts a CI run. A row's turn comes when the row below is reviewed, has its last commit and a gate pass (row step 4). |
 | "The rebase had no conflict, so no gate is needed" | It is a new commit. The guard asks for its pass. |
 | "The row above is green on GitHub, start the review" | Not if a lower row changed: that result is for the old commit. |
 | "`develop` moved, I rebase the whole stack onto it" | Not in the middle. The plan decided it; say it in the report. |

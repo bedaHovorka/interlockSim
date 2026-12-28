@@ -288,6 +288,51 @@ class GuardTest(unittest.TestCase):
         self.assert_blocked(f"echo '{mutation}' | gh api graphql -F query=@-")
         self.assert_blocked("gh api repos/o/r/issues/1 -X PATCH --input /dev/stdin <<'EOF'\n{\"state\": \"closed\"}\nEOF")
         self.assert_allowed("gh api repos/o/r/issues/1 -X PATCH --input - <<'EOF'\n{\"title\": \"x\"}\nEOF")
+        self.assert_blocked(f"gh api repos/o/r/issues/1 --input=@{missing}")
+        self.assert_blocked(f"gh api repos/o/r/issues/1 -Fquery=@{missing}")
+        # The other spellings of the standard input are the same pipe: the heredoc holds the payload.
+        self.assert_blocked("gh api repos/o/r/issues/1 -X PATCH --input /dev/fd/0 <<'EOF'\n{\"state\": \"closed\"}\nEOF")
+        self.assert_blocked("gh api repos/o/r/issues/1 -X PATCH --input /proc/self/fd/0 <<'EOF'\n{\"state\": \"closed\"}\nEOF")
+
+    def test_a_relative_payload_with_an_unfollowable_directory(self):
+        good = os.path.join(self.tmp.name, "good")
+        os.mkdir(good)
+        with open(os.path.join(good, "payload.json"), "w", encoding="utf-8") as handle:
+            handle.write('{"title": "x"}')
+        saved = os.getcwd()
+        try:
+            os.chdir(good)
+            # A relative file under a readable directory is checked: the file is there.
+            self.assert_allowed("gh api repos/o/r/issues/1 -X PATCH --input=payload.json", cwd=good)
+            # After a cd the guard cannot follow, the guard itself would read the file from its own
+            # working directory: it must refuse instead of checking a file by its name only.
+            self.assert_blocked("cd $NOWHERE && gh api repos/o/r/issues/1 -X PATCH --input=payload.json", cwd=good)
+        finally:
+            os.chdir(saved)
+
+    def test_a_payload_that_is_not_a_plain_file_or_too_big(self):
+        if not hasattr(os, "mkfifo") or getattr(os, "geteuid", lambda: 1)() == 0:
+            self.skipTest("needs a POSIX user who is not root")
+        fifo = os.path.join(self.tmp.name, "payload.fifo")
+        os.mkfifo(fifo)
+        # The stat comes before the open: the guard must not wait on a socket or a pipe.
+        self.assert_blocked(f"gh api repos/o/r/issues/1 -X PATCH --input={fifo}")
+        no_access = os.path.join(self.tmp.name, "no-access.json")
+        with open(no_access, "w", encoding="utf-8") as handle:
+            handle.write('{"title": "x"}')
+        os.chmod(no_access, 0)
+        try:
+            self.assert_blocked(f"gh api repos/o/r/issues/1 -X PATCH --input={no_access}")
+        finally:
+            os.chmod(no_access, 0o644)
+        big = os.path.join(self.tmp.name, "big.json")
+        with open(big, "w", encoding="utf-8") as handle:
+            handle.write("x" * 1000001)
+        self.assert_blocked(f"gh api repos/o/r/issues/1 -X PATCH --input={big}")
+        exact = os.path.join(self.tmp.name, "exact.json")
+        with open(exact, "w", encoding="utf-8") as handle:
+            handle.write("x" * 1000000)
+        self.assert_allowed(f"gh api repos/o/r/issues/1 -X PATCH --input={exact}")
 
     def test_push_without_a_branch_name_follows_the_git_config(self):
         sh(["git", "checkout", "-q", "passed"], self.repo)
@@ -342,6 +387,10 @@ class GuardTest(unittest.TestCase):
         finally:
             sh(["git", "branch", "-D", "4711"], self.repo)
         self.assert_blocked("git switch -c 4712 && gh stack link 41 4712")
+        self.assert_blocked("git switch --create 4712 && gh stack link 41 4712")
+        self.assert_blocked("git switch --create=4712 && gh stack link 41 4712")
+        self.assert_blocked("git switch --force-create 4712 && gh stack link 41 4712")
+        self.assert_blocked("git checkout --orphan=4712 && gh stack link 41 4712")
         self.assert_blocked("git branch wip && gh stack link 7 wip")
         self.assert_blocked("git branch -m gone wip && gh stack link 7 wip")
         self.assert_allowed("git switch -c 4712 && gh stack link 41 42")

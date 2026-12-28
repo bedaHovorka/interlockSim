@@ -3,8 +3,9 @@
 
 Usage: memory_check.py <memory folder> <backup folder made before the move>
 
-The archive is the folder `memory-archive` beside the memory folder. The memory folder stays flat:
-the checks read only its top level; subfolders belong only in the archive. Exit code 0: all checks
+The archive is the folder `memory-archive` beside the memory folder. The memory folder stays flat.
+The archive may hold subfolders: the checks read it recursively and name its files by their path
+under the archive. Exit code 0: all checks
 pass. 1: a check found something. 64: wrong folders, nothing was checked. Notes with a changed text
 are named, but they are no error.
 """
@@ -17,7 +18,7 @@ LIMIT = 6 * 1024
 WIKI_LINK = re.compile(r"\[\[([^\]\n]+)\]\]")
 # The file part before an optional `#fragment`, so `[x](g.md#top)` checks `g.md`.
 FILE_LINK = re.compile(r"\]\(([^)\s#]+\.\w+)(?:#[^()\s]*)?\)")
-ARCHIVE_NAME = re.compile(r"memory-archive/([\w.-]+\.\w+)")
+ARCHIVE_NAME = re.compile(r"memory-archive/([\w./-]+\.\w+)")
 
 
 def slug(name):
@@ -56,10 +57,11 @@ def reachable(memory, home):
     seen = set()
     todo = ["MEMORY.md"]
     while todo:
-        name = todo.pop()
+        raw = todo.pop()
+        name = (memory / raw).name
         if name in seen:
             continue
-        path = memory / name
+        path = memory / raw
         if not path.is_file():
             continue
         seen.add(name)
@@ -82,10 +84,10 @@ def link_slugs(text):
 
 def check(memory, backup):
     archive = memory.parent / "memory-archive"
-    archive_files = [path for path in archive.iterdir() if path.is_file()]
+    archive_files = [path for path in archive.rglob("*") if path.is_file()]
     index = set(re.findall(r"[\w.-]+\.\w+", read_text(archive / "INDEX.md") or ""))
     notes = {path: read_text(path) for path in sorted(memory.glob("*.md"))}
-    archive_notes = {path: read_text(path) for path in sorted(archive.glob("*.md"))}
+    archive_notes = {path: read_text(path) for path in sorted(archive.rglob("*.md"))}
     if notes or archive_notes:
         known = set().union(
             *(
@@ -96,7 +98,7 @@ def check(memory, backup):
     else:
         known = set()
     home = slug_home(notes)
-    now = {path.name for folder in (memory, archive) for path in folder.iterdir() if path.is_file()}
+    now = {path.name for folder in (memory, archive) for path in folder.rglob("*") if path.is_file()}
     found = reachable(memory, home)
     size = (memory / "MEMORY.md").stat().st_size
 
@@ -112,28 +114,31 @@ def check(memory, backup):
         for name in ARCHIVE_NAME.findall("" if text is None else text)
         if not (archive / name).exists()
     ) + sorted(
-        # An archived note links relative to its own folder, also the index. A saved copy of an old
+        # An archived note links relative to its own folder, with the archive root as a second choice,
+        # so a subfolder note may name a root file plainly. A saved copy of an old
         # MEMORY.md (its name starts with MEMORY) is history: its file links are not rewritten on a move.
-        f"memory-archive/{path.name}: {link}"
-        for path, text in {**archive_notes}.items()
+        f"memory-archive/{path.relative_to(archive)}: {link}"
+        for path, text in archive_notes.items()
         if not path.name.startswith("MEMORY")
         for link in FILE_LINK.findall("" if text is None else text)
-        if "://" not in link and not (archive / link).exists()
+        if "://" not in link and not (path.parent / link).exists() and not (archive / link).exists()
     )
     return {
         "lost (in the backup, now in neither folder)": sorted(
-            path.name for path in backup.iterdir() if path.is_file() and path.name not in now
+            path.name for path in backup.rglob("*") if path.is_file() and path.name not in now
         ),
         "in both folders": sorted(
             path.name for path in memory.iterdir() if path.is_file() and (archive / path.name).exists()
         ),
         "broken links": sorted(
+            # A wiki link of a memory note must reach a memory note: [[x]] into the archive needs
+            # its file spelling, so the link is broken however the archive knows the name.
             f"{path.name}: [[{link}]]"
             for path, text in notes.items()
             for name, link in sorted(link_slugs("" if text is None else text).items())
-            if name not in known
+            if name not in home
         ) + sorted(
-            f"memory-archive/{path.name}: [[{link}]]"
+            f"memory-archive/{path.relative_to(archive)}: [[{link}]]"
             for path, text in archive_notes.items()
             if not path.name.startswith("MEMORY")
             for name, link in sorted(link_slugs("" if text is None else text).items())
@@ -144,14 +149,12 @@ def check(memory, backup):
             path.name for path in memory.iterdir() if path.is_file() and path.name not in found
         ),
         "archived without a line in INDEX.md": sorted(
-            path.name for path in archive_files if path.name != "INDEX.md" and path.name not in index
+            f"memory-archive/{path.relative_to(archive)}"
+            for path in archive_files if path.name != "INDEX.md" and path.name not in index
         ),
         "unreadable (not UTF-8)": sorted(
-            source.name
-            for folder, prefix in ((notes, ""), (archive_notes, "memory-archive/"))
-            for path, text in folder.items()
-            if text is None
-            for source in (Path(f"{prefix}{path.name}"),)
+            [f"memory-archive/{path.relative_to(archive)}" for path, text in archive_notes.items() if text is None]
+            + [str(path.relative_to(memory)) for path, text in notes.items() if text is None]
         ),
         "MEMORY.md too large": [f"{size} bytes, limit {LIMIT}"] if size > LIMIT else [],
     }
@@ -160,12 +163,14 @@ def check(memory, backup):
 def changed(memory, backup, archive):
     """Notes whose text differs from their backup copy. A person must read these."""
     different = set()
-    for path in backup.iterdir():
+    targets = [target for folder in (memory, archive) for target in folder.rglob("*") if target.is_file()]
+    for path in backup.rglob("*"):
         if not path.is_file():
             continue
-        for target in (memory / path.name, archive / path.name):
-            if target.is_file() and path.read_bytes() != target.read_bytes():
-                different.add(path.name)
+        for target in targets:
+            if target.name == path.name and path.read_bytes() != target.read_bytes():
+                different.add(str(path.relative_to(backup)))
+                break
     return sorted(different)
 
 
