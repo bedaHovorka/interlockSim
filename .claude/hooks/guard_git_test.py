@@ -66,6 +66,7 @@ class GuardTest(unittest.TestCase):
         )
         if result.returncode == 2:
             self.assertIn("Blocked by", result.stderr)
+        self.reason = result.stderr
         return result.returncode
 
     def stack(self, view):
@@ -325,6 +326,14 @@ class GuardTest(unittest.TestCase):
         finally:
             sh(["git", "branch", "-D", "4711"], self.repo)
         self.assert_blocked("gh stack link 'unbalanced")
+        self.assert_allowed("gh stack link 41 https://github.com/o/r/pull/42/files 'https://github.com/o/r/pull/43?x=1'")
+        self.assert_blocked("PR=42; gh stack link 7 $PR")
+        self.assertIn("shell variable", self.reason)
+
+    def test_stack_sync_names_the_way_out(self):
+        self.assert_blocked("gh stack sync")
+        self.assertIn("--force-with-lease", self.reason)
+        self.assertNotIn("gh stack push", self.reason)
 
     def test_stack_commands_do_not_mark_ready(self):
         self.assert_blocked("gh stack link --open 41 42")
@@ -332,6 +341,8 @@ class GuardTest(unittest.TestCase):
         self.assert_blocked("gh stack submit --auto --open=true")
         self.assert_allowed("gh stack link --open=false 41 42")
         self.assert_blocked("gh pr create --draft=0 --title t --body b")
+        self.assert_blocked("gh pr create --draft --draft=false --title t --body b")
+        self.assert_blocked("gh pr create -d=false --title t --body b")
 
     def test_stack_push_checks_the_open_rows_only(self):
         def row(name, merged=False, queued=False):
@@ -346,6 +357,12 @@ class GuardTest(unittest.TestCase):
         self.assert_allowed("gh stack push")
         self.stack({"trunk": "passed", "branches": [row("passed"), row("feature")]})
         self.assert_blocked("gh stack push")
+        self.stack({"trunk": "develop", "branches": [row("passed", merged=True)]})
+        self.assert_allowed("gh stack push")
+        self.stack({"trunk": "develop", "branches": [row("passed")]})
+        self.assert_blocked("git checkout feature && gh stack push")
+        self.assert_blocked("gh stack checkout 7 && gh stack push")
+        self.assert_blocked("git switch feature && gh stack submit --auto")
         for unknown in ("", "[]", "{}", {"branches": []}, {"branches": ["passed"]}, {"branches": [{"title": "x"}]}):
             self.stack(unknown)
             self.assert_blocked("gh stack push")

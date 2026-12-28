@@ -16,9 +16,9 @@ Blocked:
 
 Limits: the guard reads the command text. It follows `cd`, `git -C`, `rtk`, `sh -c`, `$(...)`, subshells
 and `gh -R`, and it blocks a push whose directory or refspec it cannot read. It does not see a push inside
-a script file or an alias, it does not run for the PowerShell tool on Windows, and it does not know if a row is the top of a stack (a `--row` pass is enough
-for it). It is a safety net for mistakes, not a security boundary. Branch protection on GitHub is the
-stronger lock.
+a script file or an alias, or arguments that xargs adds. It does not run for the PowerShell tool on Windows, and it
+does not know if a row is the top of a stack (a `--row` pass is enough for it). It is a safety net for mistakes, not a
+security boundary. Branch protection on GitHub is the stronger lock.
 """
 
 import json
@@ -520,20 +520,21 @@ def check_stack_push(line):
         )
     if not same_repo(line.cwd):
         return
-    if line.tip_moved:
+    if line.tip_moved or line.head_moved:
         raise Block(
-            "this command line moves a branch before the stack push. Run scripts/gate.sh on each row, "
+            "this command line moves or switches a branch before the stack push. Run scripts/gate.sh on each row, "
             "then push in a command of its own."
         )
     cwd = line.cwd
     try:
         view = subprocess.run(["gh", "stack", "view", "--json"], cwd=cwd, capture_output=True, text=True, timeout=30)
         rows = json.loads(view.stdout)["branches"] if view.returncode == 0 else []
+        readable = bool(rows)
         # gh does not push merged and queued rows. The trunk is not a row: gh never pushes it.
         names = [row["name"] for row in rows if not row.get("isMerged") and not row.get("isQueued")]
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
-        names = []
-    if not names:
+        names, readable = [], False
+    if not readable:
         raise Block("the guard cannot read the branches of this stack. Push each row: git push origin <branch>.")
     for name in names:
         check_ref(cwd, name, name)
@@ -542,16 +543,18 @@ def check_stack_push(line):
 def check_stack_link(rows, line):
     """`gh stack link` pushes each argument that is a branch name. Only numbers and URLs of PRs may pass."""
     for row in rows:
-        if re.match(r"^https?://[^$`]+/pull/\d+/?$", row):
+        if re.match(r"^https?://[^$`]+/pull/\d+([/?#][^$`]*)?$", row):
             continue
         if row.isdigit() and line.cwd is None:
             continue
         if line.cwd is not None:
             if not same_repo(line.cwd):
                 return
-            # gh reads a number without a PR as a branch name.
+            # gh pushes a number that is also a local branch, before it looks for a PR with that number.
             if row.isdigit() and git(["show-ref", "--verify", "-q", f"refs/heads/{row}"], line.cwd)[0] != 0:
                 continue
+        if "$" in row or "`" in row:
+            raise Block("the guard cannot read 'gh stack link' with a shell variable. Write the PR number out.")
         raise Block(
             f"'gh stack link' pushes the branch '{row}' without a gate check. Push it with "
             "'git push origin <branch>', open its draft PR, and link the PR numbers."
@@ -639,9 +642,9 @@ def check_gh_api(args, line):
 
 
 def switched_on(flags, name):
-    """True when a yes/no option is on: --open or --open=true, but not --open=false."""
-    off = {f"{name}={value}" for value in ("false", "False", "FALSE", "f", "F", "0")}
-    return any(flag == name or flag.startswith(name + "=") and flag not in off for flag in flags)
+    """True when a yes/no option is on: --open or --open=true, but not --open=false. The last one wins."""
+    values = [flag for flag in flags if flag == name or flag.startswith(name + "=")]
+    return bool(values) and values[-1].partition("=")[2] not in ("false", "False", "FALSE", "f", "F", "0")
 
 
 def check_gh(args, line):
@@ -649,7 +652,8 @@ def check_gh(args, line):
     flags = []
     index = 0
     while index < len(args):
-        arg = args[index]
+        # `-d=false` is the short form of --draft=false.
+        arg = re.sub(r"^-d(?==|$)", "--draft", args[index])
         index += 1
         if arg in GH_OPTIONS_WITH_VALUE:
             index += 1
