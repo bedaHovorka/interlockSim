@@ -68,8 +68,7 @@ steps 2 to 4 and 6.
    4. If the base is the branch of another open PR, the two form a stack:
       `gh stack link --base <base of the bottom row> <PR> <PR> ...`, bottom to top. To add to an existing stack:
       `gh stack link <stack number> <PR>`. Without `--base` the bottom PR of a new stack goes to `develop`: check
-      its `baseRefName`. Use PR numbers, never branch names: with a name the command pushes that branch,
-      and no gate is checked.
+      its `baseRefName`. Use PR numbers: the guard blocks branch names, because the command pushes them.
 
    `Part of #N` makes no link. If the PR does only a part of an issue, first move the rest into a new issue
    (labels, milestone and sub-issue link like the old one), and cut the old issue down to what this PR does. Then

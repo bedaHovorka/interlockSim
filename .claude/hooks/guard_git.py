@@ -10,7 +10,8 @@ Blocked:
   - a push in one command line with a step that moves the branch (the pass is checked before the line runs)
   - a push to develop or main, a plain --force, a +refspec, a delete of a remote branch
   - merge and close by any route (gh pr merge, gh pr close, gh issue close, gh stack merge, gh api)
-  - a PR that is not a draft (gh pr create without --draft, gh pr ready, gh stack submit --open)
+  - a PR that is not a draft (gh pr create without --draft, gh pr ready, --open of gh stack submit and link)
+  - gh stack link with a branch name (it pushes the branch)
   - pkill or killall on Gradle by pattern
 
 Limits: the guard reads the command text. It follows `cd`, `git -C`, `rtk`, `sh -c`, `$(...)`, subshells
@@ -82,7 +83,7 @@ OWNER_ONLY = "This action belongs to the owner. Tell the owner that it is ready;
 SUBSTITUTION = "$GUARD_SUBSTITUTION_"
 PLACEHOLDER = re.compile(r"\$GUARD_SUBSTITUTION_\d+")
 COUNTER = iter(range(10 ** 9))
-RISKY_WORDS = re.compile(r"\b(push|merge|close|ready|create|new|sync|submit|pkill|killall)\b")
+RISKY_WORDS = re.compile(r"\b(push|merge|close|ready|create|new|sync|submit|link|pkill|killall)\b")
 
 
 class Block(Exception):
@@ -527,28 +528,34 @@ def check_stack_push(line):
     cwd = line.cwd
     try:
         view = subprocess.run(["gh", "stack", "view", "--json"], cwd=cwd, capture_output=True, text=True, timeout=30)
-        data = json.loads(view.stdout) if view.returncode == 0 else None
-    except (OSError, subprocess.SubprocessError, ValueError):
-        data = None
-    _, heads = git(["for-each-ref", "--format=%(refname:short)", "refs/heads"], cwd)
-    local = set(heads.split("\n")) - PROTECTED
-    names = set()
-
-    def walk(node):
-        if isinstance(node, dict):
-            for value in node.values():
-                walk(value)
-        elif isinstance(node, list):
-            for value in node:
-                walk(value)
-        elif isinstance(node, str) and node in local:
-            names.add(node)
-
-    walk(data)
+        rows = json.loads(view.stdout)["branches"] if view.returncode == 0 else []
+        # gh does not push merged and queued rows. The trunk is not a row: gh never pushes it.
+        names = [row["name"] for row in rows if not row.get("isMerged") and not row.get("isQueued")]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+        names = []
     if not names:
         raise Block("the guard cannot read the branches of this stack. Push each row: git push origin <branch>.")
-    for name in sorted(names):
+    for name in names:
         check_ref(cwd, name, name)
+
+
+def check_stack_link(rows, line):
+    """`gh stack link` pushes each argument that is a branch name. Only numbers and URLs of PRs may pass."""
+    for row in rows:
+        if re.match(r"^https?://[^$`]+/pull/\d+/?$", row):
+            continue
+        if row.isdigit() and line.cwd is None:
+            continue
+        if line.cwd is not None:
+            if not same_repo(line.cwd):
+                return
+            # gh reads a number without a PR as a branch name.
+            if row.isdigit() and git(["show-ref", "--verify", "-q", f"refs/heads/{row}"], line.cwd)[0] != 0:
+                continue
+        raise Block(
+            f"'gh stack link' pushes the branch '{row}' without a gate check. Push it with "
+            "'git push origin <branch>', open its draft PR, and link the PR numbers."
+        )
 
 
 def read_payload(value, line):
@@ -631,6 +638,12 @@ def check_gh_api(args, line):
         raise Block(f"this API call moves {ref.group(1)}. " + OWNER_ONLY)
 
 
+def switched_on(flags, name):
+    """True when a yes/no option is on: --open or --open=true, but not --open=false."""
+    off = {f"{name}={value}" for value in ("false", "False", "FALSE", "f", "F", "0")}
+    return any(flag == name or flag.startswith(name + "=") and flag not in off for flag in flags)
+
+
 def check_gh(args, line):
     words = []
     flags = []
@@ -662,18 +675,20 @@ def check_gh(args, line):
     if action == ("pr", "ready") and "--undo" not in flags:
         raise Block("marking a pull request ready is owner-only. Pull requests stay drafts until the owner decides.")
     if action in (("pr", "create"), ("pr", "new")):
-        long_draft = any(flag == "--draft" or flag.startswith("--draft=") and flag != "--draft=false" for flag in flags)
-        if not long_draft and "-d" not in flags:
+        if not switched_on(flags, "--draft") and "-d" not in flags:
             raise Block("every pull request starts as a draft. Add --draft.")
     if action == ("stack", "sync"):
         raise Block(
             "'gh stack sync' rebases and pushes in one step, so no row can pass the gate first. "
-            "Use 'gh stack rebase', run scripts/gate.sh on each row, then 'gh stack push'."
+            "Use 'gh stack rebase', run scripts/gate.sh on each row, then push each row by its name: "
+            "'git push --force-with-lease=<branch>:<old sha> origin <branch>'."
         )
-    if action == ("stack", "submit") and "--open" in flags:
+    if action in (("stack", "submit"), ("stack", "link")) and switched_on(flags, "--open"):
         raise Block("'--open' marks the pull requests ready. Pull requests stay drafts until the owner decides.")
     if action in (("stack", "push"), ("stack", "submit")):
         check_stack_push(line)
+    if action == ("stack", "link"):
+        check_stack_link(words[2:], line)
     if action[:1] == ("api",):
         check_gh_api(args, line)
 

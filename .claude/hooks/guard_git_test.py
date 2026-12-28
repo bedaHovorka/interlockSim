@@ -44,6 +44,14 @@ class GuardTest(unittest.TestCase):
         cls.query = os.path.join(cls.repo, "close.graphql")
         with open(cls.query, "w", encoding="utf-8") as handle:
             handle.write("mutation { closeIssue(input: {issueId: \"x\"}) { issue { id } } }\n")
+        # A stand-in for gh: `gh stack view --json` prints the file that a test wrote with stack().
+        cls.bin = os.path.join(cls.tmp.name, "bin")
+        os.makedirs(cls.bin)
+        cls.view = os.path.join(cls.tmp.name, "view.json")
+        gh = os.path.join(cls.bin, "gh")
+        with open(gh, "w", encoding="utf-8") as handle:
+            handle.write(f'#!/bin/sh\nexec cat "{cls.view}"\n')
+        os.chmod(gh, 0o755)
 
     @classmethod
     def tearDownClass(cls):
@@ -51,13 +59,18 @@ class GuardTest(unittest.TestCase):
 
     def code(self, command, cwd=None):
         call = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd or self.repo}
-        env = dict(os.environ, CLAUDE_PROJECT_DIR=self.repo)
+        path = self.bin + os.pathsep + os.environ.get("PATH", "")
+        env = dict(os.environ, CLAUDE_PROJECT_DIR=self.repo, PATH=path)
         result = subprocess.run(
             [sys.executable, GUARD], input=json.dumps(call), capture_output=True, text=True, env=env
         )
         if result.returncode == 2:
             self.assertIn("Blocked by", result.stderr)
         return result.returncode
+
+    def stack(self, view):
+        with open(self.view, "w", encoding="utf-8") as handle:
+            handle.write(view if isinstance(view, str) else json.dumps(view))
 
     def assert_blocked(self, command, cwd=None):
         self.assertEqual(2, self.code(command, cwd), command)
@@ -291,6 +304,51 @@ class GuardTest(unittest.TestCase):
         self.assert_blocked("gh pr create -t 'add d' -b '-d'")
         self.assert_allowed("gh pr create -d -t x -b '- Updated docs'")
         self.assert_allowed("gh pr create --draft --title t --body '- Updated docs'")
+
+    def test_stack_link_takes_no_branch_names(self):
+        self.assert_allowed("gh stack link 41 42 43")
+        self.assert_allowed("gh stack link --base feature 41 42")
+        self.assert_allowed("gh stack link --base=feature 7 48")
+        self.assert_allowed("gh stack link https://github.com/o/r/pull/41 https://github.com/o/r/pull/42/")
+        self.assert_allowed("gh stack link --help")
+        self.assert_allowed("gh stack link feature passed", cwd=self.other)
+        self.assert_blocked("gh stack link feature passed")
+        self.assert_blocked("gh stack link 41 passed")
+        self.assert_blocked("gh stack link --base develop 41 feature")
+        self.assert_blocked('gh stack link 41 "$BRANCH"')
+        self.assert_blocked("gh stack link 41 $(git branch --show-current)")
+        self.assert_blocked('cd "$W" && gh stack link feature passed', cwd=self.other)
+        self.assert_allowed('cd "$W" && gh stack link 41 42', cwd=self.other)
+        sh(["git", "branch", "4711"], self.repo)
+        try:
+            self.assert_blocked("gh stack link 41 4711")
+        finally:
+            sh(["git", "branch", "-D", "4711"], self.repo)
+        self.assert_blocked("gh stack link 'unbalanced")
+
+    def test_stack_commands_do_not_mark_ready(self):
+        self.assert_blocked("gh stack link --open 41 42")
+        self.assert_blocked("gh stack link 41 42 --open=true")
+        self.assert_blocked("gh stack submit --auto --open=true")
+        self.assert_allowed("gh stack link --open=false 41 42")
+        self.assert_blocked("gh pr create --draft=0 --title t --body b")
+
+    def test_stack_push_checks_the_open_rows_only(self):
+        def row(name, merged=False, queued=False):
+            return {"name": name, "isMerged": merged, "isQueued": queued}
+
+        self.stack({"trunk": "feature", "currentBranch": "passed", "branches": [row("passed")]})
+        self.assert_allowed("gh stack push")
+        self.assert_allowed("gh stack submit --auto")
+        self.stack({"trunk": "develop", "branches": [row("feature", merged=True), row("passed")]})
+        self.assert_allowed("gh stack push")
+        self.stack({"trunk": "develop", "branches": [row("feature", queued=True), row("passed")]})
+        self.assert_allowed("gh stack push")
+        self.stack({"trunk": "passed", "branches": [row("passed"), row("feature")]})
+        self.assert_blocked("gh stack push")
+        for unknown in ("", "[]", "{}", {"branches": []}, {"branches": ["passed"]}, {"branches": [{"title": "x"}]}):
+            self.stack(unknown)
+            self.assert_blocked("gh stack push")
 
 
 if __name__ == "__main__":

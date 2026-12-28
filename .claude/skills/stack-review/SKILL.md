@@ -106,8 +106,8 @@ The approval covers pushes to the branches of this stack. Then work alone.
 Not used here:
 
 - `gh stack sync`: it rebases and pushes in one step, so no row can pass the gate first. The guard blocks it.
-- `gh stack push`: it pushes all rows, and the guard then asks for a gate pass of every branch in the stack, also
-  of a trunk such as `java25`. Push each row by its name.
+- `gh stack push`: it pushes all open rows at once, so the guard asks for a gate pass of each. Push each row by its
+  name when its turn comes.
 - `gh stack merge`: owner-only, blocked.
 - `gh stack submit`, `init`, `add`, `link`, `modify`, `unstack`: they change which PRs form the stack. A review does
   not do that. A stack that must change its shape is a question for the owner.
