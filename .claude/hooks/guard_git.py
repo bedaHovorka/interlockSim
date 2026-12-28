@@ -11,7 +11,8 @@ Blocked:
   - a push to develop or main, a plain --force, a +refspec, a delete of a remote branch
   - merge and close by any route (gh pr merge, gh pr close, gh issue close, gh stack merge, gh api)
   - a PR that is not a draft (gh pr create without --draft, gh pr ready, --open of gh stack submit and link)
-  - gh stack link with a branch name (it pushes the branch)
+  - gh stack link with a branch name (it pushes it), with a number that a local branch uses or that the
+    same line will create as a branch, and with any row when the directory of the line cannot be read
   - pkill or killall on Gradle by pattern
 
 Limits: the guard reads the command text. It follows `cd`, `git -C`, `rtk`, `sh -c`, `$(...)`, subshells
@@ -375,7 +376,9 @@ class Line:
         self.head_moved = False
         self.gradle_pids = False
         self.new_tags = set()
+        self.new_branches = set()
         self.values = {}
+        self.stack_link = False
         self.subshells = []
         self.pushed = []
 
@@ -384,6 +387,8 @@ class Line:
         line = Line(self.cwd, self.bodies if bodies is None else bodies, self.raw)
         line.tip_moved, line.head_moved, line.gradle_pids = self.tip_moved, self.head_moved, self.gradle_pids
         line.new_tags, line.values = self.new_tags, self.values
+        line.new_branches = set(self.new_branches)
+        line.stack_link = self.stack_link
         return line
 
     def take(self, child):
@@ -391,6 +396,8 @@ class Line:
         self.tip_moved = self.tip_moved or child.tip_moved
         self.head_moved = self.head_moved or child.head_moved
         self.gradle_pids = self.gradle_pids or child.gradle_pids
+        self.new_branches = self.new_branches | child.new_branches
+        self.stack_link = self.stack_link or child.stack_link
 
 
 def check_push(args, line):
@@ -520,6 +527,11 @@ def check_stack_push(line):
         )
     if not same_repo(line.cwd):
         return
+    if line.stack_link:
+        raise Block(
+            "'gh stack link' in this command line changes the rows that the push reads, and the new row is "
+            "not gate-checked. Run the link, then push each row by its name in a command of its own."
+        )
     if line.tip_moved or line.head_moved:
         raise Block(
             "this command line moves or switches a branch before the stack push. Run scripts/gate.sh on each row, "
@@ -545,14 +557,23 @@ def check_stack_link(rows, line):
     for row in rows:
         if re.match(r"^https?://[^$`]+/pull/\d+([/?#][^$`]*)?$", row):
             continue
-        if row.isdigit() and line.cwd is None:
+        if line.cwd is None:
+            raise Block(
+                "the guard cannot follow the directory of 'gh stack link' (a variable in `cd`, or `cd -`). "
+                "Write the path out, and name the pull requests by number."
+            )
+        if not same_repo(line.cwd):
+            return
+        # gh reads a PR number first and treats the argument as a branch name only when no PR with that
+        # number exists. A branch named like the number is pushed without a gate check either way, so the
+        # guard refuses the number when a local branch of that name exists, or when the same line creates one.
+        if row in line.new_branches:
+            raise Block(
+                f"this command line creates the branch '{row}' before 'gh stack link'. The argument is then "
+                "pushed as that branch without a gate check. Run the link in a command of its own."
+            )
+        if row.isdigit() and git(["show-ref", "--verify", "-q", f"refs/heads/{row}"], line.cwd)[0] != 0:
             continue
-        if line.cwd is not None:
-            if not same_repo(line.cwd):
-                return
-            # gh pushes a number that is also a local branch, before it looks for a PR with that number.
-            if row.isdigit() and git(["show-ref", "--verify", "-q", f"refs/heads/{row}"], line.cwd)[0] != 0:
-                continue
         if "$" in row or "`" in row:
             raise Block("the guard cannot read 'gh stack link' with a shell variable. Write the PR number out.")
         raise Block(
@@ -661,12 +682,13 @@ def check_gh(args, line):
             flags.append(arg)
         elif arg.startswith("-") and len(arg) > 1:
             # A cluster such as -dt: the first letter that takes a value ends it. The value is the rest
-            # of the word, or the next word.
+            # of the word, or the next word. `-d` in a cluster counts as a --draft at its place, so the
+            # last of `--draft` and `--draft=false` wins.
             for position, letter in enumerate(arg[1:], start=1):
                 if f"-{letter}" in GH_OPTIONS_WITH_VALUE:
                     index += position == len(arg) - 1
                     break
-                flags.append(f"-{letter}")
+                flags.append("--draft" if letter == "d" else f"-{letter}")
         else:
             words.append(arg)
     if "--help" in flags or "-h" in flags:
@@ -679,7 +701,7 @@ def check_gh(args, line):
     if action == ("pr", "ready") and "--undo" not in flags:
         raise Block("marking a pull request ready is owner-only. Pull requests stay drafts until the owner decides.")
     if action in (("pr", "create"), ("pr", "new")):
-        if not switched_on(flags, "--draft") and "-d" not in flags:
+        if not switched_on(flags, "--draft"):
             raise Block("every pull request starts as a draft. Add --draft.")
     if action == ("stack", "sync"):
         raise Block(
@@ -692,6 +714,7 @@ def check_gh(args, line):
     if action in (("stack", "push"), ("stack", "submit")):
         check_stack_push(line)
     if action == ("stack", "link"):
+        line.stack_link = True
         check_stack_link(words[2:], line)
     if action[:1] == ("api",):
         check_gh_api(args, line)
@@ -718,6 +741,25 @@ def check_git(args, line):
         line.tip_moved = line.tip_moved or here
     elif args[index] in GIT_MOVES_HEAD:
         line.head_moved = line.head_moved or here
+        # A branch that this checkout or switch creates in the same line: a following `gh stack link`
+        # pushes its number as that branch. switch/checkout -b/-B/-c/-C/--orphan, attached -cname too.
+        pending = False
+        for arg in args[index + 1:]:
+            if pending:
+                line.new_branches.add(arg)
+                pending = False
+            elif arg in ("-b", "-B", "-c", "-C", "--orphan"):
+                pending = True
+            elif arg.startswith("-") and len(arg) > 2 and arg[1] in "bBcC":
+                line.new_branches.add(arg[2:])
+    elif args[index] == "branch":
+        # `git branch <name> [start]` creates; -m/-M/-c/-C move or copy and name the new branch last.
+        rest = args[index + 1:]
+        if not any(arg in ("-d", "-D", "--delete") for arg in rest):
+            plain = [arg for arg in rest if not arg.startswith("-")]
+            if plain:
+                creates_last = any(arg in ("-m", "-M", "-c", "-C", "--move", "--copy", "-e", "--edit") for arg in rest)
+                line.new_branches.add(plain[-1] if creates_last else plain[0])
     elif args[index] == "tag":
         line.new_tags.update(arg for arg in args[index + 1:] if not arg.startswith("-"))
     elif args[index] == "push":

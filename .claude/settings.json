@@ -10,8 +10,8 @@
       "Read(//**/.env)"
     ],
     "ask": [
-      "Edit(//**/.claude/hooks/**)",
-      "Edit(//**/.claude/settings*.json)"
+      "Edit(**/.claude/hooks/**)",
+      "Edit(**/.claude/settings*.json)"
     ]
   },
   "hooks": {

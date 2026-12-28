@@ -319,12 +319,19 @@ class GuardTest(unittest.TestCase):
         self.assert_blocked('gh stack link 41 "$BRANCH"')
         self.assert_blocked("gh stack link 41 $(git branch --show-current)")
         self.assert_blocked('cd "$W" && gh stack link feature passed', cwd=self.other)
-        self.assert_allowed('cd "$W" && gh stack link 41 42', cwd=self.other)
+        self.assert_blocked('cd "$W" && gh stack link 41 42', cwd=self.other)
+        self.assertIn("cannot follow the directory", self.reason)
         sh(["git", "branch", "4711"], self.repo)
         try:
             self.assert_blocked("gh stack link 41 4711")
         finally:
             sh(["git", "branch", "-D", "4711"], self.repo)
+        self.assert_blocked("git switch -c 4712 && gh stack link 41 4712")
+        self.assert_blocked("git branch wip && gh stack link 7 wip")
+        self.assert_blocked("git branch -m gone wip && gh stack link 7 wip")
+        self.assert_allowed("git switch -c 4712 && gh stack link 41 42")
+        self.assert_allowed("git switch feature && gh stack link 41 42")
+        self.assert_allowed("git checkout -b wip start && gh stack link 41 42")
         self.assert_blocked("gh stack link 'unbalanced")
         self.assert_allowed("gh stack link 41 https://github.com/o/r/pull/42/files 'https://github.com/o/r/pull/43?x=1'")
         self.assert_blocked("PR=42; gh stack link 7 $PR")
@@ -343,6 +350,11 @@ class GuardTest(unittest.TestCase):
         self.assert_blocked("gh pr create --draft=0 --title t --body b")
         self.assert_blocked("gh pr create --draft --draft=false --title t --body b")
         self.assert_blocked("gh pr create -d=false --title t --body b")
+        self.assert_blocked("gh pr create -dt title --draft=false --body b")
+        self.assert_blocked("gh pr create -d -t x -b y --draft=false")
+        self.assert_allowed("gh pr create -dt title -b b")
+        self.assert_allowed("gh pr create --draft=false -dt title -b b")
+        self.assert_blocked("gh stack link --open=false --open 41 42")
 
     def test_stack_push_checks_the_open_rows_only(self):
         def row(name, merged=False, queued=False):
@@ -363,6 +375,9 @@ class GuardTest(unittest.TestCase):
         self.assert_blocked("git checkout feature && gh stack push")
         self.assert_blocked("gh stack checkout 7 && gh stack push")
         self.assert_blocked("git switch feature && gh stack submit --auto")
+        self.assert_blocked("gh stack link 7 42 && gh stack push")
+        self.assert_allowed("gh stack push && gh stack link 7 42")
+        self.assert_blocked("out=$(gh stack link 7 42) && gh stack push")
         for unknown in ("", "[]", "{}", {"branches": []}, {"branches": ["passed"]}, {"branches": [{"title": "x"}]}):
             self.stack(unknown)
             self.assert_blocked("gh stack push")
