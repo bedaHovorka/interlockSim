@@ -25,7 +25,8 @@ The sweep runs every combination of the axes, `repeat` times each. This grid loa
 
 For the rule-based control arm, take out `model` and `temperature` and use the example without `AI`
 (`"example": ["shuntingLoop"]`), with the same `endTimeSeconds` and `repeat`. It takes seconds per run. Run it into the same `--out`
-folder, so that one report compares both arms. The 900 s fit `qwen2.5` on this example (measured: about 320 s), not
+folder, so that one report compares both arms. The 900 s fit `qwen2.5` on this example (about 320 s; unchecked: no run record found in the tree as of
+2026-12-28), not
 ThinkingCap (step 1 of the skill).
 
 | Key | Default | What it does |
@@ -106,7 +107,8 @@ For `qwen2.5` use the profile `qwen25-7b-instruct`, the station `cervenyUjezdAI`
 | `trafficSeedsByStation` | none | Seeds per station. An unknown station or an empty list is refused. |
 | `wiredRepeat` | 3 | Wired runs per seed. |
 | `wiredEndTimeSeconds` | 600 | Simulated length of a wired run. |
-| `wiredPerRunTimeoutSeconds` | 1800 | One value for all profiles: size it for the slowest. Too short for ThinkingCap: its 8 recorded wired runs took 2051 to 3376 s. |
+| `wiredPerRunTimeoutSeconds` | 1800 | One value for all profiles: size it for the slowest. Too short for ThinkingCap: its 8 recorded wired runs took 2051 to 3376 s (6 runs of Order 12 on #1445, 2 runs of
+Order 14 on #1448). |
 | `historyN` | 0 | Past cycles in the prompt of the wired runs. |
 
 - **At most 3 wired runs per cell:** seeds x `wiredRepeat`. For three traffic seeds set `wiredRepeat` to 1.

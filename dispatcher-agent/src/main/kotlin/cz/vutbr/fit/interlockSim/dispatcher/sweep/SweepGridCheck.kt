@@ -29,7 +29,9 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
  * - a [SweepGrid.campaign] grid has a profile cell that overrides a profile-owned value; the one sanctioned override
  *   is the prompt variant on the default profile (R47);
  * - two different cells share one run id after sanitising;
- * - an axis lists one value twice (identical cells with the same run ids).
+ * - an axis lists one value twice (identical cells with the same run ids), read the way [SweepGrid.cells] reads
+ *   the values: a prompt variant by its parsed name (so `V2` and `v2` are one value), and a `toolMode` or
+ *   `promptVariant` blank as the unset value, not as a distinct blank spelling.
  *
  * A rule-based or dispatcher-free cell ignores `llmSeed` and `profile` ([SweepAxes.cells]), so neither is refused
  * there.
@@ -133,11 +135,11 @@ object SweepGridCheck {
 			"historyN" to axes.historyN,
 			"maxActionsPerTick" to axes.maxActionsPerTick,
 			"inferenceTimeoutSeconds" to axes.inferenceTimeoutSeconds,
-			"promptVariant" to axes.promptVariant.map { PromptVariant.parse(it)?.name ?: it },
+			"promptVariant" to axes.promptVariant.map { PromptVariant.parse(it)?.name ?: "" },
 			"profile" to axes.profile,
 			"llmSeed" to axes.llmSeed,
 			"trafficSeed" to axes.trafficSeed,
-			"toolMode" to axes.toolMode
+			"toolMode" to axes.toolMode.map { raw -> ToolMode.entries.firstOrNull { mode -> mode.name == raw }?.name ?: "" }
 		).firstNotNullOfOrNull { (name, values) ->
 			values
 				.groupingBy { it }

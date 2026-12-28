@@ -27,9 +27,9 @@ impossible: measure first, start small, raise the difficulty one level at a time
 
 ## Study first
 
-**The full study** is needed when the work touches a prompt, a tool schema, Koog, Ollama, a model, an acceptance
-bar or a live campaign. This also holds for a review. Do it before you design or review, and list it under "Sources
-read" with versions and dates:
+**The full study** is needed when the work designs, changes or judges a prompt, a tool schema, Koog, Ollama, a
+model, an acceptance bar or a live campaign. This also holds for a review of such work. Do it before you design or
+review, and list it under "Sources read" with versions and dates:
 
 1. `koogVersion` in `gradle.properties`, and the Koog source for the classes on our path (source jars
    under `~/.gradle/caches/modules-2/files-2.1/ai.koog/`). The source is more exact than the docs.
@@ -44,7 +44,9 @@ read" with versions and dates:
 7. The railway requirements for the task. If there are none, say so and ask for the
    railway-civil-engineer before you design behaviour.
 
-**The short study** is enough for everything else, for example a change of the agent files or of a skill:
+**The short study** is enough for the rest: a change of the agent files, of a skill or of `docs/` that only
+reorganises rules and names no new number, a pure refactoring, a doc edit. A change of a number that decides a
+pass, a bar, a timeout or an hours estimate takes the full study, also inside a skill or an agent file:
 
 1. The changed files in full, and the files that point to them.
 2. `TEAM.md`: who decides, who approves, who writes.

@@ -17,15 +17,20 @@ It is for runs that exist. How to design a prompt, choose an option, set a bar o
 ## Steps
 
 1. **May this run start?**
-   - **A smoke run of up to 15 minutes needs no plan.** Bound it: one cell, `--repeat 1 --timeout 900`. Several smoke
-     runs for one question count together.
+   - **A smoke run of up to 15 minutes needs no plan.** Bound it: one cell, `--repeat 1 --timeout 900`, or a direct
+     `example` line inside `timeout 900`. Record each smoke run (date, question, wall time) in a comment on the
+     issue that its spike round or plan names, and in the session ledger otherwise. The 15 minutes are live model
+     time for one question in total, across sessions and reruns; the next live run for that question needs an
+     approved plan that names its hours.
    - **Every other live run needs an approved plan that names it with its hours.** A spike of `agent-design` is
      named by the plan of its round 1. Without a plan, stop and ask the owner. A resumed run stays inside the hours
      of its plan. A run without a model needs no plan.
    - **No live model on a #1489 example, not even as a smoke run:** `prahaHlavniNadraziPeakAI`,
      `prahaHlavniNadraziLevel16AI`, `prahaHlavniNadraziLevel16LateBunchedAI`. This holds until the campaign
      protocol is signed (`docs/GOAL_9B_PRAHA_CAMPAIGN_PROTOCOL.md` section 2, `docs/GOAL_9C_DEMANDS.md`). No tool
-     stops you: the dry run accepts them. `prahaHlavniNadraziAI` is allowed.
+     stops you: the dry run accepts them. `prahaHlavniNadraziAI` is allowed. The one exception is the shakedown run
+     of `prahaHlavniNadraziLevel16AI` that protocol section 2 item 7 sanctions (R57, amended by R104-R110): it
+     still needs an approved plan that names it.
    - **Calculate before you start:** hours = runs x `endTimeSeconds` / rate / 3600. The rate is simulated seconds
      per wall second, measured on this model and example. Without one, take the profile's `minimumPacedSpeed` (0.1 in
      both shipped profiles) and say that it is the slow end. Name the worst case too: runs x timeout.
@@ -33,11 +38,16 @@ It is for runs that exist. How to design a prompt, choose an option, set a bar o
      expected p95 latency), rounded up to a multiple of 1800. Take cycles and p95 from a measured run; without one,
      use `endTimeSeconds` / 2 and the profile's p95. `qwen25-7b-instruct` has no p95: take it from a smoke run.
      ThinkingCap for 600 s: 12600 with measured values (Order 13: 0.4 cycles per simulated second; p95 up to
-     24.6 s). It took 34 to 56 minutes for 600 s, so the 900 s of the example grid stop every run of it. Outside a
-     campaign, a shorter timeout is allowed if it is at least 2 x the longest measured wall time of this model,
-     example and end time (`qwen2.5` on vyhybna: about 320 s, so 900 s).
+     24.6 s). It took 34 to 56 minutes for 600 s (2051 to 3376 s: the 8 recorded wired runs of Orders 12 and
+     14), so the 900 s of the example grid stop every run of it. A measured value replaces the formula term it
+     covers: a measured rate replaces `minimumPacedSpeed`, a measured p95 replaces the profile p95, a measured
+     cycle count replaces the `endTimeSeconds`/2 fallback, each for this model, example and end time; the 2 x
+     measured-wall clause below is an outside-a-campaign allowance only. Outside a campaign, a shorter timeout is
+     allowed if it is at least 2 x the longest measured wall time of this model, example and end time
+     (`qwen2.5` on vyhybna: about 320 s; unchecked: no run record found in the tree as of 2026-12-28, so 900 s).
 
-2. **Prepare the jar and the folder.** Build in a run worktree with a clean tree, then copy the jar out of
+2. **Prepare the jar and the folder.** First run the process check of step 3 (`pgrep`): nothing runs, before a
+   build too. Then build in a run worktree with a clean tree, and copy the jar out of
    `build/`: each run of a sweep starts from this file, so a rebuild changes a running sweep. Use one Bash call,
    because variables do not survive to the next one.
 
@@ -84,7 +94,9 @@ It is for runs that exist. How to design a prompt, choose an option, set a bar o
      give `--out`: the default is a folder below `build/`. Exit code 2: wrong option or refused grid. 5: the Ollama
      check failed and no run started. 0: the sweep ended, and runs in it can still have failed.
    - **Smoke run:** the same with `--repeat 1 --timeout 900`, a one-cell grid with `"endTimeSeconds": 60`, and its own
-     `--out`. It shows that the run starts and the model answers. It says nothing about quality.
+     `--out`. It shows that the run starts and the model answers. It says nothing about quality. After the last
+     smoke run, `ollama stop <tag>`, unless a longer run follows right away: the prewarm's `keep_alive` of 60 m
+     holds the model in GPU memory for about an hour and spoils the next step-3 check.
    - **Acceptance test**, in the run worktree, with `.env` and `JAVA_HOME` as in step 2 and absolute paths:
      `./gradlew :dispatcher-agent:modelAcceptance -PacceptanceRun=<run.json> -PacceptanceOut=<folder>`. It builds and
      uses the jar in `build/`, so leave that worktree alone until the end. It refuses the V1 tools: `qwen2.5` needs
@@ -97,7 +109,10 @@ It is for runs that exist. How to design a prompt, choose an option, set a bar o
    question either. Tell the other sessions (`ListAgents`). `ollama ps` and `nvidia-smi` are fine. The output is in
    `<out>/logs/<run id>.log`. For a run longer than a smoke run, log the machine once a minute to a file outside
    `--out`: time, `enforced.power.limit`, `ollama ps`, the HTTP code of `/api/version`. After the run, do the
-   checks of step 3 again. A run with a bad line in its time window has an infrastructure signal (step 6): its
+   checks of step 3 again. A bad line is: the HTTP code of `/api/version` not 200, `ollama ps` not exactly one
+   model at 100 % GPU with the profile's `num_ctx`, or `enforced.power.limit` `[N/A]` or below 95 W (90 W in a
+   campaign under the Praha protocol, section 11). A run with a bad line in its time window has an
+   infrastructure signal (step 6): its
    numbers are not valid. Without a log, a failed check afterwards makes every run since the last good check
    invalid.
 

@@ -508,6 +508,18 @@ class SweepProfileAndSeedAxesTest {
 		assertFailure {
 			driver(runner).run(grid(SweepAxes(promptVariant = listOf("V2", "v2"))), outputRoot, mainClass)
 		}.isInstanceOf<SweepGridException>().messageContains("The axis promptVariant repeats the value V2")
+		// Two blank spellings are one unset value in a cell, so the repeat check must read them the same way.
+		assertFailure {
+			driver(runner).run(grid(SweepAxes(promptVariant = listOf("", " "))), outputRoot, mainClass)
+		}.isInstanceOf<SweepGridException>().messageContains("The axis promptVariant repeats the value")
+		assertFailure {
+			driver(runner, jsonPlanProfiles).run(
+				grid(SweepAxes(profile = listOf("planner"), toolMode = listOf("", " "))),
+				outputRoot,
+				mainClass,
+				dryRun = true
+			)
+		}.isInstanceOf<SweepGridException>().messageContains("The axis toolMode repeats the value")
 		assertThat(runner.launched).isEmpty()
 	}
 
