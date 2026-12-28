@@ -79,7 +79,9 @@ steps 2 to 4 and 6.
    - **CI:** the run of the Gradle build workflow for this head sha ended with `success`:
      `gh run list --workflow gradle-build.yml --commit <sha> --json conclusion,updatedAt`. `gh pr checks <N>`
      lists the CI checks. A Copilot review is not one of them: it arrives as review threads, which `pr-review`
-     step 3 reads. Do not wait for a Copilot run.
+     step 3 reads. Do not wait for a Copilot run. An empty list is not green: right after a push, a wait
+     loop on `gh pr checks` took a list without checks for green (stack #1888). It must see the finished
+     run of this head sha.
    - **A new Sonar analysis.** Sonar starts only after a successful CI run. The analysis is new when its
      `analysisDate` is later than the end of that CI run, and no CI run of an older commit of this PR ended in
      between. If one did (a rerun, for example), this timestamp check proves nothing: the analysis you see can

@@ -274,6 +274,21 @@ class GuardTest(unittest.TestCase):
         self.assert_blocked(f"gh api graphql --field=query=@{self.query}")
         self.assert_blocked(f"(cd {self.other} && printf done); git push origin develop")
 
+    def test_a_payload_file_that_cannot_be_read(self):
+        missing = os.path.join(self.tmp.name, "missing.json")
+        self.assert_blocked(f"gh api repos/o/r/issues/1 -X PATCH --input={missing}")
+        self.assert_blocked(f"gh api repos/o/r/issues/1 -X PATCH --input {missing}")
+        self.assert_blocked(f"gh api graphql -F query=@{missing}")
+        # The command line writes the file itself: the guard reads the text of the line.
+        written = "cat > {0} <<'EOF'\n{1}\nEOF\ngh api repos/o/r/issues/1 -X PATCH --input {0}"
+        self.assert_allowed(written.format(missing, '{"title": "x"}'))
+        self.assert_blocked(written.format(missing, '{"state": "closed"}'))
+        # Standard input: a heredoc or the text of the command line is all that the guard can read.
+        mutation = 'mutation { closeIssue(input: {issueId: "1"}) { clientMutationId } }'
+        self.assert_blocked(f"echo '{mutation}' | gh api graphql -F query=@-")
+        self.assert_blocked("gh api repos/o/r/issues/1 -X PATCH --input /dev/stdin <<'EOF'\n{\"state\": \"closed\"}\nEOF")
+        self.assert_allowed("gh api repos/o/r/issues/1 -X PATCH --input - <<'EOF'\n{\"title\": \"x\"}\nEOF")
+
     def test_push_without_a_branch_name_follows_the_git_config(self):
         sh(["git", "checkout", "-q", "passed"], self.repo)
         try:

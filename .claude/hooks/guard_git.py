@@ -17,8 +17,9 @@ Blocked:
 
 Limits: the guard reads the command text. It follows `cd`, `git -C`, `rtk`, `sh -c`, `$(...)`, subshells
 and `gh -R`, and it blocks a push whose directory or refspec it cannot read. It does not see a push inside
-a script file or an alias, or arguments that xargs adds. It does not run for the PowerShell tool on Windows, and it
-does not know if a row is the top of a stack (a `--row` pass is enough for it). It is a safety net for mistakes, not a
+a script file or an alias, or arguments that xargs adds, or a gh api payload that comes through a pipe
+or `<` from another file, or that the same line copies from one. It does not run for the PowerShell tool on
+Windows, and it does not know if a row is the top of a stack (a `--row` pass is enough for it). It is a safety net for mistakes, not a
 security boundary. Branch protection on GitHub is the stronger lock.
 """
 
@@ -586,19 +587,25 @@ def read_payload(value, line):
     """The content behind `@file` or `@-` of a gh api field, or the value itself.
 
     A file that this command line writes first (`cat > f <<EOF ...; gh api --input f`) is not there yet or
-    holds old text, so the text of the command line counts too.
+    holds old text, so the text of the command line counts too. Any other file that cannot be read is blocked.
     """
     if not value.startswith("@"):
         return value
     path = os.path.expandvars(os.path.expanduser(value[1:]))
-    if path == "-":
-        return "\n".join(line.bodies)
+    if path in ("-", "/dev/stdin"):
+        return "\n".join(line.bodies) or line.raw
+    written = line.raw.count(os.path.basename(path)) > 1
     try:
         with open(os.path.join(line.cwd or "", path), encoding="utf-8", errors="replace") as handle:
             content = handle.read()
     except OSError:
-        return line.raw
-    return content + "\n" + line.raw if line.raw.count(os.path.basename(path)) > 1 else content
+        if written:
+            return line.raw
+        raise Block(
+            f"the guard cannot read the payload file '{path}', so it cannot check it. Create the file in a "
+            "command of its own first, and write its full path out, without a variable."
+        )
+    return content + "\n" + line.raw if written else content
 
 
 def check_gh_api(args, line):

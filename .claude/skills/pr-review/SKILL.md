@@ -19,7 +19,8 @@ fixes them.
 
 If they are not green, stop. Change nothing. Tell the build session (`ListAgents`, `SendMessage`) or, if none
 runs, the owner, what is red. The build session makes it green first. A review on a red PR mixes two kinds of
-fixes, and nobody knows later which change repaired what.
+fixes, and nobody knows later which change repaired what. For a row of a stack, `stack-review`, row step 4, names
+two exceptions.
 
 ## Steps
 
