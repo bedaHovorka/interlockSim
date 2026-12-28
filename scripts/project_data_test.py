@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Tests of project_data.py. Run: python3 scripts/project_data_test.py
 
-A fake `gh` in PATH answers from a small model of GitHub (issues and pull requests), so no test
-touches the network.
+A fake `gh` answers from a small model of GitHub (issues and pull requests), so no test touches the
+network. A runner puts it in the place of `gh` inside Python: a `#!` file does not start on Windows.
 """
 
 import json
@@ -16,22 +16,35 @@ from pathlib import Path
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "project_data.py")
 sys.path.insert(0, os.path.dirname(SCRIPT))
 sys.dont_write_bytecode = True  # The gate needs a clean tree.
-import project_data  # noqa: E402
+import project_data
 
-FAKE_GH = '''#!{python}
-import json, os, re, sys
+# Runs the script as `python project_data.py ...` does, with `gh` replaced by the fake.
+RUNNER = '''
+import runpy, subprocess, sys
+real_run = subprocess.run
+fake, script = sys.argv[1:3]
+def run(command, *args, **kwargs):
+    if command[0] == "gh":
+        command = [sys.executable, fake, *command[1:]]
+    return real_run(command, *args, **kwargs)
+subprocess.run = run
+sys.argv = sys.argv[2:]
+runpy.run_path(script, run_name="__main__")
+'''
+
+FAKE_GH = '''import json, os, re, sys
 world = json.load(open(os.environ["FAKE_WORLD"], encoding="utf-8"))
 with open(os.environ["FAKE_WORLD"] + ".calls", "a", encoding="utf-8") as calls:
     calls.write(" ".join(sys.argv[1:3]) + "\\n")
 args = dict(a.split("=", 1) for a in sys.argv if re.match(r"^(query|number|after|head|base)=", a))
 if "above:pullRequests" in args["query"]:
     def part(field, name):
-        nodes = [{{"number": p["number"], "title": p["title"]}} for p in world["pullRequest"].values()
+        nodes = [{"number": p["number"], "title": p["title"]} for p in world["pullRequest"].values()
                  if name and p[field] == name and p["state"] != "CLOSED"]
-        return {{"nodes": nodes[:2], "totalCount": len(nodes)}}
-    print(json.dumps({{"data": {{"repository": {{
+        return {"nodes": nodes[:2], "totalCount": len(nodes)}
+    print(json.dumps({"data": {"repository": {
         "above": part("baseRefName", args["head"]), "under": part("headRefName", args.get("base")),
-        "beside": part("baseRefName", args.get("base"))}}}}}}))
+        "beside": part("baseRefName", args.get("base"))}}}))
     sys.exit(0)
 query, number, after = args["query"], args["number"], int(args.get("after") or 0)
 kind = "issue" if "issue(number" in query else "pullRequest"
@@ -47,17 +60,17 @@ if world.get("not_json"):
     sys.exit(0)
 SIZE = 100
 if world.get("null"):
-    print(json.dumps({{"data": {{"repository": None}}}}))
+    print(json.dumps({"data": {"repository": None}}))
     sys.exit(0)
-answer = {{}}
+answer = {}
 for name, value in item.items():
     if isinstance(value, list):
         page = value[after:after + SIZE]
         more = after + SIZE < len(value)
-        answer[name] = {{"nodes": page, "pageInfo": {{"hasNextPage": more, "endCursor": str(after + SIZE)}}}}
+        answer[name] = {"nodes": page, "pageInfo": {"hasNextPage": more, "endCursor": str(after + SIZE)}}
     else:
         answer[name] = value
-print(json.dumps({{"data": {{"repository": {{kind: answer}}}}}}))
+print(json.dumps({"data": {"repository": {kind: answer}}}))
 '''
 
 REPO = "bedaHovorka/interlockSim"
@@ -72,9 +85,8 @@ class ProjectDataTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name)
-        gh = self.base / "gh"
-        gh.write_text(FAKE_GH.format(python=sys.executable), encoding="utf-8")
-        gh.chmod(0o755)
+        self.fake_gh = self.base / "fake_gh.py"
+        self.fake_gh.write_text(FAKE_GH, encoding="utf-8")
         self.world = {"issue": {}, "pullRequest": {}}
 
     def issue(self, number, state="OPEN", labels=("agent",), milestone=None, body="", subs=()):
@@ -113,9 +125,9 @@ class ProjectDataTest(unittest.TestCase):
         world = self.base / "world.json"
         world.write_text(json.dumps(self.world), encoding="utf-8")
         env = dict(os.environ, FAKE_WORLD=str(world))
-        env["PATH"] = f"{self.base}{os.pathsep}{env['PATH']}"
         return subprocess.run(
-            [sys.executable, SCRIPT, *map(str, args)], capture_output=True, encoding="utf-8", env=env
+            [sys.executable, "-c", RUNNER, self.fake_gh, SCRIPT, *map(str, args)],
+            check=False, capture_output=True, encoding="utf-8", env=env,
         )
 
     def cell(self, out, name):
@@ -139,6 +151,14 @@ class ProjectDataTest(unittest.TestCase):
         self.assertEqual("0.9", self.cell(result.stdout, "Days, counted"))
         self.assertEqual("2026-12-23 05:53Z", self.cell(result.stdout, "First opened"))
         self.assertEqual("0 of 2", self.cell(result.stdout, "Issues open now"))
+
+    def test_last_merge_is_the_latest_one_not_the_highest_number(self):
+        self.issue(1, state="CLOSED")
+        self.pull(10, closes=[1], created="2026-12-23T00:00:00Z", merged="2026-12-27T00:00:00Z")
+        self.pull(11, closes=[1], created="2026-12-23T12:00:00Z", merged="2026-12-24T00:00:00Z")
+        result = self.run_script("order", 1)
+        self.assertEqual("2026-12-27 00:00Z", self.cell(result.stdout, "Last merge"))
+        self.assertEqual("4.0", self.cell(result.stdout, "Days, counted"))
 
     def test_shared_pull_is_not_counted_and_names_the_other_issues(self):
         self.issue(1)
@@ -385,6 +405,21 @@ class ProjectDataTest(unittest.TestCase):
                      ["--runs", "2", *good, "--rate", "1"], ["--runs", "2", *good, "--source", "speed=x"],
                      ["--runs", "2", *good, "--source", "cycles=a", "--source", "cycles=b"]):
             self.assertEqual(64, self.run_script("run-hours", *args).returncode, args)
+
+    def test_run_hours_refuses_more_than_two_numbers(self):
+        good = {"--runs": "2", "--cycles": "3", "--seconds-per-cycle": "2"}
+        for option in good:
+            args = [part for pair in (good | {option: "5:1:9"}).items() for part in pair]
+            result = self.run_script("run-hours", *args)
+            self.assertEqual(64, result.returncode, args)
+            self.assertEqual("", result.stdout, args)
+
+    def test_title_that_utf8_cannot_hold_is_still_printed(self):
+        self.issue(1)
+        self.world["issue"]["1"]["title"] = "half a pair \ud800"
+        result = self.run_script("status", 1)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("half a pair \\ud800", result.stdout)
 
     def test_run_hours_from_recorded_windows(self):
         result = self.run_script("run-hours", "--windows", "12:05-12:36", "23:40-00:10", "--source", "windows=#1809")

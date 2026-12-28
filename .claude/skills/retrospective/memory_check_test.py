@@ -10,6 +10,41 @@ from pathlib import Path
 
 CHECK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "memory_check.py")
 
+# Each runner starts the script as its user does, after it changed one thing in pathlib.
+RUN = "\nsys.argv = sys.argv[1:]\nrunpy.run_path(sys.argv[0], run_name='__main__')\n"
+# `relative_to` gives what it gives on Windows: a path that prints with `\`.
+WINDOWS_PATHS = """
+import pathlib, runpy, sys
+real = pathlib.PurePath.relative_to
+pathlib.PurePath.relative_to = lambda self, *a, **k: pathlib.PureWindowsPath(real(self, *a, **k).as_posix())
+""" + RUN
+# The folders of the arguments are Windows paths that do not exist.
+WINDOWS_FOLDERS = """
+import pathlib, runpy, sys
+class Missing(pathlib.PureWindowsPath):
+    def resolve(self):
+        return self
+    def is_file(self):
+        return False
+pathlib.Path = Missing
+""" + RUN
+# Listing the folder named in LOCKED is refused. A chmod would not stop root, nor work on Windows.
+LOCKED_FOLDER = """
+import os, pathlib, runpy, sys
+real = os.scandir
+def scandir(path="."):
+    if os.path.basename(os.fspath(path)) == os.environ["LOCKED"]:
+        raise PermissionError(13, "Permission denied", os.fspath(path))
+    return real(path)
+os.scandir = scandir
+""" + RUN
+BROKEN_DISK = """
+import pathlib, runpy, sys
+def refuse(*a, **k):
+    raise PermissionError("no access")
+pathlib.Path.iterdir = refuse
+""" + RUN
+
 
 class MemoryCheckTest(unittest.TestCase):
     def setUp(self):
@@ -31,8 +66,12 @@ class MemoryCheckTest(unittest.TestCase):
         (folder / name).write_bytes(raw)
 
     def run_check(self):
+        return self.run_python(CHECK, self.memory, self.backup)
+
+    def run_python(self, *args, **env):
         return subprocess.run(
-            [sys.executable, CHECK, self.memory, self.backup], capture_output=True, text=True
+            [sys.executable, *args], check=False, capture_output=True, encoding="utf-8",
+            env={**os.environ, **env},
         )
 
     def count_line(self, out, title):
@@ -219,15 +258,75 @@ class MemoryCheckTest(unittest.TestCase):
 
     def test_exit_64_for_wrong_folders(self):
         self.clean_memory()
-        same = self.run_check.__self__
-        result = subprocess.run([sys.executable, CHECK, self.memory, self.memory], capture_output=True, text=True)
+        result = self.run_python(CHECK, self.memory, self.memory)
         self.assertEqual(64, result.returncode)
-        result = subprocess.run([sys.executable, CHECK], capture_output=True, text=True)
+        result = self.run_python(CHECK)
         self.assertEqual(64, result.returncode)
         (self.backup / "MEMORY.md").unlink()
-        result = subprocess.run([sys.executable, CHECK, self.memory, self.backup], capture_output=True, text=True)
+        result = self.run_check()
         self.assertEqual(64, result.returncode)
         self.assertIn("MEMORY.md", result.stderr)
+
+    def test_name_outside_cp1252_is_printed(self):
+        self.clean_memory()
+        self.put(self.memory, "p\u0159ejezd.md", "nobody links here\n")
+        result = self.run_python(CHECK, self.memory, self.backup, PYTHONIOENCODING="cp1252")
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn("p\u0159ejezd.md", result.stdout)
+
+    def test_findings_show_windows_paths_with_slashes(self):
+        self.clean_memory()
+        for folder in (self.archive / "finished", self.backup / "finished"):
+            folder.mkdir()
+        self.put(self.archive / "finished", "done.md", "[b](gone.md) [[gone]]\n")
+        self.put_raw(self.archive / "finished", "bad.md", b"\xff")
+        self.put(self.backup / "finished", "done.md", "the text from before the move\n")
+        result = self.run_python("-c", WINDOWS_PATHS, CHECK, self.memory, self.backup)
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertNotIn("\\", result.stdout)
+        for line in (
+            "changed text, read it: finished/done.md",
+            "memory-archive/finished/done.md: gone.md",
+            "memory-archive/finished/done.md: [[gone]]",
+            "    memory-archive/finished/done.md\n",
+            "    memory-archive/finished/bad.md\n",
+        ):
+            self.assertIn(line, result.stdout)
+
+    def test_missing_file_shows_a_windows_path_with_slashes(self):
+        result = self.run_python("-c", WINDOWS_FOLDERS, CHECK, "C:\\notes\\memory", "C:\\notes\\before")
+        self.assertEqual(64, result.returncode, result.stderr)
+        self.assertIn("C:/notes/memory/MEMORY.md", result.stderr)
+        self.assertNotIn("\\", result.stderr)
+
+    def test_file_name_that_is_not_utf8_is_still_reported(self):
+        self.clean_memory()
+        try:
+            self.put(self.memory, os.fsdecode(b"bad\xff.md"), "nobody links here\n")
+        except (OSError, UnicodeError):
+            self.skipTest("this file system takes only Unicode names")
+        result = self.run_check()
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertEqual(1, self.count_line(result.stdout, "not reachable from MEMORY.md"))
+        self.assertIn("bad\\udcff.md", result.stdout)
+
+    def test_unreadable_subfolder_exits_two_and_is_named(self):
+        self.clean_memory()
+        for folder in (self.archive, self.backup):
+            with self.subTest(folder=folder.name):
+                locked = folder / f"locked-{folder.name}"
+                locked.mkdir()
+                result = self.run_python("-c", LOCKED_FOLDER, CHECK, self.memory, self.backup, LOCKED=locked.name)
+                locked.rmdir()
+                self.assertEqual(2, result.returncode, result.stdout + result.stderr)
+                self.assertIn(locked.resolve().as_posix(), result.stderr)
+                self.assertEqual("", result.stdout)
+
+    def test_crash_exits_two(self):
+        self.clean_memory()
+        result = self.run_python("-c", BROKEN_DISK, CHECK, self.memory, self.backup)
+        self.assertEqual(2, result.returncode, result.stderr)
+        self.assertIn("PermissionError", result.stderr)
 
 
 if __name__ == "__main__":

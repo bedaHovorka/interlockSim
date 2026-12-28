@@ -6,14 +6,33 @@
 set -uo pipefail
 
 INPUT=$(cat)
-FILE_PATH=$(echo "$INPUT" | python3 -c \
-    "import json,sys; d=json.load(sys.stdin); print(d.get('tool_input',{}).get('file_path',''))" \
-    2>/dev/null || echo "")
+# The last line of the answer is the path, or the reason why Python failed.
+STATUS=0
+ANSWER=$(python3 -c '
+import json, sys
+sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+sys.stdout.reconfigure(encoding="utf-8")
+print(json.load(sys.stdin).get("tool_input", {}).get("file_path", ""))' <<<"$INPUT" 2>&1) || STATUS=$?
+ANSWER=${ANSWER##*$'\n'}
+# Python on Windows ends the line with \r\n, and Bash keeps the \r.
+ANSWER=${ANSWER%$'\r'}
+if ((STATUS)); then
+    echo "ktlint-check: python3 could not read the call, so no ktlintCheck ran (code $STATUS): $ANSWER" >&2
+    exit 1
+fi
+FILE_PATH=$ANSWER
 
 [[ "$FILE_PATH" == *.kt ]] || exit 0
 
-TOP=$(git -C "$(dirname "$FILE_PATH")" rev-parse --show-toplevel 2>/dev/null) || exit 0
-RELATIVE=${FILE_PATH#"$TOP"/}
+# Claude Code on Windows gives C:\a\B.kt, which dirname and basename cannot split.
+if command -v cygpath >/dev/null; then
+    FILE_PATH=$(cygpath -m "$FILE_PATH")
+fi
+
+DIRECTORY=$(dirname "$FILE_PATH")
+TOP=$(git -C "$DIRECTORY" rev-parse --show-toplevel 2>/dev/null) || exit 0
+# git names the folder below the top itself: the two paths need not be spelled alike.
+RELATIVE=$(git -C "$DIRECTORY" rev-parse --show-prefix)$(basename "$FILE_PATH")
 MODULE=${RELATIVE%%/*}
 
 case "$MODULE" in

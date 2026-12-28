@@ -4,7 +4,8 @@ set -uo pipefail
 DATE=$(date '+%Y-%m-%d')
 BRANCH=$(git branch --show-current 2>/dev/null || echo "unknown")
 COMMITS=$(git log --oneline -5 2>/dev/null || echo "(no commits)")
-CHANGED=$(git diff --name-only HEAD~5 HEAD 2>/dev/null || echo "")
+# Without quotePath=false git quotes a name that is not ASCII, and no folder matches it.
+CHANGED=$(git -c core.quotePath=false diff --name-only HEAD~5 HEAD 2>/dev/null || echo "")
 
 count_files() { echo "$CHANGED" | { grep -c "^${1}/" || true; }; }
 list_files()  { echo "$CHANGED" | grep "^${1}/" | head -3 | tr '\n' ',' | sed 's/,$//'; }
@@ -27,15 +28,16 @@ S1=$(fmt_subproject ":core" "$CORE_COUNT" "$CORE_LIST")
 S2=$(fmt_subproject ":desktop-ui" "$DUI_COUNT" "$DUI_LIST")
 S3=$(fmt_subproject ":fast-sim" "$FS_COUNT" "$FS_LIST")
 
+NL=$'\n'
 CONTEXT="## Session Context -- ${DATE}
 
 **Branch:** ${BRANCH}
 **Last 5 commits:**
-$(echo "$COMMITS" | sed 's/^/- /')
+- ${COMMITS//$NL/$NL- }
 
 **Recent changes by subproject (last 5 commits):**
 ${S1}
 ${S2}
 ${S3}"
 
-python3 -c "import json,sys; d=sys.stdin.read(); print(json.dumps({'hookSpecificOutput':{'hookEventName':'SessionStart','additionalContext':d}}))" <<< "$CONTEXT"
+python3 -c "import json,sys; sys.stdin.reconfigure(encoding='utf-8',errors='replace'); d=sys.stdin.read(); print(json.dumps({'hookSpecificOutput':{'hookEventName':'SessionStart','additionalContext':d}}))" <<< "$CONTEXT"

@@ -9,9 +9,10 @@
       "PowerShell(git push *)",
       "PowerShell(gh pr merge *)",
       "PowerShell(gh pr close *)",
+      "PowerShell(gh pr ready *)",
       "PowerShell(gh issue close *)",
       "PowerShell(gh stack merge *)",
-      "PowerShell(gh api *merge-async*)",
+      "PowerShell(gh api *)",
       "mcp__plugin_github_github__merge_pull_request",
       "Read(//**/.env)"
     ],

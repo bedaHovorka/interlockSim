@@ -155,6 +155,9 @@ measure_first_event() {
 	start_ns=$(now_ns)
 
 	# Run command piped through grep that exits after first match
+	# The pipe is meant: it waits for the program to end, a `< <(cmd)` input does not, and that
+	# would change the measured time. The status race does not matter here, `|| true` drops it.
+	# shellcheck disable=SC2337
 	"$@" 2>/dev/null | grep -m1 '^t=' >/dev/null || true
 
 	local end_ns

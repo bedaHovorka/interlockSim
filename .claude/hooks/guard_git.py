@@ -17,13 +17,27 @@ Blocked:
     bytes (when the line creates the file itself first, the text of the line counts), and a relative
     payload after a `cd` that the guard cannot follow
   - pkill or killall on Gradle by pattern
+  - a call on stdin that the guard cannot read, when its text holds a word such as push or merge
 
-Limits: the guard reads the command text. It follows `cd`, `git -C`, `rtk`, `sh -c`, `$(...)`, subshells
-and `gh -R`, and it blocks a push whose directory or refspec it cannot read. It does not see a push inside
-a script file or an alias, or arguments that xargs adds, or a gh api payload that comes through a pipe
-or `<` from another file, or that the same line copies from one. It does not run for the PowerShell tool on
-Windows, and it does not know if a row is the top of a stack (a `--row` pass is enough for it). It is a safety net for mistakes, not a
-security boundary. Branch protection on GitHub is the stronger lock.
+Limits: the guard reads the command text. It follows `cd`, `git -C`, `rtk`, `sh -c`, `eval`, `$(...)`,
+subshells, `env -S`, `winpty`, `start`, `cmd /c`, `powershell -c` and `gh -R`, and it blocks a push whose
+directory or refspec it cannot read. After a `cd` or the like inside cmd or PowerShell the directory is
+unknown. A folder of another repository that a wrapper option names (`env -C`, `sudo -D`, `start /D`,
+`-WorkingDirectory`) does not replace the folder of the shell: the line is checked where the shell stands.
+It does not see:
+  - what a script file, an alias, a .bat or `-File` script holds, or text piped into a shell
+  - a command behind `find -exec`, `su -c`, `ssh`, `wsl`, `flock`, `script -c`, `coproc`, `Start-Process`,
+    `Invoke-Expression`, `if` or `for` of cmd, doas, taskset or git-bash, or more than three shells deep
+  - a program name from a variable, a brace or glob pattern, `$"..."`, a `^` escape or a short name (GIT~1)
+  - arguments that xargs adds, or an option with a value at the end of a bundle (`sudo -Eu x`)
+  - a gh api payload that comes through a pipe or `<` from another file, or is copied from one
+  - the folder a `cd` inside `iex` moves to, and a command behind a title of `start` plus one more word
+A quoted or escaped `&&`, `;` or `|` of its own is read as an operator of Bash, not as a word for cmd.
+It does not run for the PowerShell tool on Windows, and it does not know if a row is the top of a stack (a
+`--row` pass is enough for it). It is a safety net for mistakes, not a security boundary. Branch protection
+on GitHub is the stronger lock.
+On Windows a rooted Git Bash path such as /tmp/x is read against the current drive, so the guard can read
+another folder if C:\\tmp\\x exists.
 """
 
 import json
@@ -37,6 +51,21 @@ import sys
 PROTECTED = {"develop", "main", "master"}
 SHELLS = {"sh", "bash", "zsh", "dash"}
 KEYWORDS = {"if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for", "in", "!", "{", "}"}
+EXECUTABLE_SUFFIX = re.compile(r"\.(exe|cmd|bat|com)$")
+# Programs that run the command in their arguments, in a process of their own.
+LAUNCHERS = {"winpty", "busybox", "call"}
+PS_OPTIONS_WITH_VALUE = (
+    "executionpolicy", "windowstyle", "version", "inputformat", "outputformat", "workingdirectory",
+    "configurationname", "psconsolefile", "settingsfile", "custompipename",
+)
+# A change of directory in the words of cmd or PowerShell. The guard does not follow any of them.
+DIRECTORY_CHANGE = re.compile(
+    r"(?<![\w.-])(?:cd|chdir|pushd|popd|sl|set-location|push-location|pop-location)(?![\w-])", re.IGNORECASE
+)
+# Wrappers that are part of the shell, in this spelling only. Any other runs its command as a program.
+IN_SHELL = {"command", "builtin", "exec", "time"}
+# The option of a wrapper that sets the directory of its command.
+CHDIR_OPTIONS = {"env": re.compile(r"(?:-C|--chdir=?)(.*)$"), "sudo": re.compile(r"(?:-D|--chdir=?)(.*)$")}
 # Wrapper commands: the options of each that take a value. The real command follows the options.
 WRAPPERS = {
     "command": set(),
@@ -45,11 +74,11 @@ WRAPPERS = {
     "nohup": set(),
     "setsid": set(),
     "time": set(),
-    "sudo": {"-u", "-g", "-C", "-h", "-p"},
-    "env": {"-u", "--unset", "-C", "--chdir"},
-    "nice": {"-n"},
-    "ionice": {"-c", "-n", "-p"},
-    "stdbuf": {"-i", "-o", "-e"},
+    "sudo": {"-u", "-g", "-C", "-h", "-p", "-D", "--user", "--group", "--close-from", "--host", "--prompt", "--chdir"},
+    "env": {"-u", "--unset", "-C", "--chdir", "-a", "--argv0"},
+    "nice": {"-n", "--adjustment"},
+    "ionice": {"-c", "-n", "-p", "--class", "--classdata", "--pid"},
+    "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
     "timeout": {"-k", "--kill-after", "-s", "--signal"},
     "xargs": {"-n", "-I", "-P", "-L", "-d", "-E", "-s", "-a"},
 }
@@ -89,16 +118,30 @@ OWNER_ONLY = "This action belongs to the owner. Tell the owner that it is ready;
 SUBSTITUTION = "$GUARD_SUBSTITUTION_"
 PLACEHOLDER = re.compile(r"\$GUARD_SUBSTITUTION_\d+")
 COUNTER = iter(range(10 ** 9))
-RISKY_WORDS = re.compile(r"\b(push|merge|close|ready|create|new|sync|submit|link|pkill|killall)\b")
+RISKY_WORDS = re.compile(r"\b(push|merge|close|ready|create|new|sync|submit|link|pkill|killall|closed|DELETE)\b")
 
 
 class Block(Exception):
     """The command must not run."""
 
 
+def native_path(path, platform=sys.platform):
+    """The path as this Python reads it. Git Bash writes C:/x also as /c/x, which Python on Windows does
+    not know. Elsewhere /c/x is a normal path."""
+    drive = re.match(r"^/([A-Za-z])(/.*)?$", path) if platform == "win32" else None
+    return f"{drive[1].upper()}:{drive[2] or '/'}" if drive else path
+
+
+def run_text(args, cwd, timeout):
+    """git and gh print UTF-8 on every system. A byte that is not UTF-8 is replaced, so it cannot crash."""
+    return subprocess.run(
+        args, check=False, cwd=cwd, capture_output=True, encoding="utf-8", errors="replace", timeout=timeout
+    )
+
+
 def git(args, cwd):
     try:
-        result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=10)
+        result = run_text(["git", *args], cwd, 10)
     except (OSError, subprocess.SubprocessError):
         return 1, ""
     return result.returncode, result.stdout.strip()
@@ -127,7 +170,7 @@ def resolve(base, path):
     """The directory after `cd path`, or None when the guard cannot know it (a variable, `cd -`)."""
     if base is None:
         return None
-    path = os.path.expandvars(os.path.expanduser(path))
+    path = native_path(os.path.expandvars(os.path.expanduser(path)))
     if "$" in path or "`" in path or path == "-":
         return None
     path = os.path.normpath(os.path.join(base, path))
@@ -264,9 +307,12 @@ def scan(command):
             continue
         if command.startswith("$'", index):
             index += 2
+            start = index
             while index < size and command[index] != "'":
                 index += 2 if command[index] == "\\" else 1
-            out.append("GUARD_STRING")
+            text = command[start:index]
+            # Kept only when it names git or gh: any other such string stays a word that nothing can resolve.
+            out.append(text if re.fullmatch(r"(git|gh)(\.exe)?", text, re.IGNORECASE) else "GUARD_STRING")
             index += 1
             word_start = False
             continue
@@ -348,26 +394,58 @@ def events(code):
         yield ("command", words)
 
 
+def program_name(word):
+    """The program that a word starts: C:\\Git\\cmd\\GIT.EXE is git. Windows finds a program by each of these
+    spellings; on another system reading them so can only block more."""
+    return EXECUTABLE_SUFFIX.sub("", re.split(r"[/\\]", word)[-1].lower())
+
+
+def split_string(text):
+    """The words of the text of `env -S`."""
+    try:
+        return shlex.split(text)
+    except ValueError as error:
+        refuse_if_risky(text, error)
+        return []
+
+
 def strip_prefix(words):
-    """Drop variable assignments, shell keywords and wrapper commands in front of the real command."""
+    """Drop variable assignments, shell keywords and wrapper commands in front of the real command.
+
+    Return (words, apart, directory): apart is True when a wrapper runs the command as a program of its own,
+    so a `cd` there does not move the shell. directory is where a wrapper option sends it, or None.
+    """
+    apart = False
+    directory = None
     index = 0
     while index < len(words):
         word = words[index]
-        name = os.path.basename(word)
+        name = program_name(word)
         if ASSIGNMENT.match(word) or word in KEYWORDS:
             index += 1
         elif name == "rtk":
+            apart = True
             index += 2 if words[index + 1:index + 2] in (["proxy"], ["bypass"]) else 1
         elif name in WRAPPERS:
+            apart = apart or word not in IN_SHELL
             with_value = WRAPPERS[name]
             index += 1
             while index < len(words) and (words[index].startswith("-") or ASSIGNMENT.match(words[index])):
+                split = name == "env" and re.match(r"(?:-[iv0]*S|--split-string=?)(.*)$", words[index], re.DOTALL)
+                if split:
+                    # `env -S 'git push'` is the words of that text, which may start with options again.
+                    value = split[1] or " ".join(words[index + 1:index + 2])
+                    words = words[:index] + split_string(value) + words[index + (1 if split[1] else 2):]
+                    continue
+                chdir = name in CHDIR_OPTIONS and CHDIR_OPTIONS[name].match(words[index])
+                if chdir:
+                    directory = chdir[1] or " ".join(words[index + 1:index + 2])
                 index += 2 if words[index] in with_value else 1
             if name == "timeout":
                 index += 1
         else:
             break
-    return words[index:]
+    return words[index:], apart, directory
 
 
 class Line:
@@ -544,7 +622,7 @@ def check_stack_push(line):
         )
     cwd = line.cwd
     try:
-        view = subprocess.run(["gh", "stack", "view", "--json"], cwd=cwd, capture_output=True, text=True, timeout=30)
+        view = run_text(["gh", "stack", "view", "--json"], cwd, 30)
         rows = json.loads(view.stdout)["branches"] if view.returncode == 0 else []
         readable = bool(rows)
         # gh does not push merged and queued rows. The trunk is not a row: gh never pushes it.
@@ -601,6 +679,7 @@ def read_payload(value, line):
     path = os.path.expandvars(os.path.expanduser(value[1:]))
     if path in ("-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"):
         return "\n".join(line.bodies) or line.raw
+    path = native_path(path)
     if line.cwd is None and not os.path.isabs(path):
         raise Block(
             "the guard cannot follow the directory of this payload file (a variable in `cd`, or `cd -`). "
@@ -637,8 +716,8 @@ def check_gh_api(args, line):
     # Split the attached forms: --field=key=value, --raw-field=key=value, -fkey=value, -Fkey=value.
     split = []
     for arg in args[args.index("api") + 1:]:
-        long_form = re.match(r"^(--field|--raw-field|--input|--method)=(.*)$", arg, re.S)
-        short_form = re.match(r"^(-[fF])(.+=.*)$", arg, re.S)
+        long_form = re.match(r"^(--field|--raw-field|--input|--method)=(.*)$", arg, re.DOTALL)
+        short_form = re.match(r"^(-[fF])(.+=.*)$", arg, re.DOTALL)
         split += list((long_form or short_form).groups()) if long_form or short_form else [arg]
     args = ["api", *split]
     index = 1
@@ -728,9 +807,8 @@ def check_gh(args, line):
         raise Block(f"'gh {' '.join(action)}' is owner-only. " + OWNER_ONLY)
     if action == ("pr", "ready") and "--undo" not in flags:
         raise Block("marking a pull request ready is owner-only. Pull requests stay drafts until the owner decides.")
-    if action in (("pr", "create"), ("pr", "new")):
-        if not switched_on(flags, "--draft"):
-            raise Block("every pull request starts as a draft. Add --draft.")
+    if action in (("pr", "create"), ("pr", "new")) and not switched_on(flags, "--draft"):
+        raise Block("every pull request starts as a draft. Add --draft.")
     if action == ("stack", "sync"):
         raise Block(
             "'gh stack sync' rebases and pushes in one step, so no row can pass the gate first. "
@@ -826,63 +904,254 @@ def check_command(command, line, depth=0):
                         nested = line.child()
                         check_command(inner[name], nested, depth + 1)
                         line.take(nested)
-        words = strip_prefix(event[1])
-        if not words:
-            continue
-        name = os.path.basename(words[0])
-        args = words[1:]
-        if name == "cd":
-            target = [arg for arg in args if arg != "--"]
-            line.cwd = resolve(line.cwd, target[0]) if target else os.path.expanduser("~")
-        elif name == "pushd" and args:
-            line.pushed.append(line.cwd)
-            line.cwd = resolve(line.cwd, args[0])
-        elif name == "popd":
-            line.cwd = line.pushed.pop() if line.pushed else None
-        elif name == "git":
-            check_git(args, line)
-        elif name == "gh":
-            check_gh(args, line)
-        elif name in ("pgrep", "pidof", "grep") and any("gradle" in arg.lower() for arg in args):
-            line.gradle_pids = True
-        elif name in ("pkill", "killall") and any("gradle" in arg.lower() for arg in args) or (
-            name == "kill" and line.gradle_pids
-        ):
-            raise Block(
-                "killing Gradle by pattern can stop a run of the owner or of another session. "
-                "Stop your own run by its process id."
-            )
-        elif name in SHELLS and depth < 3:
-            flags = [i for i, arg in enumerate(args[:-1]) if arg.startswith("-") and arg[1:2] != "-" and "c" in arg]
-            scripts = [args[flags[0] + 1]] if flags else []
-            if not flags and not [arg for arg in args if not arg.startswith("-")]:
-                scripts = bodies
-            for script in scripts:
-                nested = line.child(bodies=[])
-                check_command(script, nested, depth + 1)
-                line.take(nested)
-        elif name == "eval" and depth < 3:
-            nested = line.child()
-            check_command(" ".join(args), nested, depth + 1)
+        check_words(event[1], line, bodies, depth)
+
+
+def refuse_if_risky(text, error):
+    """For a text that the guard cannot read, inside a line that it can: the rest of the line is checked."""
+    if RISKY_WORDS.search(text):
+        raise Block(
+            f"the guard could not read a part of this command ({error}). Run the git or gh step as a simple "
+            "command of its own."
+        ) from error
+
+
+def check_inner(text, line, depth):
+    """The command line that a shell of its own runs: `sh -c`, eval, cmd, PowerShell."""
+    try:
+        check_command(text, line, depth)
+    except ValueError as error:
+        refuse_if_risky(text, error)
+
+
+def check_words(words, line, bodies, depth):
+    """One simple command. `bodies` are the heredocs of its code, which a shell can read as its script."""
+    words, apart, directory = strip_prefix(words)
+    if not words:
+        return
+    if not apart:
+        check_program(words, line, bodies, depth)
+        return
+    nested = line.child()
+    if directory is not None:
+        target = resolve(nested.cwd, directory)
+        # A folder of another repository does not replace that of the shell: the guard would check less.
+        if target is None or same_repo(target):
+            nested.cwd = target
+    check_program(words, nested, bodies, depth)
+    line.take(nested)
+
+
+def check_program(words, line, bodies, depth):
+    # cd, pushd, popd and eval are built into the shell: only these spellings change what it does.
+    builtin = os.path.basename(words[0])
+    name = program_name(words[0])
+    args = words[1:]
+    if builtin == "cd":
+        target = [arg for arg in args if arg != "--"]
+        line.cwd = resolve(line.cwd, target[0]) if target else os.path.expanduser("~")
+    elif builtin == "pushd" and args:
+        line.pushed.append(line.cwd)
+        line.cwd = resolve(line.cwd, args[0])
+    elif builtin == "popd":
+        line.cwd = line.pushed.pop() if line.pushed else None
+    elif name == "git":
+        check_git(args, line)
+    elif name.startswith("git-"):
+        check_git([name.removeprefix("git-"), *args], line)
+    elif name == "gh":
+        check_gh(args, line)
+    elif name in ("pgrep", "pidof", "grep") and any("gradle" in arg.lower() for arg in args):
+        line.gradle_pids = True
+    elif name in ("pkill", "killall") and any("gradle" in arg.lower() for arg in args) or (
+        name == "kill" and line.gradle_pids
+    ):
+        raise Block(
+            "killing Gradle by pattern can stop a run of the owner or of another session. "
+            "Stop your own run by its process id."
+        )
+    elif name in SHELLS and depth < 3:
+        flags = [i for i, arg in enumerate(args[:-1]) if arg.startswith("-") and arg[1:2] != "-" and "c" in arg]
+        scripts = [args[flags[0] + 1]] if flags else []
+        if not flags and not [arg for arg in args if not arg.startswith("-")]:
+            scripts = bodies
+        for script in scripts:
+            nested = line.child(bodies=[])
+            check_inner(script, nested, depth + 1)
             line.take(nested)
+    elif builtin == "eval" and depth < 3:
+        # eval runs in this shell: a cd inside moves the directory that the rest of the line is checked in.
+        nested = line.child()
+        check_inner(" ".join(args), nested, depth + 1)
+        line.take(nested)
+        line.cwd = nested.cwd
+    elif name == "iex" and depth < 3:
+        # At the Bash level there is no iex program, so its cd is not followed (see the Limits).
+        nested = line.child()
+        check_inner(" ".join(args), nested, depth + 1)
+        line.take(nested)
+    elif name in LAUNCHERS:
+        while args and args[0].startswith("-"):
+            args = args[1:]
+        nested = line.child()
+        check_words(args, nested, bodies, depth)
+        line.take(nested)
+    elif name == "start" and depth < 3:
+        check_start(args, line, bodies, depth)
+    elif name == "cmd" and depth < 3:
+        check_cmd(args, line, bodies, depth)
+    elif name in ("powershell", "pwsh") and depth < 3:
+        check_powershell(args, line, bodies, depth)
+
+
+def windows_text(text):
+    """A command line of cmd or PowerShell in the form that the guard reads: a backslash separates folders,
+    cmd hides the echo with `@`, and a PowerShell block is in braces and can assign the output."""
+    text = re.sub(r"\\(?![\"'])", "/", text)
+    text = re.sub(r"[{}]", " ; ", text)
+    text = re.sub(r"\$[\w:]+\s*=", "", text)
+    return re.sub(r"(^|[&|;(]\s*)@", r"\1", text)
+
+
+def check_foreign(words, nested, depth):
+    """The command that cmd or PowerShell got: one quoted text, or words that they join to a line."""
+    text = " ".join(words)
+    # A first "word" such as 'git push' is a text too. A path to a program may hold spaces.
+    one_text = len(words) == 1 or " " in program_name(words[0])
+    if not one_text:
+        check_words([words[0].lstrip("@"), *words[1:]], nested, nested.bodies, depth + 1)
+        return
+    nested.bodies = []
+    moves = DIRECTORY_CHANGE.search(text)
+    text = windows_text(text)
+    if moves:
+        nested.cwd = None
+        text = DIRECTORY_CHANGE.sub("elsewhere", text)
+    check_inner(text, nested, depth + 1)
+    # `cmd /c "..."` can drop the outer pair of quotes, so the line without them is read too.
+    if len(text) > 1 and text[0] == text[-1] == '"':
+        check_inner(text[1:-1], nested, depth + 1)
+
+
+def check_start(args, line, bodies, depth):
+    """`start ["title"] [/switch ...] command`, in cmd and in Git Bash."""
+    nested = line.child()
+    index = 0
+    while index < len(args) and re.match(r"$|//?[A-Za-z]+$|//?[Dd].", args[index]):
+        # /D sets the directory, as the next word or attached.
+        folder = re.match(r"//?[Dd](.*)$", args[index])
+        if folder:
+            target = resolve(nested.cwd, folder[1] or " ".join(args[index + 1:index + 2]))
+            # A folder of another repository does not replace that of the shell: the guard would check less.
+            if target is None or same_repo(target):
+                nested.cwd = target
+        index += 2 if folder and not folder[1] else 1
+    # The first word can be the title of the new window, so the words after it are read as a command too.
+    for start in (index, index + 1):
+        check_words(args[start:], nested, bodies, depth + 1)
+    line.take(nested)
+
+
+def check_cmd(args, line, bodies, depth):
+    """`cmd /c command`; Git Bash writes //c. Without /c, or a bare /k, cmd reads its commands from stdin."""
+    words = None
+    for index, arg in enumerate(args):
+        # Switches can be written as one word: /d/c.
+        switch = re.match(r"(?://?[a-z])*?//?[ck](.*)$", arg, re.IGNORECASE | re.DOTALL)
+        if switch:
+            words = ([switch[1]] if switch[1] else []) + args[index + 1:]
+            break
+    if words:
+        nested = line.child()
+        check_foreign(words, nested, depth)
+        line.take(nested)
+        return
+    nested = line.child()
+    for text in bodies:
+        check_foreign([text], nested, depth)
+    line.take(nested)
+
+
+def check_powershell(args, line, bodies, depth):
+    """`powershell -Command command`, also with a shorter switch, a colon form, or with the command as the
+    first word. PowerShell 5.1 rejects a colon switch and runs the words after it as script text, so a
+    colon form of -File is read like -Command."""
+    nested = line.child()
+    index = 0
+    attached_command = None
+    while index < len(args):
+        switch = re.match(r"(?:--?|//?)([A-Za-z]+)(?::(.*))?$", args[index], re.DOTALL)
+        if not switch:
+            break
+        flag = switch[1].lower()
+        attached = switch.group(2)
+        if flag == "ec" or "encodedcommand".startswith(flag):
+            raise Block("the guard cannot read a PowerShell -EncodedCommand. Write the command out with -Command.")
+        index += 1
+        if "command".startswith(flag) or attached is not None and "file".startswith(flag):
+            if attached:
+                attached_command = attached
+            break
+        if "file".startswith(flag):
+            return
+        if flag in ("ep", "wd") or any(option.startswith(flag) for option in PS_OPTIONS_WITH_VALUE):
+            # -w alone is -WindowStyle.
+            folder = attached if attached is not None else args[index] if index < len(args) else None
+            if (flag == "wd" or flag.startswith("wo")) and folder is not None:
+                target = resolve(nested.cwd, folder)
+                # A folder of another repository does not replace that of the shell: the guard would check less.
+                if target is None or same_repo(target):
+                    nested.cwd = target
+            if attached is None:
+                index += 1
+    words = args[index:] if attached_command is None else [attached_command, *args[index:]]
+    if words in ([], ["-"]):
+        for text in bodies:
+            check_foreign([text], nested, depth)
+    else:
+        check_foreign(words, nested, depth)
+    line.take(nested)
+
+
+def read_call(raw):
+    """(command, cwd) of the tool call. ValueError or TypeError when it does not have the shape of a Bash call."""
+    call = json.loads(raw)
+    if not isinstance(call, dict):
+        raise TypeError("the call is no JSON object")
+    tool_input = call.get("tool_input", {})
+    if not isinstance(tool_input, dict):
+        raise TypeError("tool_input is no JSON object")
+    command = tool_input.get("command", "")
+    if not isinstance(command, str):
+        raise TypeError("the command is no text")
+    return command, call.get("cwd")
+
+
+def call_directory(cwd):
+    """The directory of the call. None (unknown, so no push passes) when the call names one that is no
+    folder: another folder in its place would have the guard check another checkout."""
+    if cwd is None or cwd == "":
+        return os.getcwd()
+    path = native_path(cwd) if isinstance(cwd, str) else ""
+    return path if os.path.isdir(path) else None
 
 
 def main():
+    # Claude Code writes and reads UTF-8; Python on Windows would take cp1252.
+    sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
+    raw = ""
+    command = None
     try:
-        call = json.load(sys.stdin)
-    except ValueError:
-        return 0
-    command = (call.get("tool_input") or {}).get("command") or ""
-    cwd = call.get("cwd") or os.getcwd()
-    if not os.path.isdir(cwd):
-        cwd = project_dir()
-    try:
-        check_command(command, Line(cwd, [], command))
+        raw = sys.stdin.read()
+        command, cwd = read_call(raw)
+        check_command(command, Line(call_directory(cwd), [], command))
     except Block as block:
         print(f"Blocked by .claude/hooks/guard-git.sh: {block}", file=sys.stderr)
         return 2
     except Exception as error:  # noqa: BLE001 - a broken guard must not let a risky command through
-        if RISKY_WORDS.search(command):
+        # Without a command, look at the call as it came. A JSON line break would else glue to the next word.
+        if RISKY_WORDS.search(re.sub(r"\\[nrt]", " ", raw) if command is None else command):
             print(
                 f"Blocked by .claude/hooks/guard-git.sh: the guard could not read this command ({error}). "
                 "Run the git or gh step as a simple command of its own.",

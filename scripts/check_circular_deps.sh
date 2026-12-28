@@ -1,62 +1,56 @@
-#!/bin/bash
-# Check for circular dependencies between cells/, paths/, and tracks/ packages
-# Part of Issue #91: Refactor circular dependency resolution
+#!/usr/bin/env bash
+# Check for circular dependencies between the cells, paths and tracks packages of :core.
+# Each of the three should import only from objects/core. Part of Issue #91.
+#
+# Exit code 0: no such import. 1: found. 2: no result, a folder is missing or cannot be read.
+set -euo pipefail
 
-echo "Checking for circular dependencies in objects/ package..."
-echo ""
+fail() {
+	echo "No result: $*" >&2 || true
+	exit 2
+}
 
-# Check cells/ doesn't import from paths/ or tracks/
-CELLS_VIOLATIONS=$(grep -r "import cz\.vutbr\.fit\.interlockSim\.objects\.\(paths\|tracks\)" \
-  src/main/kotlin/cz/vutbr/fit/interlockSim/objects/cells/ 2>/dev/null | wc -l)
+# An empty CDPATH: else `cd` can go elsewhere and print the folder into root.
+root=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd) || exit 2
+objects=core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/objects
+packages=(cells paths tracks)
 
-# Check paths/ doesn't import from cells/ or tracks/ (excluding tests)
-PATHS_VIOLATIONS=$(grep -r "import cz\.vutbr\.fit\.interlockSim\.objects\.\(cells\|tracks\)" \
-  src/main/kotlin/cz/vutbr/fit/interlockSim/objects/paths/ 2>/dev/null | wc -l)
+for package in "${packages[@]}"; do
+	if [[ ! -d "$root/$objects/$package" ]]; then
+		fail "folder not found: $root/$objects/$package"
+	fi
+done
+cd "$root" || exit 2
 
-# Check tracks/ doesn't import from cells/ or paths/
-TRACKS_VIOLATIONS=$(grep -r "import cz\.vutbr\.fit\.interlockSim\.objects\.\(cells\|paths\)" \
-  src/main/kotlin/cz/vutbr/fit/interlockSim/objects/tracks/ 2>/dev/null | wc -l)
+total=0
+summary=()
+details=""
+for package in "${packages[@]}"; do
+	others=()
+	for other in "${packages[@]}"; do
+		[[ "$other" == "$package" ]] || others+=("$other")
+	done
+	pattern="^[[:space:]]*import[[:space:]]+cz\.vutbr\.fit\.interlockSim\.objects\.(${others[0]}|${others[1]})\."
+	status=0
+	found=$(grep -rnE --include='*.kt' "$pattern" "$objects/$package") || status=$?
+	if ((status > 1)); then
+		fail "could not search $objects/$package (grep ended with $status)"
+	fi
+	count=0
+	if [[ -n "$found" ]]; then
+		count=$(grep -c '' <<<"$found") || exit 2
+		details+="$package/ violations:"$'\n'"$found"$'\n\n'
+	fi
+	summary+=("  $package/ -> ${others[0]}/ or ${others[1]}/: $count violations")
+	total=$((total + count))
+done
 
-# All three packages should only import from core/
-TOTAL_VIOLATIONS=$((CELLS_VIOLATIONS + PATHS_VIOLATIONS + TRACKS_VIOLATIONS))
-
-echo "Dependency Analysis:"
-echo "  cells/  → paths/ or tracks/: $CELLS_VIOLATIONS violations"
-echo "  paths/  → cells/ or tracks/: $PATHS_VIOLATIONS violations"
-echo "  tracks/ → cells/ or paths/:  $TRACKS_VIOLATIONS violations"
-echo ""
-
-if [ $TOTAL_VIOLATIONS -eq 0 ]; then
-  echo "✓ No circular dependencies detected"
-  echo "  All three packages correctly depend only on core/"
-  echo ""
-  echo "Expected dependency graph:"
-  echo "  core/ ← {cells/, paths/, tracks/}"
-  exit 0
+# Printed in one call: a report that cannot be written must not end with 1, which means "found".
+report="Dependency Analysis:"$'\n'"$(printf '%s\n' "${summary[@]}")"$'\n\n'
+if ((total == 0)); then
+	report+="No circular dependencies detected: all three packages depend only on core/"$'\n'
 else
-  echo "✗ Circular dependencies found: $TOTAL_VIOLATIONS violations"
-  echo ""
-
-  if [ $CELLS_VIOLATIONS -gt 0 ]; then
-    echo "cells/ violations:"
-    grep -rn "import cz\.vutbr\.fit\.interlockSim\.objects\.\(paths\|tracks\)" \
-      src/main/kotlin/cz/vutbr/fit/interlockSim/objects/cells/ 2>/dev/null
-    echo ""
-  fi
-
-  if [ $PATHS_VIOLATIONS -gt 0 ]; then
-    echo "paths/ violations:"
-    grep -rn "import cz\.vutbr\.fit\.interlockSim\.objects\.\(cells\|tracks\)" \
-      src/main/kotlin/cz/vutbr/fit/interlockSim/objects/paths/ 2>/dev/null
-    echo ""
-  fi
-
-  if [ $TRACKS_VIOLATIONS -gt 0 ]; then
-    echo "tracks/ violations:"
-    grep -rn "import cz\.vutbr\.fit\.interlockSim\.objects\.\(cells\|paths\)" \
-      src/main/kotlin/cz/vutbr/fit/interlockSim/objects/tracks/ 2>/dev/null
-    echo ""
-  fi
-
-  exit 1
+	report+="Circular dependencies found: $total violations"$'\n\n'"$details"
 fi
+printf '%s' "$report" || fail "cannot write the report"
+((total == 0)) || exit 1

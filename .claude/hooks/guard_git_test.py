@@ -7,24 +7,68 @@ Each case feeds one Bash tool call to the guard in a throwaway git repository an
 
 import json
 import os
+import posixpath
+import re
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.dont_write_bytecode = True
+import guard_git
 
 GUARD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "guard_git.py")
+WRAPPER = Path(__file__).resolve().with_name("guard-git.sh")
+
+# A stand-in for gh: `gh stack view --json` prints the file that a test wrote with stack().
+FAKE_GH = """\
+import sys
+from pathlib import Path
+
+if sys.argv[1:] != ["stack", "view", "--json"]:
+    sys.exit(f"fake gh: unexpected {sys.argv[1:]}")
+sys.stdout.buffer.write(Path(__file__).with_name("view.json").read_bytes())
+"""
+
+# Runs the guard with the stand-in in place of gh. A `#!` file named gh does not start from Python on
+# Windows, and a real gh must never be called.
+RUNNER = """\
+import runpy
+import subprocess
+import sys
+
+guard, fake = sys.argv[1:]
+real_run = subprocess.run
+
+
+def run(args, **options):
+    if args[0] == "gh":
+        args = [sys.executable, fake, *args[1:]]
+    return real_run(args, **options)
+
+
+subprocess.run = run
+runpy.run_path(guard, run_name="__main__")
+"""
 
 
 def sh(args, cwd):
-    subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True)
+    return subprocess.run(args, cwd=cwd, check=True, capture_output=True, encoding="utf-8").stdout.strip()
 
 
 class GuardTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
-        cls.repo = os.path.join(cls.tmp.name, "repo")
-        cls.other = os.path.join(cls.tmp.name, "other")
+        # Forward slashes in every path of a command (posixpath.join): Bash eats a backslash, and Python
+        # on Windows reads both.
+        cls.root = Path(cls.tmp.name).as_posix()
+        cls.repo = posixpath.join(cls.root, "repo")
+        cls.other = posixpath.join(cls.root, "other")
         for path in (cls.repo, cls.other):
             os.makedirs(path)
             sh(["git", "init", "-q", "-b", "develop"], path)
@@ -34,44 +78,46 @@ class GuardTest(unittest.TestCase):
         sh(["git", "branch", "passed"], cls.repo)
         sh(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "more"], cls.repo)
         sh(["git", "tag", "v1"], cls.repo)
-        passed = subprocess.run(
-            ["git", "rev-parse", "passed"], cwd=cls.repo, check=True, capture_output=True, text=True
-        ).stdout.strip()
+        passed = sh(["git", "rev-parse", "passed"], cls.repo)
         stamps = os.path.join(cls.repo, ".git", "gate-stamps")
         os.makedirs(stamps)
         with open(os.path.join(stamps, passed), "w", encoding="utf-8") as handle:
             handle.write("mode=full\n")
-        cls.query = os.path.join(cls.repo, "close.graphql")
+        cls.query = posixpath.join(cls.repo, "close.graphql")
         with open(cls.query, "w", encoding="utf-8") as handle:
             handle.write("mutation { closeIssue(input: {issueId: \"x\"}) { issue { id } } }\n")
-        # A stand-in for gh: `gh stack view --json` prints the file that a test wrote with stack().
-        cls.bin = os.path.join(cls.tmp.name, "bin")
-        os.makedirs(cls.bin)
-        cls.view = os.path.join(cls.tmp.name, "view.json")
-        gh = os.path.join(cls.bin, "gh")
-        with open(gh, "w", encoding="utf-8") as handle:
-            handle.write(f'#!/bin/sh\nexec cat "{cls.view}"\n')
-        os.chmod(gh, 0o755)
+        tools = Path(cls.tmp.name, "tools")
+        tools.mkdir()
+        cls.view = tools / "view.json"
+        cls.fake_gh = tools / "fake_gh.py"
+        cls.fake_gh.write_text(FAKE_GH, encoding="utf-8")
+        cls.runner = tools / "runner.py"
+        cls.runner.write_text(RUNNER, encoding="utf-8")
 
     @classmethod
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def code(self, command, cwd=None):
-        call = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd or self.repo}
-        path = self.bin + os.pathsep + os.environ.get("PATH", "")
-        env = dict(os.environ, CLAUDE_PROJECT_DIR=self.repo, PATH=path)
+    def code_of_input(self, raw, **variables):
+        """The exit code of the guard for these bytes on stdin."""
+        env = dict(os.environ, CLAUDE_PROJECT_DIR=self.repo, **variables)
         result = subprocess.run(
-            [sys.executable, GUARD], input=json.dumps(call), capture_output=True, text=True, env=env
+            [sys.executable, self.runner, GUARD, self.fake_gh], check=False, input=raw, capture_output=True, env=env
         )
+        self.reason = result.stderr.decode("utf-8", errors="replace")
+        self.assertNotIn("Traceback", self.reason)
         if result.returncode == 2:
-            self.assertIn("Blocked by", result.stderr)
-        self.reason = result.stderr
+            self.assertIn("Blocked by", self.reason)
         return result.returncode
 
+    def code(self, command, cwd=None, **variables):
+        call = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd or self.repo}
+        # As Claude Code sends it: UTF-8, not \u escapes.
+        return self.code_of_input(json.dumps(call, ensure_ascii=False).encode("utf-8"), **variables)
+
     def stack(self, view):
-        with open(self.view, "w", encoding="utf-8") as handle:
-            handle.write(view if isinstance(view, str) else json.dumps(view))
+        text = view if isinstance(view, str) else json.dumps(view, ensure_ascii=False)
+        self.view.write_text(text, encoding="utf-8")
 
     def assert_blocked(self, command, cwd=None):
         self.assertEqual(2, self.code(command, cwd), command)
@@ -266,7 +312,7 @@ class GuardTest(unittest.TestCase):
     def test_copilot_review_cases(self):
         self.assert_blocked("git push --repo=origin passed:develop")
         self.assert_blocked("git push --repo origin passed")
-        payload = os.path.join(self.repo, "close.json")
+        payload = posixpath.join(self.repo, "close.json")
         with open(payload, "w", encoding="utf-8") as handle:
             handle.write('{"state": "closed"}')
         self.assert_blocked(f"gh api -X PATCH repos/o/r/issues/1 --input={payload}")
@@ -275,7 +321,7 @@ class GuardTest(unittest.TestCase):
         self.assert_blocked(f"(cd {self.other} && printf done); git push origin develop")
 
     def test_a_payload_file_that_cannot_be_read(self):
-        missing = os.path.join(self.tmp.name, "missing.json")
+        missing = posixpath.join(self.root, "missing.json")
         self.assert_blocked(f"gh api repos/o/r/issues/1 -X PATCH --input={missing}")
         self.assert_blocked(f"gh api repos/o/r/issues/1 -X PATCH --input {missing}")
         self.assert_blocked(f"gh api graphql -F query=@{missing}")
@@ -295,7 +341,7 @@ class GuardTest(unittest.TestCase):
         self.assert_blocked("gh api repos/o/r/issues/1 -X PATCH --input /proc/self/fd/0 <<'EOF'\n{\"state\": \"closed\"}\nEOF")
 
     def test_a_relative_payload_with_an_unfollowable_directory(self):
-        good = os.path.join(self.tmp.name, "good")
+        good = posixpath.join(self.root, "good")
         os.mkdir(good)
         with open(os.path.join(good, "payload.json"), "w", encoding="utf-8") as handle:
             handle.write('{"title": "x"}')
@@ -313,11 +359,11 @@ class GuardTest(unittest.TestCase):
     def test_a_payload_that_is_not_a_plain_file_or_too_big(self):
         if not hasattr(os, "mkfifo") or getattr(os, "geteuid", lambda: 1)() == 0:
             self.skipTest("needs a POSIX user who is not root")
-        fifo = os.path.join(self.tmp.name, "payload.fifo")
+        fifo = posixpath.join(self.root, "payload.fifo")
         os.mkfifo(fifo)
         # The stat comes before the open: the guard must not wait on a socket or a pipe.
         self.assert_blocked(f"gh api repos/o/r/issues/1 -X PATCH --input={fifo}")
-        no_access = os.path.join(self.tmp.name, "no-access.json")
+        no_access = posixpath.join(self.root, "no-access.json")
         with open(no_access, "w", encoding="utf-8") as handle:
             handle.write('{"title": "x"}')
         os.chmod(no_access, 0)
@@ -325,11 +371,11 @@ class GuardTest(unittest.TestCase):
             self.assert_blocked(f"gh api repos/o/r/issues/1 -X PATCH --input={no_access}")
         finally:
             os.chmod(no_access, 0o644)
-        big = os.path.join(self.tmp.name, "big.json")
+        big = posixpath.join(self.root, "big.json")
         with open(big, "w", encoding="utf-8") as handle:
             handle.write("x" * 1000001)
         self.assert_blocked(f"gh api repos/o/r/issues/1 -X PATCH --input={big}")
-        exact = os.path.join(self.tmp.name, "exact.json")
+        exact = posixpath.join(self.root, "exact.json")
         with open(exact, "w", encoding="utf-8") as handle:
             handle.write("x" * 1000000)
         self.assert_allowed(f"gh api repos/o/r/issues/1 -X PATCH --input={exact}")
@@ -445,6 +491,418 @@ class GuardTest(unittest.TestCase):
         for unknown in ("", "[]", "{}", {"branches": []}, {"branches": ["passed"]}, {"branches": [{"title": "x"}]}):
             self.stack(unknown)
             self.assert_blocked("gh stack push")
+
+    def test_a_git_bash_drive_path_is_a_windows_path_only_on_windows(self):
+        for path, windows in (("/c/x/y", "C:/x/y"), ("/C/x", "C:/x"), ("/d", "D:/"), ("/c/", "C:/")):
+            self.assertEqual(windows, guard_git.native_path(path, "win32"))
+            self.assertEqual(path, guard_git.native_path(path, "linux"))
+        for path in ("C:/x", "c/x", "/tmp/x", "/dev/stdin", "x/c/y", "//c/x"):
+            self.assertEqual(path, guard_git.native_path(path, "win32"))
+
+    def test_every_path_of_a_command_is_converted(self):
+        # Stands in for Windows on any system: the drive q is the temporary folder.
+        convert = guard_git.native_path
+
+        def native(path):
+            return convert(path, "win32").replace("Q:", self.root, 1)
+
+        def blocked(command, cwd=self.repo):
+            try:
+                guard_git.check_command(command, guard_git.Line(cwd, [], command))
+            except guard_git.Block:
+                return True
+            return False
+
+        Path(self.root, "title.json").write_text('{"title": "x"}', encoding="utf-8")
+        Path(self.root, "closed.json").write_text('{"state": "closed"}', encoding="utf-8")
+        patch = "gh api -X PATCH repos/o/r/issues/1"
+        with mock.patch.object(guard_git, "native_path", native), \
+                mock.patch.dict(os.environ, CLAUDE_PROJECT_DIR=self.repo):
+            self.assertFalse(blocked("cd /q/other && git push origin develop"))
+            self.assertFalse(blocked("pushd /q/other; git push origin develop"))
+            self.assertFalse(blocked("git -C /q/other push origin develop"))
+            self.assertFalse(blocked("git -C /q/repo push origin passed", cwd=self.other))
+            self.assertTrue(blocked("cd /q/repo && git push origin develop", cwd=self.other))
+            self.assertTrue(blocked("cd /q/missing && git push origin passed"))
+            self.assertFalse(blocked(f"{patch} --input /q/title.json"))
+            self.assertFalse(blocked(f"cd $NOWHERE && {patch} --input /q/title.json"))
+            self.assertTrue(blocked(f"{patch} --input /q/closed.json"))
+            self.assertTrue(blocked(f"{patch} --input /q/missing.json"))
+            self.assertTrue(blocked("gh api graphql -F query=@/q/repo/close.graphql"))
+            self.assertEqual(self.other, guard_git.call_directory("/q/other"))
+            self.assertIsNone(guard_git.call_directory("/q/missing"))
+
+    @unittest.skipUnless(sys.platform == "win32", "/c/x is a drive path only on Windows")
+    def test_git_bash_paths_on_windows(self):
+        drive, _, rest = self.other.partition(":")
+        for letter in (drive.lower(), drive.upper()):
+            self.assert_allowed(f"cd /{letter}{rest} && git push origin develop")
+            self.assert_allowed(f"git -C /{letter}{rest} push origin develop")
+
+    def test_the_call_and_the_output_of_programs_are_utf_8(self):
+        cp1252 = {"PYTHONIOENCODING": "cp1252"}
+        sh(["git", "branch", "větev", "passed"], self.repo)
+        try:
+            self.assertEqual(0, self.code("git push origin větev", **cp1252), self.reason)
+        finally:
+            sh(["git", "branch", "-D", "větev"], self.repo)
+        # A locale that cannot decode the answer of gh.
+        ascii_locale = {"LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}
+        rows = [{"name": "merged-č", "isMerged": True}, {"name": "passed"}]
+        self.stack({"branches": rows})
+        self.assertEqual(0, self.code("gh stack push", **ascii_locale), self.reason)
+        self.view.write_bytes(b'{"branches": [{"name": "\xff", "isMerged": true}, {"name": "passed"}]}')
+        self.assertEqual(0, self.code("gh stack push"), self.reason)
+
+    def test_a_call_that_is_not_readable(self):
+        forms = (
+            '["%s"]',
+            '"%s"',
+            "not JSON: %s",
+            '{"tool_input": "%s"}',
+            '{"tool_input": ["%s"]}',
+            '{"tool_input": null, "description": "%s"}',
+            '{"tool_input": {"command": ["%s"]}}',
+            '{"tool_input": {"command": null, "description": "%s"}}',
+            '{"tool_input": ["x\\n%s"]}',
+        )
+        # Nothing but the JSON line break stands before the word.
+        self.assertEqual(2, self.code_of_input(b'{"tool_input": ["x\\npush"]}'))
+        for form in forms:
+            self.assertEqual(2, self.code_of_input((form % "git push").encode()), form)
+            self.assertEqual(0, self.code_of_input((form % "git log").encode()), form)
+        self.assertEqual(2, self.code_of_input(b"[" * 100000 + b"push"))
+        for empty in (b"", b"{}", b'{"tool_input": {}}'):
+            self.assertEqual(0, self.code_of_input(empty), empty)
+
+    def test_a_call_from_a_directory_that_is_none(self):
+        for cwd in (["x"], 7, posixpath.join(self.root, "gone")):
+            self.assert_blocked("git push origin passed", cwd=cwd)
+            self.assertIn("cannot follow the directory", self.reason)
+            self.assert_blocked("git push origin develop", cwd=cwd)
+            self.assert_allowed("git log --oneline -1", cwd=cwd)
+        # No cwd at all: the directory of the guard is the one of the call.
+        for call in ({}, {"cwd": None}, {"cwd": ""}):
+            call["tool_input"] = {"command": "git log"}
+            self.assertEqual(0, self.code_of_input(json.dumps(call).encode()), self.reason)
+
+    def test_the_reason_is_utf_8(self):
+        sh(["git", "branch", "větev-č"], self.repo)
+        try:
+            self.assert_blocked_in_cp1252("git push origin větev-č")
+        finally:
+            sh(["git", "branch", "-D", "větev-č"], self.repo)
+        self.assertIn("větev-č", self.reason)
+
+    def assert_blocked_in_cp1252(self, command):
+        self.assertEqual(2, self.code(command, PYTHONIOENCODING="cp1252"), self.reason)
+
+    def code_of_wrapper(self, raw, path):
+        """The exit code of guard-git.sh for these bytes, with `path` as PATH."""
+        result = subprocess.run(
+            [shutil.which("bash"), WRAPPER.as_posix()], check=False, input=raw, capture_output=True,
+            env=dict(os.environ, CLAUDE_PROJECT_DIR=self.repo, PATH=path),
+        )
+        self.reason = result.stderr.decode("utf-8", errors="replace")
+        if result.returncode == 2:
+            self.assertIn("Blocked by", self.reason)
+        return result.returncode
+
+    def path_with_python(self, script):
+        """PATH with a stand-in for python3 in front: a Bash script with this text."""
+        folder = tempfile.mkdtemp(dir=self.root)
+        fake = Path(folder, "python3")
+        fake.write_text(f"#!/usr/bin/env bash\n{script}\n", encoding="utf-8", newline="\n")
+        fake.chmod(0o755)
+        return folder + os.pathsep + os.environ["PATH"]
+
+    def test_every_spelling_of_a_program_is_read(self):
+        push = "push origin develop"
+        for command in (
+            f"git.exe {push}",
+            f"GIT {push}",
+            f"Git.EXE {push}",
+            f"git.cmd {push}",
+            f"/usr/bin/git.exe {push}",
+            f"'C:\\Program Files\\Git\\cmd\\git.exe' {push}",
+            f'"C:\\Program Files\\Git\\cmd\\GIT.EXE" {push}',
+            f"\\git {push}",
+            f'"git" {push}',
+            f"'gi't {push}",
+            f"$'git' {push}",
+            "git-push origin develop",
+            "gh.exe pr merge 1",
+            "GH pr merge 1",
+            "gh.exe pr create --title t --body b",
+            f"RTK git {push}",
+            "BASH.EXE -c 'git push origin develop'",
+            "ENV git push origin develop",
+            "XARGS.exe gh pr merge 1",
+            "PKILL.exe -f gradle",
+            "GIT.exe commit -m x && git push origin passed",
+        ):
+            self.assert_blocked(command)
+
+    def test_wrappers_are_followed(self):
+        for command in (
+            "winpty git push origin develop",
+            "winpty.exe -Xallow-non-tty -- gh pr merge 1",
+            "busybox sh -c 'git push origin develop'",
+            "command -p git push origin develop",
+            "env -S 'git push origin develop'",
+            "env -S'gh pr merge 1'",
+            "env --split-string='gh pr merge 1'",
+            "sudo --user beda git push origin develop",
+            "nice --adjustment 5 git push origin develop",
+            "nohup time timeout -k 1 5 stdbuf -oL git push origin develop",
+            "cmd //c git push origin develop",
+            "cmd /c 'git push origin develop'",
+            "cmd.exe /C git push origin develop",
+            "cmd //s //c 'git log && gh pr merge 1'",
+            "CMD /k gh pr merge 1",
+            'cmd //c"gh pr merge 1"',
+            "cmd //c 'git push' origin develop",
+            "cmd //c '@git push origin develop'",
+            "cmd //c call git push origin develop",
+            "cmd //c '\"C:\\Program Files\\Git\\cmd\\git.exe\" push origin develop'",
+            "cmd //c 'C:\\tools\\git.exe push origin develop'",
+            "cmd //c 'C:\\Program Files\\Git\\cmd\\git.exe' push origin develop",
+            "cmd //c start git push origin develop",
+            "cmd //c 'start \"\" /b git push origin develop'",
+            "cmd //c 'start \"a title\" gh pr merge 1'",
+            "start //wait gh pr merge 1",
+            "cmd <<'EOF'\ngit push origin develop\nEOF",
+            "powershell -c 'git push origin develop'",
+            "powershell.exe -NoProfile -Command git push origin develop",
+            "pwsh -COMMAND 'gh pr merge 1'",
+            "PowerShell -comm 'gh pr merge 1'",
+            "pwsh //c 'gh pr merge 1'",
+            "powershell -ExecutionPolicy Bypass -c 'gh pr merge 1'",
+            "powershell -ep Bypass git push origin develop",
+            "powershell git push origin develop",
+            "powershell -c \"& 'C:\\Program Files\\Git\\cmd\\git.exe' push origin develop\"",
+            "powershell -c '& {git push origin develop}'",
+            "powershell -c 'Get-ChildItem; git push origin develop'",
+            "pwsh -c 'iex \"gh pr merge 1\"'",
+            "pwsh - <<'EOF'\ngh pr merge 1\nEOF",
+            "pwsh -c '$out = git push origin develop'",
+            "pwsh -c '$env:X=git push origin develop'",
+            "powershell -Command: git push origin develop",
+            "pwsh -c:git push origin develop",
+            "powershell -c: 'git push origin develop'",
+            "pwsh -Command:'git push origin develop'",
+            'powershell -File: "x; git push origin develop"',
+            "cmd //k <<'EOF'\ngit push origin develop\nEOF",
+        ):
+            self.assert_blocked(command)
+        for flag in ("-EncodedCommand", "-encodedcommand", "-enc", "-ec", "-e", "-En", "//e", "-EncodedCommand:", "-ec:"):
+            self.assert_blocked(f"powershell {flag} ZwBpAHQA")
+            self.assertIn("EncodedCommand", self.reason)
+
+    def test_a_directory_change_behind_a_wrapper(self):
+        away = "git push origin develop"
+        # The wrapper runs another process: the shell stays where it was.
+        self.assert_blocked(f"winpty cd {self.other}; {away}")
+        self.assert_blocked(f"busybox cd {self.other}; {away}")
+        self.assert_blocked(f"cmd //c cd {self.other}; {away}")
+        self.assert_blocked(f"CD {self.other}; {away}")
+        # Inside the wrapper the change counts, in the words of cmd and PowerShell too.
+        for change in ("cd", "cd /d", "CD /D", "chdir"):
+            self.assert_blocked(f"cmd //c '{change} {self.repo} && {away}'", cwd=self.other)
+        self.assert_blocked(f"pwsh -c 'Set-Location {self.repo}; {away}'", cwd=self.other)
+        self.assert_blocked(f"pwsh -wd {self.repo} -c '{away}'", cwd=self.other)
+        self.assert_blocked(f"cmd //c start //d {self.repo} git push origin develop", cwd=self.other)
+        # A folder of another repository does not take the place of the one of the shell.
+        self.assert_blocked(f"pwsh -wd {self.other} -c '{away}'")
+        self.assert_blocked(f"cmd //c start //D {self.other} git push origin develop")
+        # Even a change to another repository: the guard does not follow it, so the directory is unknown.
+        self.assert_blocked(f"cmd //c 'cd /d {self.other} && {away}'")
+
+    def test_a_cd_of_another_program_does_not_move_the_shell(self):
+        push = "git push origin develop"
+        for wrapper in (
+            "env", "sudo", "nohup", "setsid", "timeout 5", "nice", "ionice", "stdbuf -oL", "xargs", "ENV", "SUDO",
+            "NOHUP", "env.exe", "timeout.exe 5", "rtk", "rtk.exe", "sudo --user x", "nice --adjustment 5", "TIME",
+            "time.exe", "COMMAND", "BUILTIN", "EXEC", "/usr/bin/time", "coproc",
+        ):
+            self.assert_blocked(f"{wrapper} cd {self.other}; {push}")
+            self.assert_blocked(f"{wrapper} cd {self.other} && {push}")
+        self.assert_blocked(f"env -S 'cd {self.other}'; {push}")
+        # These are part of the shell, so their `cd` counts.
+        for wrapper in ("command", "builtin", "time"):
+            self.assert_allowed(f"{wrapper} cd {self.other} && {push}")
+
+    def test_a_directory_change_in_cmd_or_powershell_is_unknown(self):
+        repo, push = self.repo, "git push origin develop"
+        for command in (
+            f"cmd /c 'pushd {repo} && {push}'",
+            f"cmd /c 'PUSHD {repo} && {push}'",
+            f"cmd /c 'call cd {repo} && {push}'",
+            f"cmd /c 'cd/d {repo} && {push}'",
+            f"cmd /c 'cd {repo} && git push origin passed'",
+            f"pwsh -c 'Push-Location {repo}; {push}'",
+            f"pwsh -c 'Set-Location -Path:{repo}; {push}'",
+            f"pwsh <<'EOF'\nsl {repo}\n{push}\nEOF",
+            "cmd /c 'cd && git push origin passed'",
+            f"start /d {repo} {push}",
+            f"start /D{repo} {push}",
+            f"env -C {repo} {push}",
+            f"env --chdir={repo} {push}",
+            f"env -C{repo} {push}",
+            f"sudo -D {repo} {push}",
+            f"sudo --chdir {repo} {push}",
+        ):
+            self.assert_blocked(command, cwd=self.other)
+        for command in (f"env -C {self.root}/gone {push}", f"sudo --chdir={self.root}/gone {push}"):
+            self.assert_blocked(command, cwd=self.other)
+            self.assertIn("cannot follow the directory", self.reason)
+        # A folder of another repository does not take the place of the one of the shell.
+        self.assert_blocked(f"env -C {self.other} {push}")
+        self.assert_blocked(f"sudo -D {self.other} {push}")
+        self.assert_allowed("cmd /c 'cd x && dir'")
+        self.assert_allowed("cmd /c git push origin passed")
+
+    def test_text_that_the_guard_cannot_read_does_not_end_the_check(self):
+        close = "gh api -X PATCH repos/o/r/pulls/1 -f state=closed"
+        for first in (
+            'cmd //c "echo don\'t"',
+            'powershell -c "Write-Host it\'s"',
+            "cmd //c 'dir \"C:\\x y\\\"'",
+            'env -S "it\'s"',
+            'bash -c "echo don\'t"',
+            'eval "echo don\'t"',
+        ):
+            self.assert_blocked(f"{first}; {close}")
+            self.assert_blocked(f"{first}; gh api -X DELETE repos/o/r/git/refs/heads/x")
+            # A text without a risky word: the rest of the line is judged on its own.
+            self.assert_allowed(f"{first}; git push origin passed")
+        for command in (
+            'cmd //c "git push origin develop \'"',
+            'powershell -c "gh pr merge 1; echo it\'s"',
+            'env -S "gh pr merge 1 \'"',
+            'bash -c "gh pr merge 1 \'"',
+            "cmd //c \"gh api -X DELETE x '\"",
+            "cmd //c \"gh api -f state=closed '\"",
+        ):
+            self.assert_blocked(command)
+            self.assertIn("could not read", self.reason)
+
+    def test_the_outer_quotes_of_a_cmd_line(self):
+        for command in (
+            "cmd //c '\"git push origin develop\"'",
+            "cmd /s /c '\"git push origin develop\"'",
+            "cmd /c '\"git\" push origin develop'",
+            "cmd //c @git push origin develop",
+            "cmd /d/c git push origin develop",
+            "cmd /q/d/c 'gh pr merge 1'",
+        ):
+            self.assert_blocked(command)
+
+    def test_what_a_wrapper_did_counts_for_the_rest_of_the_line(self):
+        for wrapper in ("winpty", "start", "cmd //c", "pwsh -c", "env"):
+            self.assert_blocked(f"{wrapper} git commit -m x && git push origin passed")
+
+    def test_the_forms_of_options_and_names(self):
+        push = "git push origin develop"
+        for command in (
+            "git.bat push origin develop",
+            "git.com push origin develop",
+            f"env -a x {push}",
+            f"ionice --class 3 {push}",
+            f"stdbuf --output L {push}",
+            f"env -iS '{push}'",
+            f"env -S '-i {push}'",
+            f"env -S '-u X {push}'",
+        ):
+            self.assert_blocked(command)
+        for command in (
+            # PUSHD, POPD and EVAL are no builtins of the shell.
+            f"pushd {self.other}; POPD; {push}",
+            "EVAL 'git push origin develop'",
+            "powershell -File 'gh pr merge 1.ps1'",
+            "echo $'x; gh pr merge 1'",
+        ):
+            self.assert_allowed(command)
+        self.assert_blocked(f"PUSHD {self.other}; {push}")
+        self.assert_blocked("pwsh <<'EOF'\ngh pr merge 1\nEOF")
+        self.assertIn("owner-only", self.reason)
+        self.assert_blocked(f"pwsh -WorkingDirectory {self.repo} -c '{push}'", cwd=self.other)
+
+    def test_the_stdin_body_of_a_wrapper_counts_for_the_rest_of_the_line(self):
+        # cmd reads its commands from stdin without /c and with a bare /k, pwsh without a switch. What the
+        # body does counts for the rest of the line.
+        for wrapper in ("cmd", "cmd //k", "pwsh"):
+            self.assert_blocked(f"{wrapper} <<'EOF'\ngit commit --allow-empty -m x\nEOF\ngit push origin passed")
+        self.assert_allowed("cmd <<'EOF'\ngit log -1\nEOF\ngit push origin passed")
+        self.assert_blocked("cmd <<'EOF'\ngit switch -c 4712\nEOF\ngh stack link 41 4712")
+        self.assert_blocked("cmd <<'EOF'\ngh stack link 7 42\nEOF\ngh stack push")
+        self.assertIn("changes the rows", self.reason)
+
+    def test_a_cd_of_eval_moves_the_rest_of_the_line(self):
+        # eval runs in this shell: after its cd the push is checked where the shell stands, like after a
+        # plain cd (a foreign checkout is not this repository's).
+        self.assert_allowed(f"eval 'cd {self.other}'; git push origin develop")
+        self.assert_allowed(f"eval 'cd {self.other}'; git push origin passed")
+        self.assert_blocked(f"eval 'cd {self.repo}/docs'; git push origin gone")
+        # A cd that the guard cannot resolve leaves the directory unknown, so a push cannot pass.
+        self.assert_blocked("eval 'cd gone-folder-here'; git push origin passed")
+        self.assertIn("cannot follow the directory", self.reason)
+
+    def test_normal_commands_behind_other_spellings(self):
+        for command in (
+            "git.exe status",
+            "git.exe push origin passed",
+            "winpty python x.py",
+            "winpty git push origin passed",
+            "cmd //c dir",
+            "cmd /c 'dir C:\\x && git log'",
+            "powershell -c \"Get-ChildItem\"",
+            "powershell -NoProfile -ExecutionPolicy Bypass -Command 'git status'",
+            "powershell -File x.ps1",
+            "git commit -m 'winpty git push, cmd /c gh pr merge 1 and GIT.EXE push origin develop'",
+            "cat GIT",
+            "grep git.exe\\ push notes.txt",
+            "grep 'git.exe push' notes.txt",
+            "echo powershell -enc x",
+            "env -u X git log",
+            "powershell -ExecutionPolicy:Bypass -c 'git log'",
+            "start notepad.exe",
+            "pwsh -w Hidden -c 'git push origin passed'",
+            "start " * 40 + "notepad.exe",
+        ):
+            self.assert_allowed(command)
+
+    def test_the_wrapper_passes_the_answer_of_the_guard_on(self):
+        path = os.environ["PATH"]
+        for command, code in (("git push origin develop", 2), ("git push origin passed", 0), ("git log", 0)):
+            call = {"tool_input": {"command": command}, "cwd": self.repo}
+            self.assertEqual(code, self.code_of_wrapper(json.dumps(call).encode(), path), self.reason)
+        # The stand-in shows that the call reaches Python as it came.
+        seen = posixpath.join(self.root, "stdin-of-python")
+        self.assertEqual(0, self.code_of_wrapper(b'{"a": "b\\n"}', self.path_with_python(f"cat >{shlex.quote(seen)}")))
+        self.assertEqual(b'{"a": "b\\n"}\n', Path(seen).read_bytes())
+
+    def test_the_wrapper_blocks_when_python_does_not_answer(self):
+        empty = tempfile.mkdtemp(dir=self.root)
+        broken = [empty] + [self.path_with_python(f"exit {code}") for code in (1, 49, 127)]
+        risky = (
+            b'{"tool_input": {"command": "git push"}}',
+            b'{"tool_input": {"command": "x\\npush"}}',
+            b'{"tool_input": {"command": "x\\tmerge\\r"}}',
+            b"x\x00push",
+            b"first line\nclose",
+        )
+        harmless = (b'{"tool_input": {"command": "git log"}}', b"pushed renewal", b"git_push", b"pu\x00sh", b"")
+        for path in broken:
+            for raw in risky:
+                self.assertEqual(2, self.code_of_wrapper(raw, path), (raw, self.reason))
+            for raw in harmless:
+                self.assertEqual(0, self.code_of_wrapper(raw, path), (raw, self.reason))
+
+    def test_the_wrapper_knows_the_risky_words_of_the_guard(self):
+        words = re.search(r"^RISKY_WORDS='([^']+)'$", WRAPPER.read_text(encoding="utf-8"), re.MULTILINE)
+        self.assertIsNotNone(words)
+        self.assertEqual(guard_git.RISKY_WORDS.pattern, rf"\b({words[1]})\b")
 
 
 if __name__ == "__main__":

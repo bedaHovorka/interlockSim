@@ -7,6 +7,7 @@
 # On success it records a pass for the exact commit in <git-common-dir>/gate-stamps/<sha>.
 # The push guard (.claude/hooks/guard-git.sh) refuses a push of a commit that has no pass.
 # The tree must be clean, so that the commit that is pushed is the commit that was tested.
+# On Windows start it from Git Bash: a plain `bash` in PowerShell can be the one of WSL.
 set -euo pipefail
 
 mode=full
@@ -53,8 +54,13 @@ fi
 
 echo "gate: mode $mode, commit $sha"
 python3 .claude/hooks/guard_git_test.py
+python3 .claude/hooks/agent_model_guard_test.py
+python3 .claude/hooks/ktlint_check_test.py
+python3 .claude/hooks/session_start_test.py
 python3 .claude/skills/retrospective/memory_check_test.py
 python3 scripts/project_data_test.py
+python3 scripts/rebaseline_timeouts_test.py
+python3 scripts/check_circular_deps_test.py
 ./gradlew build detekt ktlintCheck test integrationTest
 
 if [[ "$mode" == full ]]; then
