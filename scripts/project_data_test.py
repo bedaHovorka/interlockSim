@@ -402,8 +402,8 @@ class ProjectDataTest(unittest.TestCase):
         self.pull(11, closes=[2], ci=("FAILURE", 4))
         result = self.run_script("status", 1, 2)
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertIn("| #1 Issue 1 | open | 2 of 3 | #10 draft, no checks |", result.stdout)
-        self.assertIn("| #2 Issue 2 | closed | none | #11 merged, failure (4 checks) |", result.stdout)
+        self.assertIn("| #1 Issue 1 | open | 2 of 3 not ticked | #10 draft, no checks |", result.stdout)
+        self.assertIn("| #2 Issue 2 | closed | no boxes | #11 merged, failure (4 checks) |", result.stdout)
 
     def test_status_names_the_group_of_each_pull(self):
         self.issue(1)

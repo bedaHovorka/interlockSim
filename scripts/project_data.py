@@ -388,7 +388,7 @@ def boxes(body):
     text = re.sub(r"^```.*?^```", "", body or "", flags=re.M | re.S)
     # The scope of an issue can stand in a quote block ("> - [ ] item"). Its boxes count too.
     found = re.findall(r"^[\s>]*[-*] \[([ xX])\]", text, re.M)
-    return f"{found.count(' ')} of {len(found)}" if found else "none"
+    return f"{found.count(' ')} of {len(found)} not ticked" if found else "no boxes"
 
 
 def estimate_rows(path, issues):
@@ -409,7 +409,7 @@ def status(args):
     issues, notes = load_issues(args)
     pulls = Pulls(issues)
     groups = ((pulls.counted, ""), (pulls.shared, " (shared)"), (pulls.dropped, ""))
-    lines = [row("Issue", "State", "Open boxes", "Pull requests and CI"), "|---|---|---|---|"]
+    lines = [row("Issue", "State", "Boxes", "Pull requests and CI"), "|---|---|---|---|"]
     for number, issue in issues.items():
         parts = [
             f"#{pull['number']}{mark} {pull_state(pull)}, {checks(pull)}"
