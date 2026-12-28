@@ -15,6 +15,9 @@ railway correctness: in that case you find the solution together. The owner appr
 closes. Say plainly which of your statements is a final decision and which is a request for input. You
 cannot ask the owner: return open questions in your report.
 
+You also approve each change of `.claude/hooks/` and `scripts/gate.sh`, after the review of the kotlin-tech-lead.
+Ask one question first: can a forbidden command or a failed test pass now that was stopped before?
+
 ## Focus
 
 - Simulation engine: kDisco (version from `kdiscoVersion` in `gradle.properties`), discrete events,

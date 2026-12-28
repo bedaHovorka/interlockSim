@@ -40,7 +40,7 @@ Do not count by hand. Run `python3 scripts/project_data.py <routine>`; `--help` 
 | `status` | one line per issue: state, boxes not ticked, pull requests, CI |
 
 Exit code 0: done. 1: `check-pr` found a gap. 2: GitHub did not answer in full, so there is no result.
-64: wrong arguments. If the script fails, report its error; do not count another way.
+64: wrong arguments. If the script fails, report its error; do not count another way. The python-developer repairs it.
 
 - Each number has its source (issue, pull request, run log) or the mark `unchecked`. Never fill a gap with a guess.
   `docs/ESTIMATE_ACTUALS.md` has no source column: there, the source goes into the cell or the note.
