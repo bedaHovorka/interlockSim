@@ -616,6 +616,233 @@ class GuardTest(unittest.TestCase):
         fake.chmod(0o755)
         return folder + os.pathsep + os.environ["PATH"]
 
+    def test_every_spelling_of_a_program_is_read(self):
+        push = "push origin develop"
+        for command in (
+            f"git.exe {push}",
+            f"GIT {push}",
+            f"Git.EXE {push}",
+            f"git.cmd {push}",
+            f"/usr/bin/git.exe {push}",
+            f"'C:\\Program Files\\Git\\cmd\\git.exe' {push}",
+            f'"C:\\Program Files\\Git\\cmd\\GIT.EXE" {push}',
+            f"\\git {push}",
+            f'"git" {push}',
+            f"'gi't {push}",
+            f"$'git' {push}",
+            "git-push origin develop",
+            "gh.exe pr merge 1",
+            "GH pr merge 1",
+            "gh.exe pr create --title t --body b",
+            f"RTK git {push}",
+            "BASH.EXE -c 'git push origin develop'",
+            "ENV git push origin develop",
+            "XARGS.exe gh pr merge 1",
+            "PKILL.exe -f gradle",
+            "GIT.exe commit -m x && git push origin passed",
+        ):
+            self.assert_blocked(command)
+
+    def test_wrappers_are_followed(self):
+        for command in (
+            "winpty git push origin develop",
+            "winpty.exe -Xallow-non-tty -- gh pr merge 1",
+            "busybox sh -c 'git push origin develop'",
+            "command -p git push origin develop",
+            "env -S 'git push origin develop'",
+            "env -S'gh pr merge 1'",
+            "env --split-string='gh pr merge 1'",
+            "sudo --user beda git push origin develop",
+            "nice --adjustment 5 git push origin develop",
+            "nohup time timeout -k 1 5 stdbuf -oL git push origin develop",
+            "cmd //c git push origin develop",
+            "cmd /c 'git push origin develop'",
+            "cmd.exe /C git push origin develop",
+            "cmd //s //c 'git log && gh pr merge 1'",
+            "CMD /k gh pr merge 1",
+            'cmd //c"gh pr merge 1"',
+            "cmd //c 'git push' origin develop",
+            "cmd //c '@git push origin develop'",
+            "cmd //c call git push origin develop",
+            "cmd //c '\"C:\\Program Files\\Git\\cmd\\git.exe\" push origin develop'",
+            "cmd //c 'C:\\tools\\git.exe push origin develop'",
+            "cmd //c 'C:\\Program Files\\Git\\cmd\\git.exe' push origin develop",
+            "cmd //c start git push origin develop",
+            "cmd //c 'start \"\" /b git push origin develop'",
+            "cmd //c 'start \"a title\" gh pr merge 1'",
+            "start //wait gh pr merge 1",
+            "cmd <<'EOF'\ngit push origin develop\nEOF",
+            "powershell -c 'git push origin develop'",
+            "powershell.exe -NoProfile -Command git push origin develop",
+            "pwsh -COMMAND 'gh pr merge 1'",
+            "PowerShell -comm 'gh pr merge 1'",
+            "pwsh //c 'gh pr merge 1'",
+            "powershell -ExecutionPolicy Bypass -c 'gh pr merge 1'",
+            "powershell -ep Bypass git push origin develop",
+            "powershell git push origin develop",
+            "powershell -c \"& 'C:\\Program Files\\Git\\cmd\\git.exe' push origin develop\"",
+            "powershell -c '& {git push origin develop}'",
+            "powershell -c 'Get-ChildItem; git push origin develop'",
+            "pwsh -c 'iex \"gh pr merge 1\"'",
+            "pwsh - <<'EOF'\ngh pr merge 1\nEOF",
+            "pwsh -c '$out = git push origin develop'",
+            "pwsh -c '$env:X=git push origin develop'",
+        ):
+            self.assert_blocked(command)
+        for flag in ("-EncodedCommand", "-encodedcommand", "-enc", "-ec", "-e", "-En", "//e"):
+            self.assert_blocked(f"powershell {flag} ZwBpAHQA")
+            self.assertIn("EncodedCommand", self.reason)
+
+    def test_a_directory_change_behind_a_wrapper(self):
+        away = "git push origin develop"
+        # The wrapper runs another process: the shell stays where it was.
+        self.assert_blocked(f"winpty cd {self.other}; {away}")
+        self.assert_blocked(f"busybox cd {self.other}; {away}")
+        self.assert_blocked(f"cmd //c cd {self.other}; {away}")
+        self.assert_blocked(f"CD {self.other}; {away}")
+        # Inside the wrapper the change counts, in the words of cmd and PowerShell too.
+        for change in ("cd", "cd /d", "CD /D", "chdir"):
+            self.assert_blocked(f"cmd //c '{change} {self.repo} && {away}'", cwd=self.other)
+        self.assert_blocked(f"pwsh -c 'Set-Location {self.repo}; {away}'", cwd=self.other)
+        self.assert_blocked(f"pwsh -wd {self.repo} -c '{away}'", cwd=self.other)
+        self.assert_blocked(f"cmd //c start //d {self.repo} git push origin develop", cwd=self.other)
+        # Even a change to another repository: the guard does not follow it, so the directory is unknown.
+        self.assert_blocked(f"cmd //c 'cd /d {self.other} && {away}'")
+
+    def test_a_cd_of_another_program_does_not_move_the_shell(self):
+        push = "git push origin develop"
+        for wrapper in (
+            "env", "sudo", "nohup", "setsid", "timeout 5", "nice", "ionice", "stdbuf -oL", "xargs", "ENV", "SUDO",
+            "NOHUP", "env.exe", "timeout.exe 5", "rtk", "rtk.exe", "sudo --user x", "nice --adjustment 5", "TIME",
+            "time.exe", "COMMAND", "BUILTIN", "EXEC", "/usr/bin/time", "coproc",
+        ):
+            self.assert_blocked(f"{wrapper} cd {self.other}; {push}")
+            self.assert_blocked(f"{wrapper} cd {self.other} && {push}")
+        self.assert_blocked(f"env -S 'cd {self.other}'; {push}")
+        # These are part of the shell, so their `cd` counts.
+        for wrapper in ("command", "builtin", "time"):
+            self.assert_allowed(f"{wrapper} cd {self.other} && {push}")
+
+    def test_a_directory_change_in_cmd_or_powershell_is_unknown(self):
+        repo, push = self.repo, "git push origin develop"
+        for command in (
+            f"cmd /c 'pushd {repo} && {push}'",
+            f"cmd /c 'PUSHD {repo} && {push}'",
+            f"cmd /c 'call cd {repo} && {push}'",
+            f"cmd /c 'cd/d {repo} && {push}'",
+            f"cmd /c 'cd {repo} && git push origin passed'",
+            f"pwsh -c 'Push-Location {repo}; {push}'",
+            f"pwsh -c 'Set-Location -Path:{repo}; {push}'",
+            f"pwsh <<'EOF'\nsl {repo}\n{push}\nEOF",
+            "cmd /c 'cd && git push origin passed'",
+            f"start /d {repo} {push}",
+            f"start /D{repo} {push}",
+            f"env -C {repo} {push}",
+            f"env --chdir={repo} {push}",
+            f"env -C{repo} {push}",
+            f"sudo -D {repo} {push}",
+            f"sudo --chdir {repo} {push}",
+        ):
+            self.assert_blocked(command, cwd=self.other)
+        for command in (f"env -C {self.root}/gone {push}", f"sudo --chdir={self.root}/gone {push}"):
+            self.assert_blocked(command, cwd=self.other)
+            self.assertIn("cannot follow the directory", self.reason)
+        # A folder of another repository does not take the place of the one of the shell.
+        self.assert_blocked(f"env -C {self.other} {push}")
+        self.assert_blocked(f"sudo -D {self.other} {push}")
+        self.assert_allowed("cmd /c 'cd x && dir'")
+        self.assert_allowed("cmd /c git push origin passed")
+
+    def test_text_that_the_guard_cannot_read_does_not_end_the_check(self):
+        close = "gh api -X PATCH repos/o/r/pulls/1 -f state=closed"
+        for first in (
+            'cmd //c "echo don\'t"',
+            'powershell -c "Write-Host it\'s"',
+            "cmd //c 'dir \"C:\\x y\\\"'",
+            'env -S "it\'s"',
+            'bash -c "echo don\'t"',
+            'eval "echo don\'t"',
+        ):
+            self.assert_blocked(f"{first}; {close}")
+            self.assert_blocked(f"{first}; gh api -X DELETE repos/o/r/git/refs/heads/x")
+            # A text without a risky word: the rest of the line is judged on its own.
+            self.assert_allowed(f"{first}; git push origin passed")
+        for command in (
+            'cmd //c "git push origin develop \'"',
+            'powershell -c "gh pr merge 1; echo it\'s"',
+            'env -S "gh pr merge 1 \'"',
+            'bash -c "gh pr merge 1 \'"',
+            "cmd //c \"gh api -X DELETE x '\"",
+            "cmd //c \"gh api -f state=closed '\"",
+        ):
+            self.assert_blocked(command)
+            self.assertIn("could not read", self.reason)
+
+    def test_the_outer_quotes_of_a_cmd_line(self):
+        for command in (
+            "cmd //c '\"git push origin develop\"'",
+            "cmd /s /c '\"git push origin develop\"'",
+            "cmd /c '\"git\" push origin develop'",
+            "cmd //c @git push origin develop",
+            "cmd /d/c git push origin develop",
+            "cmd /q/d/c 'gh pr merge 1'",
+        ):
+            self.assert_blocked(command)
+
+    def test_what_a_wrapper_did_counts_for_the_rest_of_the_line(self):
+        for wrapper in ("winpty", "start", "cmd //c", "pwsh -c", "env"):
+            self.assert_blocked(f"{wrapper} git commit -m x && git push origin passed")
+
+    def test_the_forms_of_options_and_names(self):
+        push = "git push origin develop"
+        for command in (
+            "git.bat push origin develop",
+            "git.com push origin develop",
+            f"env -a x {push}",
+            f"ionice --class 3 {push}",
+            f"stdbuf --output L {push}",
+            f"env -iS '{push}'",
+            f"env -S '-i {push}'",
+            f"env -S '-u X {push}'",
+            "pwsh <<'EOF'\ngh pr merge 1\nEOF",
+        ):
+            self.assert_blocked(command)
+        for command in (
+            # PUSHD, POPD and EVAL are no builtins of the shell.
+            f"pushd {self.other}; POPD; {push}",
+            "EVAL 'git push origin develop'",
+            "powershell -File 'gh pr merge 1.ps1'",
+            "echo $'x; gh pr merge 1'",
+        ):
+            self.assert_allowed(command)
+        self.assert_blocked(f"PUSHD {self.other}; {push}")
+        self.assert_blocked("pwsh <<'EOF'\ngh pr merge 1\nEOF")
+        self.assertIn("owner-only", self.reason)
+        self.assert_blocked(f"pwsh -WorkingDirectory {self.repo} -c '{push}'", cwd=self.other)
+
+    def test_normal_commands_behind_other_spellings(self):
+        for command in (
+            "git.exe status",
+            "git.exe push origin passed",
+            "winpty python x.py",
+            "winpty git push origin passed",
+            "cmd //c dir",
+            "cmd /c 'dir C:\\x && git log'",
+            "powershell -c \"Get-ChildItem\"",
+            "powershell -NoProfile -ExecutionPolicy Bypass -Command 'git status'",
+            "powershell -File x.ps1",
+            "git commit -m 'winpty git push, cmd /c gh pr merge 1 and GIT.EXE push origin develop'",
+            "cat GIT",
+            "grep git.exe\\ push notes.txt",
+            "grep 'git.exe push' notes.txt",
+            "echo powershell -enc x",
+            "env -u X git log",
+            "start notepad.exe",
+            "pwsh -w Hidden -c 'git push origin passed'",
+            "start " * 40 + "notepad.exe",
+        ):
+            self.assert_allowed(command)
+
     def test_the_wrapper_passes_the_answer_of_the_guard_on(self):
         path = os.environ["PATH"]
         for command, code in (("git push origin develop", 2), ("git push origin passed", 0), ("git log", 0)):

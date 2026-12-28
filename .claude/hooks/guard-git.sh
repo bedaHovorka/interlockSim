@@ -5,7 +5,7 @@
 set -uo pipefail # not -e: the exit code of Python is read below
 
 # The same words as RISKY_WORDS in guard_git.py: the two lists belong together.
-RISKY_WORDS='push|merge|close|ready|create|new|sync|submit|link|pkill|killall'
+RISKY_WORDS='push|merge|close|ready|create|new|sync|submit|link|pkill|killall|closed|DELETE'
 
 # $(cat) would drop a NUL byte and glue the words around it. Each one becomes a space.
 input=""
