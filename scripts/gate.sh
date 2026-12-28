@@ -54,6 +54,7 @@ fi
 echo "gate: mode $mode, commit $sha"
 python3 .claude/hooks/guard_git_test.py
 python3 .claude/skills/retrospective/memory_check_test.py
+python3 scripts/project_data_test.py
 ./gradlew build detekt ktlintCheck test integrationTest
 
 if [[ "$mode" == full ]]; then

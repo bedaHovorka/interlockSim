@@ -1,6 +1,6 @@
 ---
 name: retrospective
-description: Use when an order, a goal or another planned piece of work in interlockSim ends - before the gate of its last pull request - to compare the plan with the real numbers, to turn a repeated miss into a rule, or to archive finished session memory notes
+description: Use when an order, a goal or another planned piece of work in interlockSim ends - before the last gate of its last pull request - to compare the plan with the real numbers, to turn a repeated miss into a rule, or to archive finished session memory notes
 ---
 
 # Retrospective
@@ -17,8 +17,8 @@ row of the whole order and does what comes after it.
 
 ## When
 
-Run steps 1 to 4 when the last pull request of the order is ready, **before its last gate**: a correction of the
-estimate row or a new rule then goes into that pull request. Step 5 waits until the last merge. What the reviewer
+Run steps 1 to 4 when the last pull request of the order is green and the row is written (`pr-handover`, step 9),
+**before the gate of that last commit**: a correction of the row or a new rule then goes into the same commit. Step 5 waits until the last merge. What the reviewer
 session finds later goes into the first pull request of the next work. The same holds when the work is already
 merged, or when an order has no pull request at all (Order 12 was only live runs).
 
@@ -34,13 +34,10 @@ below also means a single issue.
 
    ```bash
    gh issue view <order issue> --json body,comments
-   gh api repos/bedaHovorka/interlockSim/issues/<order issue>/sub_issues --jq '.[] | [.number, .state, .title] | @tsv'
-   gh pr list --state all --limit 200 --search '<leaf issue> in:body' \
-     --json number,title,createdAt,mergedAt,closingIssuesReferences
    ```
 
-   A pull request names its leaf issue, not the order. So search once for each leaf, and count only the pull requests
-   that close it (`closingIssuesReferences`): the search also finds texts that only mention the number.
+   Give the `project-assistant` the plan file, the full list of leaf issues (also those added later) and the run logs:
+   it fills in the table. You check the rows "Added" and "Cut or moved", because they need judgment.
 
    | Topic | Planned | Real | Source |
    |---|---|---|---|
@@ -57,8 +54,8 @@ below also means a single issue.
 
 2. **Check the row in `docs/ESTIMATE_ACTUALS.md`.** Step 9 of `pr-handover` writes it. Compare each value with your
    table and correct the row if it is wrong. The merge date of the last pull request is not known yet: the row says
-   so, and the first pull request of the next work fills it in. Look for older rows with an open date and fill them
-   in.
+   so, and the first pull request of the next work fills it in. The `project-assistant` also lists
+   older rows with an open value or merge date and what GitHub gives now: check each value and let it fill them in.
 
 3. **Name each miss and its cause.** A miss is a number outside the low-high range of its estimate (or off by more
    than 2x without a range), new scope after the approval, a serious defect that an earlier review step let
@@ -92,19 +89,21 @@ below also means a single issue.
 5. **Archive the finished notes (after the last merge).** The memory folder is
    `~/.claude/projects/-home-beda-work-interlockSim/memory/`, the archive is `memory-archive/` beside it. The memory
    folder stays flat; subfolders belong only in the archive. They are not
-   in git, so the backup is the only way back.
+   in git, so the backup is the only way back. The `project-assistant` does this step in two calls: items 1 to 3 (backup
+   and list, no note changes), and after the approval of item 4, items 5 to 7. You read the changed-text lines.
    1. `cp -aT` both folders to new folders: `~/.cache/<session-topic>/memory-before/` and
       `~/.cache/<session-topic>/archive-before/`. If one exists, take another name.
    2. Write the list: file, reason, and what holds the content now (skill with step, document, issue). A note can go
       when its work is merged or closed **and** nothing in it is open, or when a skill or document on `develop` holds
       its rule. Check the state on GitHub, not in the note. Look at the notes of this work first, then through
       `project_unmarked_index.md`.
-   3. If a note holds a detail that no skill or document has, copy the detail into a note that stays, first.
+   3. If a note holds a detail that no skill or document has, put the detail on the list, with the note that stays and takes it.
    4. Give the list to the `traffic-simulation-expert` (owner ruling in #1879). It checks for each note that
       nothing is open and that the named place holds the rule. Move only what it approves.
-   5. Move with `mv -n`, never delete and never change the meaning of a rule. Add one line per file to
+   5. Copy the approved details of item 3 first. Then move with `mv -n`, never delete and never change the meaning of a rule. Add one line per file to
       `memory-archive/INDEX.md`, in the table "Rules" (with what holds it now) or in the section "Project notes" (with
-      its description).
+      its description), as the last line of that table or section, not of the file. The backup of item 1 stays the
+      reference. If `diff -rq` shows that a note changed since then, make a new backup first and use it in item 7.
    6. Repair the links: a `[[name]]` or a file name of a moved note becomes `../memory-archive/<file>` (`grep -rn
       <file>`); a staying note that the moved note names becomes `../memory/<file>`. Take its line out of `MEMORY.md`
       or of `project_unmarked_index.md`. `MEMORY.md` stays under 6 KB.

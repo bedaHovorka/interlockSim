@@ -40,8 +40,7 @@ steps 2 to 4 and 6.
      JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew build detekt ktlintCheck test integrationTest
      ```
 
-3. **Run the gate after the last commit.** If this is the last PR of an order, or the only PR of its issue, first
-   do step 9: its commit must be in the gate. Then `scripts/gate.sh`; with `--row` only for a stack row that has a
+3. **Run the gate after the last commit:** `scripts/gate.sh`; with `--row` only for a stack row that has a
    child. This holds for docs and test PRs too, because the guard asks for a pass of the exact commit.
    - Run it in the background with the output in a log file. Read the `gate: PASS` line, not the exit code of
      a pipe.
@@ -62,8 +61,11 @@ steps 2 to 4 and 6.
 
 5. **Create the draft PR right after the first push, and link it, in this order.** GitHub makes the link only while the base is the default
    branch, and it locks the base as soon as the PR is in a stack.
-   1. `gh pr create --draft --base develop`, with one line `Closes #N` per issue in the body.
-   2. Wait 5 seconds. `gh pr view <N> --json closingIssuesReferences` must list every issue.
+   1. `gh pr create --draft --base develop --label <a,b> --milestone "<name>"`, with one line `Closes #N` per issue in
+      the body. The PR carries every label and the milestone of the issues that it closes (no milestone there: none here;
+      different ones: the milestone of the first `Closes` line that has one, and the PR text names the difference).
+   2. Wait 5 seconds, then let the `project-assistant` run `check-pr` with the issues that this PR must close. Fix each
+      gap before the base changes; labels and milestone with `gh pr edit <N> --add-label <a,b> --milestone "<name>"`.
    3. Only if the real base is another branch: `gh pr edit <N> --base <real base>`. The link stays.
    4. If the base is the branch of another open PR, the two form a stack:
       `gh stack link --base <base of the bottom row> <PR> <PR> ...`, bottom to top. To add to an existing stack:
@@ -114,14 +116,20 @@ steps 2 to 4 and 6.
      A red run without a test result is a missing
      result, not a pass.
 
-8. **Hand over.** The PR text says what changed, what was checked with its numbers, what is not done, the
+8. **Hand over.** First do step 9, if it applies to this PR. The PR text says what changed, what was checked with its numbers, what is not done, the
    `heavyTest` result (or "not run") if `CLAUDE.md` asks for it, and "needs a reviewer session before the merge". Role reviews inside the build session do not replace that session. Always
    run `git checkout --detach` in your worktree at the end, so that the reviewer session can take the branch. If
    one runs (`ListAgents`), send it the PR number and the head sha. After that, do not push to the PR. A later finding goes into a PR comment. The owner merges.
 
-9. **Write the real numbers (before the gate of step 3).** The last PR of an order, or the only PR of an issue with
-   a row in `docs/ESTIMATE_ACTUALS.md`, fills in that row. The merge date is not known yet: write the days
-   to the handover and say so.
+9. **Write the real numbers (after step 6 is green, before step 8).** This is for the last PR of an order, or the only PR
+   of an issue with a row in `docs/ESTIMATE_ACTUALS.md`. The `project-assistant` fills in the row up to the handover, and
+   the merge date stays open.
+   - Read the row, do steps 1 to 4 of `retrospective`, and commit both as the last commit of this PR. Then
+     steps 2 to 4 and 6 again: this commit needs its own gate, push, CI and Sonar analysis. It holds no fix for a red
+     CI or Sonar: that comes before it, in a commit of its own. If this commit turns red, a fix commit follows, and the
+     row changes only if a number in it is now wrong.
+   - In a stack, only the top row gets this commit, when all rows are green: then no other row has to move. If the rows
+     merge into a collecting PR, that PR gets it, after its rows are merged.
 
 ## Keep this skill current
 

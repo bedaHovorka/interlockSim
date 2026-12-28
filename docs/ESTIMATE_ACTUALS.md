@@ -7,25 +7,29 @@ here (skill `agent-design`), so a row that is missing or wrong makes the next es
 Units: pull requests (PRs), calendar days from the first PR to the last merge, and hours of LLM/GPU runs.
 An estimate has a low and a high value. Write "none" when no estimate existed; do not invent one later.
 
-Who writes: the session that plans adds the row with the estimate. The session that hands over the last
-pull request of the work fills in the real numbers.
+Who writes: the `project-assistant`, for the session that calls it and commits the change. It adds the row with the
+estimate when the plan is approved, and fills in the real numbers up to the handover when the last pull request is
+green (`pr-handover`, step 9). The first pull request of the next work adds the merge date, and the row of
+work that had no pull request (`agent-design`, step 9).
 
 ## Table
 
 | Work | Kind | Estimate: PRs | Estimate: days | Estimate: run h | Real: PRs | Real: days | Real: run h | Note |
 |---|---|---|---|---|---|---|---|---|
-| #1823 JDK 25, Kotlin 2.5.0, libraries | upgrade, deterministic | 10 steps | none | none | 19 | 3.4 (steps 2 to 10: about 1) | 1 smoke run | 4 unplanned PRs (#1850, #1856, #1871, #1873) |
+| #1823 JDK 25, Kotlin 2.5.0, libraries | upgrade, deterministic | 10 steps | none | none | 19 | 3.3 (steps 2 to 10: about 1) | 1 smoke run | 4 unplanned PRs (#1850, #1856, #1871, #1873) |
 | Goal 10 LLM dispatcher (#532) | new feature with LLM | none | 180 (6 months) | none | 1 parent PR #721 | 61 | not recorded | Pass bar of 8/10 not reached: best LLM cell 5/10 |
 | Goal 9B (#1434) | feature with LLM campaigns | 10 orders | 38 (to 2027-01-03) | exit campaign 72 | 86 PRs, 15 orders | 30 | exit campaign did not run | 5 replans; 50 items moved to Goal 9C; the code puts the exit campaign at about 300 h |
 | Goal 9B Order 8 | build order | not recorded | not recorded | not recorded | 33 (unchecked) | 6 | not recorded | One stack of 25 rows, 3 full rebases; the reason for the 8/8 limit |
 | Goal 10 SP2c dispatcher redesign (#822) | feature with LLM runs | none | 74 (Gantt chart in #822, 3 August to mid-October) | none | 23 (with SP2c in the title) | 25 | not recorded | Far faster than planned, but the pass bar of 8/10 was not reached |
-| Goal 9B Order 11 | build order | not recorded | not recorded | not recorded | 8 (unchecked) | 1 | not recorded | Fixes before the acceptance run |
+| Goal 9B Order 11 | build order | not recorded | not recorded | not recorded | 8 | 0.9 | 3.5 | Fixes before the acceptance run. PRs #1810 to #1814, #1817, #1818, #1820. Run hours from #1809; outside this sum: a stopped start of about 2 minutes and a GUI run without a recorded time |
 | Goal 9B Order 12 (#1445) | live run | none | not recorded | 14, slot of 20 reserved | 0 | 1 | 7.7 | 6 wired runs at a measured rate of 0.21, planned with 0.1; the acceptance failed (19 of 20) |
 | Goal 9B Order 13 (#1448) | live run | not recorded | not recorded | 15 | 1 (#1834) | 1 | 6.9 | One run of 5400 simulated seconds; measured rate 0.217, planned with 0.1 |
+| Goal 9B Order 15 (#1434) | documents close-out, no live run | 3 (one stack of 3 rows) | none | 0 | 2 (#1843, #1846), 3 with the not linked #1844 (unchecked) | 0.3 | 0 | Days: #1843 (2026-12-25 19:17Z) to the merge of #1846 (2026-12-26 03:23Z); the same with the not linked #1844. Planned PRs from the replan comment 8072653505 on #1434. Time box: first 2026-12-31, cut by the owner to 2026-12-26 22:00 before the first PR (comment 8073067108 on #1448) |
 | #986 CLAUDE.md split | documents | none | none | 0 | 1 | under 1 | 0 | +612 / -504 lines, 8 files |
 | #1874 Claude Code setup, part 1 | documents and hooks | 1 | 1 (0.5 to 1.5) | 0 | 1 (#1878) | 0.1 (opened and merged on 2026-12-27; 0.5 with the work before the PR) | 0 | Reference: #986. Not planned: four review rounds after the first push, mostly for the push guard |
 | #1877 Claude Code setup, part 2 | documents and local notes | 1 | 0.5 (0.5 to 1) | 0 | 1 (#1880) | 0.2 (merged 2026-12-28; 0.1 to the handover on 2026-12-27) | 0 | Reference: #1874 part 1. Two reviews and a dry run of the new skills found 11 serious gaps before the first push, the Copilot review 4 more after it |
-| #1876 Claude Code setup, part 3 | documents, hooks and one small code fix | 4 (stack of 3 and a collecting PR) | 1.5 (0.7 to 1.5, without the wait for merges) | 0 | 4 (#1884 and stack #1888: #1885, #1886, #1887) | 0.2 to the handover of #1884 on 2026-12-28 (merge date open; about the same with the work before the first PR) | 0 | Reference: #1874 and #1877. 5 to 12 gates planned, 11 run. The stack review took 2.4 hours: 10 Copilot threads, a fix in each row. Added after approval: a check of the setup on Windows (#1889), and a review fix of the pushed head with its own gate |
+| #1876 Claude Code setup, part 3 | documents, hooks and one small code fix | 4 (stack of 3 and a collecting PR) | 1.5 (0.7 to 1.5, without the wait for merges) | 0 | 4 (#1884 and stack #1888: #1885, #1886, #1887) | 0.2 (merged 2026-12-28 07:33Z; about the same with the work before the first PR) | 0 | Reference: #1874 and #1877. 5 to 12 gates planned, 11 run. The stack review took 2.4 hours: 10 Copilot threads, a fix in each row. Added after approval: a check of the setup on Windows (#1889), and a review fix of the pushed head with its own gate |
+| #1879 Claude Code setup, part 4 | documents and one Python script with tests | 1 | 0.2 (0.1 to 0.4) | 0 | 1 (#1893) | under 0.1 to the handover on 2026-12-28; merge date open | 0 | Reference: #1874, #1877 and #1876. The issue planned 0.5 (0.5 to 1). 3 gates planned (2 to 5), and about 3 hours (2 to 5) before the first PR. Real: 3 gates, the third one for the review fix; about 0.7 hours from the plan approval (09:31 CET) to the first PR. The first trial of the agent failed (7 pull requests of Goal 9B Order 11 instead of 8), the second passed |
 
 ## How to read it
 

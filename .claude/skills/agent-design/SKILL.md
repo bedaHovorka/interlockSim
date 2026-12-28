@@ -48,13 +48,15 @@ Do the steps in this order. Each arrow is a handover with a written result.
    time, or the timing is worthless. Record the raw numbers and the commands in the session
    ledger. A spike is thrown away.
 
-4. **Choice** - call the `agent-architect` again with the spike results. This second report must hold
+4. **Choice** - call the `agent-architect` again with the spike results and the table of the `project-assistant`
+   (similar past rows and measured rates, each with its source). This second report must hold
    the rest: the recommendation with its reasons, the ladder with a pass mark per level, the estimate,
    the stop conditions and the open questions. An option that failed its spike is out, also when it
    looked best on paper.
 
 5. **Blind second estimate** - start a fresh `general-purpose` agent on opus. Give it the list of ladder
-   steps and `docs/ESTIMATE_ACTUALS.md`. Do not give it the architect's numbers. It estimates PRs, days
+   steps, `docs/ESTIMATE_ACTUALS.md` and the same table of the `project-assistant`. Do not give it the architect's
+   numbers, and no run hours calculated from them. It estimates PRs, days
    and run hours alone. Compare the two estimates. If any number differs by more than 2x, the plan shows
    both and the owner rules.
 
@@ -72,7 +74,10 @@ Do the steps in this order. Each arrow is a handover with a written result.
    plan the next level in detail. If a level fails, stop and go back to step 2 with the evidence; do not
    raise the level and do not lower the bar on your own.
 
-9. **Close** - write the real PRs, days and run hours next to the estimate in `docs/ESTIMATE_ACTUALS.md`.
+9. **Close** - step 9 of `pr-handover` writes the real numbers. For work without a pull request (a live run), the
+   `project-assistant` collects them at its close from the comment on the run issue and reports them (its task 10);
+   it writes the finished row into the session ledger only after the caller has checked the numbers (its task 11).
+   The first pull request of the next work puts that row into `docs/ESTIMATE_ACTUALS.md`.
 
 ## Rules that past misses taught
 
@@ -94,8 +99,7 @@ Do the steps in this order. Each arrow is a handover with a written result.
 ## Keep this skill current
 
 The rules above come from the lessons table in `docs/RETROSPECTIVE_2026.md` (lessons 6 to 10 and 12) and
-from the Koog gap table there. After each ladder level and each campaign, write the real numbers into
-`docs/ESTIMATE_ACTUALS.md`. When a miss shows a second time, it becomes a rule in this file, with the
+from the Koog gap table there. The real numbers are written as step 9 says. When a miss shows a second time, it becomes a rule in this file, with the
 issue number as its evidence. When a new Koog or Ollama version removes a gap, retest it and take the
 rule out. Changes to this file are proposed by the agent-architect and go through a pull request.
 

@@ -150,8 +150,8 @@ It is for runs that exist. How to design a prompt, choose an option, set a bar o
    `latencyP50Ms` went from 264 to 2507 on the same profile. Then the request and the lost calls, with a capture run
    (below). Only then the model. The reasons are in `agent-design`, "Rules that past misses taught".
 
-9. **Write the numbers down** in a comment on the run issue of the order, and the hours into
-   `docs/ESTIMATE_ACTUALS.md`. Above the table: commit, jar sha256, model tag and digest (`ollama list`), profile and
+9. **Write the numbers down** in a comment on the run issue of the order, with the run hours. From there
+   they go into `docs/ESTIMATE_ACTUALS.md` as step 9 of `agent-design` says. Above the table: commit, jar sha256, model tag and digest (`ollama list`), profile and
    overrides, `num_ctx`, `historyN`, Koog and Ollama version, the grid, the checks before and after, each rerun, the
    path of the raw folder. `profileMatch` proves no model identity, because no shipped profile pins a hash.
 
