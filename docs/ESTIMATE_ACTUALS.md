@@ -26,6 +26,7 @@ pull request of the work fills in the real numbers.
 | #1874 Claude Code setup, part 1 | documents and hooks | 1 | 1 (0.5 to 1.5) | 0 | 1 (#1878) | 0.1 (opened and merged on 2026-12-27; 0.5 with the work before the PR) | 0 | Reference: #986. Not planned: four review rounds after the first push, mostly for the push guard |
 | #1877 Claude Code setup, part 2 | documents and local notes | 1 | 0.5 (0.5 to 1) | 0 | 1 (#1880) | 0.2 (merged 2026-12-28; 0.1 to the handover on 2026-12-27) | 0 | Reference: #1874 part 1. Two reviews and a dry run of the new skills found 11 serious gaps before the first push, the Copilot review 4 more after it |
 | #1876 Claude Code setup, part 3 | documents, hooks and one small code fix | 4 (stack of 3 and a collecting PR) | 1.5 (0.7 to 1.5, without the wait for merges) | 0 | 4 (#1884 and stack #1888: #1885, #1886, #1887) | 0.2 to the handover of #1884 on 2026-12-28 (merge date open; about the same with the work before the first PR) | 0 | Reference: #1874 and #1877. 5 to 12 gates planned, 11 run. The stack review took 2.4 hours: 10 Copilot threads, a fix in each row. Added after approval: a check of the setup on Windows (#1889), and a review fix of the pushed head with its own gate |
+| #1879 Claude Code setup, part 4 | documents and one Python script with tests | 1 | 0.2 (0.1 to 0.4) | 0 | open | open | open | Reference: #1874, #1877 and #1876. The issue planned 0.5 (0.5 to 1). 3 gates planned (2 to 5), and about 3 hours (2 to 5) before the first PR |
 
 ## How to read it
 
