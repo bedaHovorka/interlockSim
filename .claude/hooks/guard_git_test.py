@@ -687,9 +687,15 @@ class GuardTest(unittest.TestCase):
             "pwsh - <<'EOF'\ngh pr merge 1\nEOF",
             "pwsh -c '$out = git push origin develop'",
             "pwsh -c '$env:X=git push origin develop'",
+            "powershell -Command: git push origin develop",
+            "pwsh -c:git push origin develop",
+            "powershell -c: 'git push origin develop'",
+            "pwsh -Command:'git push origin develop'",
+            'powershell -File: "x; git push origin develop"',
+            "cmd //k <<'EOF'\ngit push origin develop\nEOF",
         ):
             self.assert_blocked(command)
-        for flag in ("-EncodedCommand", "-encodedcommand", "-enc", "-ec", "-e", "-En", "//e"):
+        for flag in ("-EncodedCommand", "-encodedcommand", "-enc", "-ec", "-e", "-En", "//e", "-EncodedCommand:", "-ec:"):
             self.assert_blocked(f"powershell {flag} ZwBpAHQA")
             self.assertIn("EncodedCommand", self.reason)
 
@@ -706,6 +712,9 @@ class GuardTest(unittest.TestCase):
         self.assert_blocked(f"pwsh -c 'Set-Location {self.repo}; {away}'", cwd=self.other)
         self.assert_blocked(f"pwsh -wd {self.repo} -c '{away}'", cwd=self.other)
         self.assert_blocked(f"cmd //c start //d {self.repo} git push origin develop", cwd=self.other)
+        # A folder of another repository does not take the place of the one of the shell.
+        self.assert_blocked(f"pwsh -wd {self.other} -c '{away}'")
+        self.assert_blocked(f"cmd //c start //D {self.other} git push origin develop")
         # Even a change to another repository: the guard does not follow it, so the directory is unknown.
         self.assert_blocked(f"cmd //c 'cd /d {self.other} && {away}'")
 
@@ -804,7 +813,6 @@ class GuardTest(unittest.TestCase):
             f"env -iS '{push}'",
             f"env -S '-i {push}'",
             f"env -S '-u X {push}'",
-            "pwsh <<'EOF'\ngh pr merge 1\nEOF",
         ):
             self.assert_blocked(command)
         for command in (
@@ -819,6 +827,26 @@ class GuardTest(unittest.TestCase):
         self.assert_blocked("pwsh <<'EOF'\ngh pr merge 1\nEOF")
         self.assertIn("owner-only", self.reason)
         self.assert_blocked(f"pwsh -WorkingDirectory {self.repo} -c '{push}'", cwd=self.other)
+
+    def test_the_stdin_body_of_a_wrapper_counts_for_the_rest_of_the_line(self):
+        # cmd reads its commands from stdin without /c and with a bare /k, pwsh without a switch. What the
+        # body does counts for the rest of the line.
+        for wrapper in ("cmd", "cmd //k", "pwsh"):
+            self.assert_blocked(f"{wrapper} <<'EOF'\ngit commit --allow-empty -m x\nEOF\ngit push origin passed")
+        self.assert_allowed("cmd <<'EOF'\ngit log -1\nEOF\ngit push origin passed")
+        self.assert_blocked("cmd <<'EOF'\ngit switch -c 4712\nEOF\ngh stack link 41 4712")
+        self.assert_blocked("cmd <<'EOF'\ngh stack link 7 42\nEOF\ngh stack push")
+        self.assertIn("changes the rows", self.reason)
+
+    def test_a_cd_of_eval_moves_the_rest_of_the_line(self):
+        # eval runs in this shell: after its cd the push is checked where the shell stands, like after a
+        # plain cd (a foreign checkout is not this repository's).
+        self.assert_allowed(f"eval 'cd {self.other}'; git push origin develop")
+        self.assert_allowed(f"eval 'cd {self.other}'; git push origin passed")
+        self.assert_blocked(f"eval 'cd {self.repo}/docs'; git push origin gone")
+        # A cd that the guard cannot resolve leaves the directory unknown, so a push cannot pass.
+        self.assert_blocked("eval 'cd gone-folder-here'; git push origin passed")
+        self.assertIn("cannot follow the directory", self.reason)
 
     def test_normal_commands_behind_other_spellings(self):
         for command in (
@@ -837,6 +865,7 @@ class GuardTest(unittest.TestCase):
             "grep 'git.exe push' notes.txt",
             "echo powershell -enc x",
             "env -u X git log",
+            "powershell -ExecutionPolicy:Bypass -c 'git log'",
             "start notepad.exe",
             "pwsh -w Hidden -c 'git push origin passed'",
             "start " * 40 + "notepad.exe",

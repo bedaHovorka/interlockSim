@@ -9,6 +9,10 @@ Purpose
     humans. Today it stops on the real tree, because it does not parse a @Timeout with a constant
     (a later issue).
 
+Exit codes
+    0 done. 1 the run refused. 2 wrong arguments (argparse). This script does not use 64, unlike
+    memory_check.py and project_data.py.
+
 Inputs
     --repo     the checkout whose @Timeout lines are read and, with --apply, rewritten. Kotlin test
                sources come from MODULES below (core jvmTest + commonTest, desktop-ui test,

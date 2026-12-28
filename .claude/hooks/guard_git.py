@@ -22,13 +22,16 @@ Blocked:
 Limits: the guard reads the command text. It follows `cd`, `git -C`, `rtk`, `sh -c`, `eval`, `$(...)`,
 subshells, `env -S`, `winpty`, `start`, `cmd /c`, `powershell -c` and `gh -R`, and it blocks a push whose
 directory or refspec it cannot read. After a `cd` or the like inside cmd or PowerShell the directory is
-unknown. It does not see:
+unknown. A folder of another repository that a wrapper option names (`env -C`, `sudo -D`, `start /D`,
+`-WorkingDirectory`) does not replace the folder of the shell: the line is checked where the shell stands.
+It does not see:
   - what a script file, an alias, a .bat or `-File` script holds, or text piped into a shell
   - a command behind `find -exec`, `su -c`, `ssh`, `wsl`, `flock`, `script -c`, `coproc`, `Start-Process`,
     `Invoke-Expression`, `if` or `for` of cmd, doas, taskset or git-bash, or more than three shells deep
   - a program name from a variable, a brace or glob pattern, `$"..."`, a `^` escape or a short name (GIT~1)
   - arguments that xargs adds, or an option with a value at the end of a bundle (`sudo -Eu x`)
   - a gh api payload that comes through a pipe or `<` from another file, or is copied from one
+  - the folder a `cd` inside `iex` moves to, and a command behind a title of `start` plus one more word
 A quoted or escaped `&&`, `;` or `|` of its own is read as an operator of Bash, not as a word for cmd.
 It does not run for the PowerShell tool on Windows, and it does not know if a row is the top of a stack (a
 `--row` pass is enough for it). It is a safety net for mistakes, not a security boundary. Branch protection
@@ -976,7 +979,14 @@ def check_program(words, line, bodies, depth):
             nested = line.child(bodies=[])
             check_inner(script, nested, depth + 1)
             line.take(nested)
-    elif (builtin == "eval" or name == "iex") and depth < 3:
+    elif builtin == "eval" and depth < 3:
+        # eval runs in this shell: a cd inside moves the directory that the rest of the line is checked in.
+        nested = line.child()
+        check_inner(" ".join(args), nested, depth + 1)
+        line.take(nested)
+        line.cwd = nested.cwd
+    elif name == "iex" and depth < 3:
+        # At the Bash level there is no iex program, so its cd is not followed (see the Limits).
         nested = line.child()
         check_inner(" ".join(args), nested, depth + 1)
         line.take(nested)
@@ -1031,7 +1041,10 @@ def check_start(args, line, bodies, depth):
         # /D sets the directory, as the next word or attached.
         folder = re.match(r"//?[Dd](.*)$", args[index])
         if folder:
-            nested.cwd = resolve(nested.cwd, folder[1] or " ".join(args[index + 1:index + 2]))
+            target = resolve(nested.cwd, folder[1] or " ".join(args[index + 1:index + 2]))
+            # A folder of another repository does not replace that of the shell: the guard would check less.
+            if target is None or same_repo(target):
+                nested.cwd = target
         index += 2 if folder and not folder[1] else 1
     # The first word can be the title of the new window, so the words after it are read as a command too.
     for start in (index, index + 1):
@@ -1040,7 +1053,7 @@ def check_start(args, line, bodies, depth):
 
 
 def check_cmd(args, line, bodies, depth):
-    """`cmd /c command`; Git Bash writes //c. Without /c or /k the shell reads its commands from stdin."""
+    """`cmd /c command`; Git Bash writes //c. Without /c, or a bare /k, cmd reads its commands from stdin."""
     words = None
     for index, arg in enumerate(args):
         # Switches can be written as one word: /d/c.
@@ -1048,36 +1061,50 @@ def check_cmd(args, line, bodies, depth):
         if switch:
             words = ([switch[1]] if switch[1] else []) + args[index + 1:]
             break
-    for text in bodies if words is None else []:
-        check_foreign([text], line.child(), depth)
     if words:
         nested = line.child()
         check_foreign(words, nested, depth)
         line.take(nested)
+        return
+    nested = line.child()
+    for text in bodies:
+        check_foreign([text], nested, depth)
+    line.take(nested)
 
 
 def check_powershell(args, line, bodies, depth):
-    """`powershell -Command command`, also with a shorter switch, or with the command as the first word."""
+    """`powershell -Command command`, also with a shorter switch, a colon form, or with the command as the
+    first word. PowerShell 5.1 rejects a colon switch and runs the words after it as script text, so a
+    colon form of -File is read like -Command."""
     nested = line.child()
     index = 0
+    attached_command = None
     while index < len(args):
-        switch = re.match(r"(?:--?|//?)([A-Za-z]+)$", args[index])
+        switch = re.match(r"(?:--?|//?)([A-Za-z]+)(?::(.*))?$", args[index], re.DOTALL)
         if not switch:
             break
         flag = switch[1].lower()
+        attached = switch.group(2)
         if flag == "ec" or "encodedcommand".startswith(flag):
             raise Block("the guard cannot read a PowerShell -EncodedCommand. Write the command out with -Command.")
         index += 1
-        if "command".startswith(flag):
+        if "command".startswith(flag) or attached is not None and "file".startswith(flag):
+            if attached:
+                attached_command = attached
             break
         if "file".startswith(flag):
             return
         if flag in ("ep", "wd") or any(option.startswith(flag) for option in PS_OPTIONS_WITH_VALUE):
             # -w alone is -WindowStyle.
-            if (flag == "wd" or flag.startswith("wo")) and index < len(args):
-                nested.cwd = resolve(nested.cwd, args[index])
-            index += 1
-    words = args[index:]
+            folder = attached if attached is not None else args[index] if index < len(args) else None
+            if (flag == "wd" or flag.startswith("wo")) and folder is not None:
+                target = resolve(nested.cwd, folder)
+                # A folder of another repository does not replace that of the shell: the guard would check less.
+                if target is None or same_repo(target):
+                    nested.cwd = target
+            if attached is None:
+                index += 1
+    words = args[index:] if attached_command is None else [attached_command, *args[index:]]
     if words in ([], ["-"]):
         for text in bodies:
             check_foreign([text], nested, depth)
