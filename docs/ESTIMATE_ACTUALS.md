@@ -7,8 +7,10 @@ here (skill `agent-design`), so a row that is missing or wrong makes the next es
 Units: pull requests (PRs), calendar days from the first PR to the last merge, and hours of LLM/GPU runs.
 An estimate has a low and a high value. Write "none" when no estimate existed; do not invent one later.
 
-Who writes: the session that plans adds the row with the estimate. The session that hands over the last
-pull request of the work fills in the real numbers.
+Who writes: the `project-assistant`, for the session that calls it and commits the change. It adds the row with the
+estimate when the plan is approved, and fills in the real numbers up to the handover when the last pull request is
+green (`pr-handover`, step 9). The first pull request of the next work adds the merge date, and the row of
+work that had no pull request (`agent-design`, step 9).
 
 ## Table
 

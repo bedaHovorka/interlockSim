@@ -1,6 +1,6 @@
 # TEAM.md
 
-The seven roles of interlockSim are real Claude Code subagents. Each one lives in
+The eight roles of interlockSim are real Claude Code subagents. Each one lives in
 `.claude/agents/<name>.md` with its own instructions, tools and model. Call a role with the Agent tool
 (`subagent_type: <name>`) and give it the goal, the files and what you already ruled out. A role cannot ask
 the owner, so its report ends with its open questions.
@@ -14,6 +14,7 @@ the owner, so its report ends with its open questions.
 | `kotlin-junior-dev` | Nothing (proposes) | A clear, bounded task: small feature, bug fix, tests, lint fixes, a time-boxed spike | Code, reviewed by the tech lead | sonnet |
 | `java-senior-dev` | Nothing (analysis only) | Regression against the Java baseline (git tag `java`); null-safety questions | Nothing | sonnet |
 | `qa-engineer` | Nothing (advises) | GUI change, test plan, regression check, UX and accessibility review | Test plans, scenarios, test data | sonnet |
+| `project-assistant` | Nothing (data only; the traffic-simulation-expert rules on its questions) | Past numbers and existing issues for a plan; issues of an approved plan; links, labels and real numbers of a PR; status table; memory list and move | `docs/ESTIMATE_ACTUALS.md`, session memory and ledgers; on GitHub only the issues that an approved plan lists | sonnet |
 
 `sim/` in this file and in the agent files is the package `cz.vutbr.fit.interlockSim.sim` of `:core`
 (`core/src/commonMain/kotlin/cz/vutbr/fit/interlockSim/sim/`) with its tests: engine, trains, interlocking,
@@ -25,7 +26,7 @@ block reservation, dispatchers, loop scenarios. `core/CLAUDE.md` has its stricte
   traffic-simulation-expert arbitrates. The railway-civil-engineer can veto on railway correctness; the
   two then find the solution together. Merge, close, and scope decisions belong to the owner.
 - **Instances per task.** One each: traffic-simulation-expert, kotlin-tech-lead, agent-architect,
-  railway-civil-engineer, java-senior-dev. Up to three qa-engineer. Any number of kotlin-junior-dev.
+  railway-civil-engineer, java-senior-dev, and project-assistant, because it writes shared files. Up to three qa-engineer. Any number of kotlin-junior-dev.
   Parallel work uses the sonnet roles, because the opus roles are for decisions and reviews.
 - **The agent-architect stays on opus.** Do not pass another model when you call it; a hook blocks that.
   The owner wants its designs to come from deep reasoning on a model that is strong at it.

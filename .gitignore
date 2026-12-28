@@ -96,3 +96,6 @@ desktop-ui/*.xml
 
 # JVM heap dumps (written by -XX:+HeapDumpOnOutOfMemoryError)
 *.hprof
+
+# Python
+__pycache__/

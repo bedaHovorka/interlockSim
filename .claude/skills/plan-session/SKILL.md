@@ -20,7 +20,8 @@ If the superpowers plugin is installed, this skill works together with `superpow
 
 1. **Look first.** Read the issue, the code it touches, `docs/ESTIMATE_ACTUALS.md` and the memory notes
    on the topic. Check existing issues before you invent a task. Never ask the owner what the repository
-   already answers.
+   already answers. Let the `project-assistant` collect the data: past rows of the same kind, real numbers of similar
+   work, and existing issues on the topic.
 
 2. **Ask the time box first.** "By when, and in how many PRs?" Everything else is sized against the answer.
 
@@ -71,6 +72,10 @@ Work alone. For an open question, the role agent that owns the topic rules; for 
 question, also ask `gemma4:latest` on the local Ollama for a second opinion. Record each ruling in
 `~/.cache/<session-topic>/` and in the PR text when it changes the design. Go back to the owner only for
 an owner-only action (merge, close, scope change, a new outward action that the plan did not name).
+
+Give the `project-assistant` the approved plan file: it creates and links the issues that the plan lists, and adds
+the estimate row in your worktree. For each new issue the plan gives title, text, labels, milestone and parent.
+You commit the row before the work starts.
 
 ## Keep this skill current
 
