@@ -23,7 +23,15 @@ import json, os, re, sys
 world = json.load(open(os.environ["FAKE_WORLD"], encoding="utf-8"))
 with open(os.environ["FAKE_WORLD"] + ".calls", "a", encoding="utf-8") as calls:
     calls.write(" ".join(sys.argv[1:3]) + "\\n")
-args = dict(a.split("=", 1) for a in sys.argv if re.match(r"^(query|number|after)=", a))
+args = dict(a.split("=", 1) for a in sys.argv if re.match(r"^(query|number|after|head|base)=", a))
+if "above:pullRequests" in args["query"]:
+    def part(field, name):
+        nodes = [{{"number": p["number"], "title": p["title"]}} for p in world["pullRequest"].values()
+                 if name and p[field] == name and p["state"] != "CLOSED"]
+        return {{"nodes": nodes, "pageInfo": {{"hasNextPage": False}}}}
+    print(json.dumps({{"data": {{"repository": {{
+        "above": part("baseRefName", args["head"]), "under": part("headRefName", args.get("base"))}}}}}}))
+    sys.exit(0)
 query, number, after = args["query"], args["number"], int(args.get("after") or 0)
 kind = "issue" if "issue(number" in query else "pullRequest"
 item = world[kind].get(number)
@@ -79,12 +87,12 @@ class ProjectDataTest(unittest.TestCase):
 
     def pull(self, number, closes=(), mentions=(), title=None, created="2026-12-23T00:00:00Z",
              merged="2026-12-24T00:00:00Z", state=None, draft=False, labels=("agent",),
-             milestone=None, ci=("SUCCESS", 5), repo=REPO):
+             milestone=None, ci=("SUCCESS", 5), repo=REPO, base="develop"):
         head = {"statusCheckRollup": {"state": ci[0], "contexts": {"totalCount": ci[1]}} if ci else None}
         pull = {
             "number": number, "title": title or f"Change {number}",
             "state": state or ("MERGED" if merged else "OPEN"), "isDraft": draft,
-            "createdAt": created, "mergedAt": merged, "baseRefName": "develop",
+            "createdAt": created, "mergedAt": merged, "baseRefName": base, "headRefName": f"branch-{number}",
             "labels": [{"name": name} for name in labels],
             "milestone": {"title": milestone} if milestone else None,
             "closingIssuesReferences": [ref(n) for n in closes],
@@ -246,6 +254,20 @@ class ProjectDataTest(unittest.TestCase):
         self.pull(10, closes=[1], created="2026-12-23T00:00:00Z", merged="2026-12-23T00:30:00Z")
         self.assertEqual("under 0.1", self.cell(self.run_script("order", 1).stdout, "Days, counted"))
 
+    def test_a_gap_in_the_stack_shows_that_an_issue_is_missing(self):
+        # Order 11 of Goal 9B: #1815 was added during the order, and the list did not hold it.
+        for n in (1, 2, 3):
+            self.issue(n)
+        self.pull(10, closes=[1])
+        self.pull(11, closes=[2], base="branch-10")
+        self.pull(12, closes=[3], base="branch-11")
+        for given, count, warned in (((1, 3), "2 (unchecked)", True), ((1,), "1 (unchecked)", True),
+                                     ((3,), "1 (unchecked)", True), ((1, 2, 3), "3", False)):
+            out = self.run_script("order", *given).stdout
+            self.assertEqual(count, self.cell(out, "Pull requests, counted"))
+            self.assertEqual(warned, "- #11 Change 11: closes #2" in out, given)
+            self.assertEqual(warned, "WARNING" in out)
+
     # GitHub does not answer, wrong arguments
 
     def test_unknown_issue_and_broken_answers_are_no_result(self):
@@ -272,7 +294,7 @@ class ProjectDataTest(unittest.TestCase):
 
     def test_only_reads(self):
         with self.assertRaises(project_data.NoAnswer):
-            project_data.ask("mutation{closeIssue(input:{})}", 1)
+            project_data.ask("mutation{closeIssue(input:{})}", "#1", number=1)
         self.issue(1)
         self.pull(10, closes=[1])
         self.run_script("order", 1)
@@ -348,6 +370,14 @@ class ProjectDataTest(unittest.TestCase):
         good = ["--cycles", "3", "--seconds-per-cycle", "2"]
         for args in (["--runs", "0", *good], ["--runs", "3:1", *good], ["--runs", "nan", *good], ["--runs", "2"],
                      ["--runs", "2", *good, "--rate", "1"], ["--runs", "2", *good, "--source", "speed=x"]):
+            self.assertEqual(64, self.run_script("run-hours", *args).returncode, args)
+
+    def test_run_hours_from_recorded_windows(self):
+        result = self.run_script("run-hours", "--windows", "12:05-12:36", "23:40-00:10", "--source", "windows=#1809")
+        self.assertEqual("1.0", self.cell(result.stdout, "Run hours"))
+        self.assertIn("sum of 61 min", result.stdout)
+        self.assertIn("unchecked", self.run_script("run-hours", "--windows", "12:05-12:36").stdout)
+        for args in (["--windows", "12:05"], ["--windows", "12:05-25:00"], ["--windows", "12:05-12:06", "--runs", "1"]):
             self.assertEqual(64, self.run_script("run-hours", *args).returncode, args)
 
     # status
