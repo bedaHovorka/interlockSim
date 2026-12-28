@@ -39,8 +39,8 @@ update the tests that assert on it. Do not bypass this with `@Suppress` or a com
   planned orders to 22, also after it had a limit per order, so a new order needs a cut elsewhere
   (docs/RETROSPECTIVE_2026.md).
 - **Every PR** is a draft, is linked to its issue, and gets a separate reviewer session before the owner
-  merges it. The session that hands over the last PR of an order writes the real numbers into
-  docs/ESTIMATE_ACTUALS.md.
+  merges it. The session that hands over the last PR of an order lets the
+  `project-assistant` write the real numbers into docs/ESTIMATE_ACTUALS.md (`pr-handover`, step 9).
 - **End of an order or goal:** the skill `retrospective`, before the last gate of the last PR.
 - **PR skills.** The session that builds uses `pr-handover` (rebase, gate, push, draft PR, link, CI and
   Sonar). The reviewer session uses `pr-review` for one PR and `stack-review` for a stack.

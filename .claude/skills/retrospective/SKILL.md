@@ -81,7 +81,7 @@ below also means a single issue.
    | Machine state, start, resume and reading of live runs | `dispatcher-run` | `agent-architect` proposes, `traffic-simulation-expert` approves |
    | Gate, push, links, CI, Sonar | `pr-handover` | owner, through the pull request |
    | Late review findings, threads | `pr-review`, `stack-review` | owner, through the pull request |
-   | What a role does | its file in `.claude/agents/` | `agent-architect` proposes, `traffic-simulation-expert` approves |
+   | What a role does; the rules for scripts (`python-developer`) | its file in `.claude/agents/` | `agent-architect` proposes, `traffic-simulation-expert` approves |
    | A rule for every session, a module fact | `CLAUDE.md`, the module guide | owner, through the pull request |
 
    `docs/RETROSPECTIVE_2026.md` is a closed record: do not edit it.

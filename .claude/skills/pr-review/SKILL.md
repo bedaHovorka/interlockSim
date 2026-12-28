@@ -47,11 +47,12 @@ two exceptions.
    | Changed | Agent |
    |---|---|
    | `sim/`, `context/navigation/`, event timing, physics, path discovery and reservation, kDisco use, a changed golden value or event hash | `traffic-simulation-expert` |
-   | Other Kotlin code, build scripts, CI files, hooks, settings, skills | `kotlin-tech-lead` |
+   | Other Kotlin code, build scripts, CI files, settings, skills | `kotlin-tech-lead` |
+   | Python and Bash scripts | `kotlin-tech-lead`; for `.claude/hooks/` and `scripts/gate.sh` then `traffic-simulation-expert` approves |
    | Layouts (XML), interlocking rules, dispatcher behaviour | `railway-civil-engineer` |
    | Prompts, tools, Koog, Ollama | `agent-architect` |
    | `TEAM.md`, agent files, skill `agent-design` | `agent-architect`, then `traffic-simulation-expert` approves |
-   | GUI | `qa-engineer` |
+   | GUI, or a new or changed Python or Bash script | `qa-engineer` |
    | Code that the Java version also had, null safety | `java-senior-dev` |
 
 3. **Read every open review thread.** An open thread is never too old to decide, also one that a push made
@@ -72,7 +73,8 @@ two exceptions.
 
 4. **Decide each finding in the code,** the ones of the agents and the ones in the threads. Use
    `superpowers:receiving-code-review`.
-   - Right: fix it, and add or change a test that fails without the fix.
+   - Right: fix it, and add or change a test that fails without the fix. For a Python or Bash script the
+     `python-developer` does both.
    - Wrong: say why, with the place in the code (symbol name) that shows it.
    - Right, but large or not part of this PR: search for an existing issue, else file one with labels, milestone
      and parent. If the existing issue has an open PR, write a comment and do not edit it. A small thing is fixed
@@ -90,8 +92,10 @@ two exceptions.
      Rules (Critical)").
 
 6. **Commit, gate, push, wait.** Put the fixes into a new commit; do not amend commits that were reviewed.
-   If the commit changes production code in `sim/` or `context/navigation/`, or how `:core` uses kDisco, give its
-   diff to the `traffic-simulation-expert` before the gate. The gate starts only after it approves. Then
+   If the commit changes production code in `sim/` or `context/navigation/`, or how `:core` uses kDisco, or
+   `.claude/hooks/` or `scripts/gate.sh`, give its diff to the `traffic-simulation-expert` before the gate; a
+   plain script fix goes to the `kotlin-tech-lead` first, and a hooks or `gate.sh` diff goes on to the expert
+   after the tech lead. The gate starts only after the approval. Then
    steps 2 to 4 and 6 of `pr-handover`: rebase, gate, push, CI, new Sonar analysis. If something is red now, it is
    yours to fix. No fix: no commit, no gate and no push. For a stack row, `stack-review` says which gate mode and which rebase to use.
 
