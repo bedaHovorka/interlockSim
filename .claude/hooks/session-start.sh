@@ -27,15 +27,16 @@ S1=$(fmt_subproject ":core" "$CORE_COUNT" "$CORE_LIST")
 S2=$(fmt_subproject ":desktop-ui" "$DUI_COUNT" "$DUI_LIST")
 S3=$(fmt_subproject ":fast-sim" "$FS_COUNT" "$FS_LIST")
 
+NL=$'\n'
 CONTEXT="## Session Context -- ${DATE}
 
 **Branch:** ${BRANCH}
 **Last 5 commits:**
-$(echo "$COMMITS" | sed 's/^/- /')
+- ${COMMITS//$NL/$NL- }
 
 **Recent changes by subproject (last 5 commits):**
 ${S1}
 ${S2}
 ${S3}"
 
-python3 -c "import json,sys; d=sys.stdin.read(); print(json.dumps({'hookSpecificOutput':{'hookEventName':'SessionStart','additionalContext':d}}))" <<< "$CONTEXT"
+python3 -c "import json,sys; sys.stdin.reconfigure(encoding='utf-8',errors='replace'); d=sys.stdin.read(); print(json.dumps({'hookSpecificOutput':{'hookEventName':'SessionStart','additionalContext':d}}))" <<< "$CONTEXT"

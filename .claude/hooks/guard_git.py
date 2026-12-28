@@ -17,6 +17,7 @@ Blocked:
     bytes (when the line creates the file itself first, the text of the line counts), and a relative
     payload after a `cd` that the guard cannot follow
   - pkill or killall on Gradle by pattern
+  - a call on stdin that the guard cannot read, when its text holds a word such as push or merge
 
 Limits: the guard reads the command text. It follows `cd`, `git -C`, `rtk`, `sh -c`, `$(...)`, subshells
 and `gh -R`, and it blocks a push whose directory or refspec it cannot read. It does not see a push inside
@@ -96,9 +97,23 @@ class Block(Exception):
     """The command must not run."""
 
 
+def native_path(path, platform=sys.platform):
+    """The path as this Python reads it. Git Bash writes C:/x also as /c/x, which Python on Windows does
+    not know. Elsewhere /c/x is a normal path."""
+    drive = re.match(r"^/([A-Za-z])(/.*)?$", path) if platform == "win32" else None
+    return f"{drive[1].upper()}:{drive[2] or '/'}" if drive else path
+
+
+def run_text(args, cwd, timeout):
+    """git and gh print UTF-8 on every system. A byte that is not UTF-8 is replaced, so it cannot crash."""
+    return subprocess.run(
+        args, check=False, cwd=cwd, capture_output=True, encoding="utf-8", errors="replace", timeout=timeout
+    )
+
+
 def git(args, cwd):
     try:
-        result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=10)
+        result = run_text(["git", *args], cwd, 10)
     except (OSError, subprocess.SubprocessError):
         return 1, ""
     return result.returncode, result.stdout.strip()
@@ -127,7 +142,7 @@ def resolve(base, path):
     """The directory after `cd path`, or None when the guard cannot know it (a variable, `cd -`)."""
     if base is None:
         return None
-    path = os.path.expandvars(os.path.expanduser(path))
+    path = native_path(os.path.expandvars(os.path.expanduser(path)))
     if "$" in path or "`" in path or path == "-":
         return None
     path = os.path.normpath(os.path.join(base, path))
@@ -544,7 +559,7 @@ def check_stack_push(line):
         )
     cwd = line.cwd
     try:
-        view = subprocess.run(["gh", "stack", "view", "--json"], cwd=cwd, capture_output=True, text=True, timeout=30)
+        view = run_text(["gh", "stack", "view", "--json"], cwd, 30)
         rows = json.loads(view.stdout)["branches"] if view.returncode == 0 else []
         readable = bool(rows)
         # gh does not push merged and queued rows. The trunk is not a row: gh never pushes it.
@@ -601,6 +616,7 @@ def read_payload(value, line):
     path = os.path.expandvars(os.path.expanduser(value[1:]))
     if path in ("-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"):
         return "\n".join(line.bodies) or line.raw
+    path = native_path(path)
     if line.cwd is None and not os.path.isabs(path):
         raise Block(
             "the guard cannot follow the directory of this payload file (a variable in `cd`, or `cd -`). "
@@ -637,8 +653,8 @@ def check_gh_api(args, line):
     # Split the attached forms: --field=key=value, --raw-field=key=value, -fkey=value, -Fkey=value.
     split = []
     for arg in args[args.index("api") + 1:]:
-        long_form = re.match(r"^(--field|--raw-field|--input|--method)=(.*)$", arg, re.S)
-        short_form = re.match(r"^(-[fF])(.+=.*)$", arg, re.S)
+        long_form = re.match(r"^(--field|--raw-field|--input|--method)=(.*)$", arg, re.DOTALL)
+        short_form = re.match(r"^(-[fF])(.+=.*)$", arg, re.DOTALL)
         split += list((long_form or short_form).groups()) if long_form or short_form else [arg]
     args = ["api", *split]
     index = 1
@@ -728,9 +744,8 @@ def check_gh(args, line):
         raise Block(f"'gh {' '.join(action)}' is owner-only. " + OWNER_ONLY)
     if action == ("pr", "ready") and "--undo" not in flags:
         raise Block("marking a pull request ready is owner-only. Pull requests stay drafts until the owner decides.")
-    if action in (("pr", "create"), ("pr", "new")):
-        if not switched_on(flags, "--draft"):
-            raise Block("every pull request starts as a draft. Add --draft.")
+    if action in (("pr", "create"), ("pr", "new")) and not switched_on(flags, "--draft"):
+        raise Block("every pull request starts as a draft. Add --draft.")
     if action == ("stack", "sync"):
         raise Block(
             "'gh stack sync' rebases and pushes in one step, so no row can pass the gate first. "
@@ -867,22 +882,39 @@ def check_command(command, line, depth=0):
             line.take(nested)
 
 
-def main():
-    try:
-        call = json.load(sys.stdin)
-    except ValueError:
-        return 0
-    command = (call.get("tool_input") or {}).get("command") or ""
+def read_call(raw):
+    """(command, cwd) of the tool call. ValueError or TypeError when it does not have the shape of a Bash call."""
+    call = json.loads(raw)
+    if not isinstance(call, dict):
+        raise TypeError("the call is no JSON object")
+    tool_input = call.get("tool_input", {})
+    if not isinstance(tool_input, dict):
+        raise TypeError("tool_input is no JSON object")
+    command = tool_input.get("command", "")
+    if not isinstance(command, str):
+        raise TypeError("the command is no text")
     cwd = call.get("cwd") or os.getcwd()
-    if not os.path.isdir(cwd):
-        cwd = project_dir()
+    return command, cwd if isinstance(cwd, str) else project_dir()
+
+
+def main():
+    # Claude Code writes and reads UTF-8; Python on Windows would take cp1252.
+    sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
+    raw = ""
+    command = None
     try:
+        raw = sys.stdin.read()
+        command, cwd = read_call(raw)
+        if not os.path.isdir(cwd):
+            cwd = project_dir()
         check_command(command, Line(cwd, [], command))
     except Block as block:
         print(f"Blocked by .claude/hooks/guard-git.sh: {block}", file=sys.stderr)
         return 2
     except Exception as error:  # noqa: BLE001 - a broken guard must not let a risky command through
-        if RISKY_WORDS.search(command):
+        # Without a command, look at the call as it came. A JSON line break would else glue to the next word.
+        if RISKY_WORDS.search(re.sub(r"\\[nrt]", " ", raw) if command is None else command):
             print(
                 f"Blocked by .claude/hooks/guard-git.sh: the guard could not read this command ({error}). "
                 "Run the git or gh step as a simple command of its own.",

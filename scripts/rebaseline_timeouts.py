@@ -166,7 +166,7 @@ class KClass:
     chain: list[str]  # simple names, outermost first
     supertypes: list[str]
     annotations: list[str]
-    parent: "KClass | None"
+    parent: KClass | None
     methods: dict[str, Method] = field(default_factory=dict)
     timeout: Annotation | None = None
     nested: bool = False
@@ -567,7 +567,7 @@ def match_candidates(methods: dict[str, Method], name: str) -> list[Method]:
         if m.kind in ("lifecycle", "plain"):
             continue
         if m.kind in ("param", "repeated"):
-            if m.name_pattern and re.match(m.name_pattern, name, re.S):
+            if m.name_pattern and re.match(m.name_pattern, name, re.DOTALL):
                 out.append(m)
             continue
         if m.kind in ("factory", "template"):
@@ -576,7 +576,7 @@ def match_candidates(methods: dict[str, Method], name: str) -> list[Method]:
         if m.display is not None:
             if m.display_is_regex:
                 rx = "^" + TEMPLATE_ESCAPED_RE.sub(".*", re.escape(m.display)) + "$"
-                if re.match(rx, name, re.S):
+                if re.match(rx, name, re.DOTALL):
                     out.append(m)
             elif m.display == name:
                 out.append(m)
@@ -605,7 +605,7 @@ def round_up_grid(seconds: float) -> int:
 def canonical_name(name: str) -> str:
     """Testcase name without the '[jvm]' target label KMP glues on when a class runs on several
     targets (the linuxX64Test XML situation of the gradle#33990 workaround, core/CLAUDE.md)."""
-    return name[: -len("[jvm]")] if name.endswith("[jvm]") else name
+    return name.removesuffix("[jvm]")
 
 
 @dataclass
@@ -785,7 +785,7 @@ def decide_row(a, index: Index, data: Samples, repo: Path, include_coupled: bool
             action, reason = "no-data", f"{len(samples)} samples"
     row = {
         "module": a.module,
-        "file": str(a.file.relative_to(repo)),
+        "file": a.file.relative_to(repo).as_posix(),
         "line": a.line_no,
         "scope": a.scope,
         "target": a.owner.split(".")[-1] + (f"#{a.method}" if a.method else ""),
@@ -856,8 +856,12 @@ def main() -> int:
     ap.add_argument("--include-coupled", action="store_true", help="also re-baseline BUDGET_COUPLED annotations")
     ap.add_argument("--include-ollama", action="store_true", help=f'also re-baseline @Tag("{OLLAMA_TAG}") scopes')
     args = ap.parse_args()
+    # Windows consoles use another encoding by default, and test names hold any character.
+    sys.stdout.reconfigure(encoding="utf-8")
 
     index = Index(args.repo)
+    if not index.annotations:
+        raise SystemExit(f"no @Timeout found in the test sources under --repo {args.repo}")
     sets, data = collect(index, args.timings, args.baseline_set)
     print(f"run sets: {', '.join(s.name for s in sets)}")
     print(f"annotations parsed: {len(index.annotations)}")
@@ -872,7 +876,7 @@ def main() -> int:
 
     args.out.mkdir(parents=True, exist_ok=True)
     fields = [k for k in rows[0] if not k.startswith("_")]
-    with open(args.out / "rebaseline.csv", "w", newline="") as fh:
+    with open(args.out / "rebaseline.csv", "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=fields)
         w.writeheader()
         for r in rows:
@@ -907,7 +911,8 @@ def main() -> int:
             if r["action"] == "lower":
                 by_file[r["_ann"].file].append(r)
         for f, rs in by_file.items():
-            lines = f.read_text(encoding="utf-8").split("\n")
+            # newline="" both ways: the file keeps its line ends, also on Windows
+            lines = f.read_text(encoding="utf-8", newline="").split("\n")
             for r in rs:
                 a = r["_ann"]
                 idx = a.line_no - 1
@@ -916,7 +921,7 @@ def main() -> int:
                 if new == old:
                     raise SystemExit(f"rewrite did nothing at {f}:{a.line_no}")
                 lines[idx] = new
-            f.write_text("\n".join(lines), encoding="utf-8")
+            f.write_text("\n".join(lines), encoding="utf-8", newline="")
         print(f"\napplied {sum(len(v) for v in by_file.values())} rewrites in {len(by_file)} files")
     return 0
 

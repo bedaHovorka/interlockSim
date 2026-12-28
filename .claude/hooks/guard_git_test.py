@@ -7,24 +7,64 @@ Each case feeds one Bash tool call to the guard in a throwaway git repository an
 
 import json
 import os
+import posixpath
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.dont_write_bytecode = True
+import guard_git
 
 GUARD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "guard_git.py")
 
+# A stand-in for gh: `gh stack view --json` prints the file that a test wrote with stack().
+FAKE_GH = """\
+import sys
+from pathlib import Path
+
+if sys.argv[1:] != ["stack", "view", "--json"]:
+    sys.exit(f"fake gh: unexpected {sys.argv[1:]}")
+sys.stdout.buffer.write(Path(__file__).with_name("view.json").read_bytes())
+"""
+
+# Runs the guard with the stand-in in place of gh. A `#!` file named gh does not start from Python on
+# Windows, and a real gh must never be called.
+RUNNER = """\
+import runpy
+import subprocess
+import sys
+
+guard, fake = sys.argv[1:]
+real_run = subprocess.run
+
+
+def run(args, **options):
+    if args[0] == "gh":
+        args = [sys.executable, fake, *args[1:]]
+    return real_run(args, **options)
+
+
+subprocess.run = run
+runpy.run_path(guard, run_name="__main__")
+"""
+
 
 def sh(args, cwd):
-    subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True)
+    return subprocess.run(args, cwd=cwd, check=True, capture_output=True, encoding="utf-8").stdout.strip()
 
 
 class GuardTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
-        cls.repo = os.path.join(cls.tmp.name, "repo")
-        cls.other = os.path.join(cls.tmp.name, "other")
+        # Forward slashes in every path of a command (posixpath.join): Bash eats a backslash, and Python
+        # on Windows reads both.
+        cls.root = Path(cls.tmp.name).as_posix()
+        cls.repo = posixpath.join(cls.root, "repo")
+        cls.other = posixpath.join(cls.root, "other")
         for path in (cls.repo, cls.other):
             os.makedirs(path)
             sh(["git", "init", "-q", "-b", "develop"], path)
@@ -34,44 +74,46 @@ class GuardTest(unittest.TestCase):
         sh(["git", "branch", "passed"], cls.repo)
         sh(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "more"], cls.repo)
         sh(["git", "tag", "v1"], cls.repo)
-        passed = subprocess.run(
-            ["git", "rev-parse", "passed"], cwd=cls.repo, check=True, capture_output=True, text=True
-        ).stdout.strip()
+        passed = sh(["git", "rev-parse", "passed"], cls.repo)
         stamps = os.path.join(cls.repo, ".git", "gate-stamps")
         os.makedirs(stamps)
         with open(os.path.join(stamps, passed), "w", encoding="utf-8") as handle:
             handle.write("mode=full\n")
-        cls.query = os.path.join(cls.repo, "close.graphql")
+        cls.query = posixpath.join(cls.repo, "close.graphql")
         with open(cls.query, "w", encoding="utf-8") as handle:
             handle.write("mutation { closeIssue(input: {issueId: \"x\"}) { issue { id } } }\n")
-        # A stand-in for gh: `gh stack view --json` prints the file that a test wrote with stack().
-        cls.bin = os.path.join(cls.tmp.name, "bin")
-        os.makedirs(cls.bin)
-        cls.view = os.path.join(cls.tmp.name, "view.json")
-        gh = os.path.join(cls.bin, "gh")
-        with open(gh, "w", encoding="utf-8") as handle:
-            handle.write(f'#!/bin/sh\nexec cat "{cls.view}"\n')
-        os.chmod(gh, 0o755)
+        tools = Path(cls.tmp.name, "tools")
+        tools.mkdir()
+        cls.view = tools / "view.json"
+        cls.fake_gh = tools / "fake_gh.py"
+        cls.fake_gh.write_text(FAKE_GH, encoding="utf-8")
+        cls.runner = tools / "runner.py"
+        cls.runner.write_text(RUNNER, encoding="utf-8")
 
     @classmethod
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def code(self, command, cwd=None):
-        call = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd or self.repo}
-        path = self.bin + os.pathsep + os.environ.get("PATH", "")
-        env = dict(os.environ, CLAUDE_PROJECT_DIR=self.repo, PATH=path)
+    def code_of_input(self, raw, **variables):
+        """The exit code of the guard for these bytes on stdin."""
+        env = dict(os.environ, CLAUDE_PROJECT_DIR=self.repo, **variables)
         result = subprocess.run(
-            [sys.executable, GUARD], input=json.dumps(call), capture_output=True, text=True, env=env
+            [sys.executable, self.runner, GUARD, self.fake_gh], check=False, input=raw, capture_output=True, env=env
         )
+        self.reason = result.stderr.decode("utf-8", errors="replace")
+        self.assertNotIn("Traceback", self.reason)
         if result.returncode == 2:
-            self.assertIn("Blocked by", result.stderr)
-        self.reason = result.stderr
+            self.assertIn("Blocked by", self.reason)
         return result.returncode
 
+    def code(self, command, cwd=None, **variables):
+        call = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd or self.repo}
+        # As Claude Code sends it: UTF-8, not \u escapes.
+        return self.code_of_input(json.dumps(call, ensure_ascii=False).encode("utf-8"), **variables)
+
     def stack(self, view):
-        with open(self.view, "w", encoding="utf-8") as handle:
-            handle.write(view if isinstance(view, str) else json.dumps(view))
+        text = view if isinstance(view, str) else json.dumps(view, ensure_ascii=False)
+        self.view.write_text(text, encoding="utf-8")
 
     def assert_blocked(self, command, cwd=None):
         self.assertEqual(2, self.code(command, cwd), command)
@@ -266,7 +308,7 @@ class GuardTest(unittest.TestCase):
     def test_copilot_review_cases(self):
         self.assert_blocked("git push --repo=origin passed:develop")
         self.assert_blocked("git push --repo origin passed")
-        payload = os.path.join(self.repo, "close.json")
+        payload = posixpath.join(self.repo, "close.json")
         with open(payload, "w", encoding="utf-8") as handle:
             handle.write('{"state": "closed"}')
         self.assert_blocked(f"gh api -X PATCH repos/o/r/issues/1 --input={payload}")
@@ -275,7 +317,7 @@ class GuardTest(unittest.TestCase):
         self.assert_blocked(f"(cd {self.other} && printf done); git push origin develop")
 
     def test_a_payload_file_that_cannot_be_read(self):
-        missing = os.path.join(self.tmp.name, "missing.json")
+        missing = posixpath.join(self.root, "missing.json")
         self.assert_blocked(f"gh api repos/o/r/issues/1 -X PATCH --input={missing}")
         self.assert_blocked(f"gh api repos/o/r/issues/1 -X PATCH --input {missing}")
         self.assert_blocked(f"gh api graphql -F query=@{missing}")
@@ -295,7 +337,7 @@ class GuardTest(unittest.TestCase):
         self.assert_blocked("gh api repos/o/r/issues/1 -X PATCH --input /proc/self/fd/0 <<'EOF'\n{\"state\": \"closed\"}\nEOF")
 
     def test_a_relative_payload_with_an_unfollowable_directory(self):
-        good = os.path.join(self.tmp.name, "good")
+        good = posixpath.join(self.root, "good")
         os.mkdir(good)
         with open(os.path.join(good, "payload.json"), "w", encoding="utf-8") as handle:
             handle.write('{"title": "x"}')
@@ -313,11 +355,11 @@ class GuardTest(unittest.TestCase):
     def test_a_payload_that_is_not_a_plain_file_or_too_big(self):
         if not hasattr(os, "mkfifo") or getattr(os, "geteuid", lambda: 1)() == 0:
             self.skipTest("needs a POSIX user who is not root")
-        fifo = os.path.join(self.tmp.name, "payload.fifo")
+        fifo = posixpath.join(self.root, "payload.fifo")
         os.mkfifo(fifo)
         # The stat comes before the open: the guard must not wait on a socket or a pipe.
         self.assert_blocked(f"gh api repos/o/r/issues/1 -X PATCH --input={fifo}")
-        no_access = os.path.join(self.tmp.name, "no-access.json")
+        no_access = posixpath.join(self.root, "no-access.json")
         with open(no_access, "w", encoding="utf-8") as handle:
             handle.write('{"title": "x"}')
         os.chmod(no_access, 0)
@@ -325,11 +367,11 @@ class GuardTest(unittest.TestCase):
             self.assert_blocked(f"gh api repos/o/r/issues/1 -X PATCH --input={no_access}")
         finally:
             os.chmod(no_access, 0o644)
-        big = os.path.join(self.tmp.name, "big.json")
+        big = posixpath.join(self.root, "big.json")
         with open(big, "w", encoding="utf-8") as handle:
             handle.write("x" * 1000001)
         self.assert_blocked(f"gh api repos/o/r/issues/1 -X PATCH --input={big}")
-        exact = os.path.join(self.tmp.name, "exact.json")
+        exact = posixpath.join(self.root, "exact.json")
         with open(exact, "w", encoding="utf-8") as handle:
             handle.write("x" * 1000000)
         self.assert_allowed(f"gh api repos/o/r/issues/1 -X PATCH --input={exact}")
@@ -445,6 +487,87 @@ class GuardTest(unittest.TestCase):
         for unknown in ("", "[]", "{}", {"branches": []}, {"branches": ["passed"]}, {"branches": [{"title": "x"}]}):
             self.stack(unknown)
             self.assert_blocked("gh stack push")
+
+    def test_a_git_bash_drive_path_is_a_windows_path_only_on_windows(self):
+        for path, windows in (("/c/x/y", "C:/x/y"), ("/C/x", "C:/x"), ("/d", "D:/"), ("/c/", "C:/")):
+            self.assertEqual(windows, guard_git.native_path(path, "win32"))
+            self.assertEqual(path, guard_git.native_path(path, "linux"))
+        for path in ("C:/x", "c/x", "/tmp/x", "/dev/stdin", "x/c/y", "//c/x"):
+            self.assertEqual(path, guard_git.native_path(path, "win32"))
+
+    def test_every_path_of_a_command_is_converted(self):
+        # Stands in for Windows on any system: the drive q is the temporary folder.
+        convert = guard_git.native_path
+
+        def native(path):
+            return convert(path, "win32").replace("Q:", self.root, 1)
+
+        def blocked(command, cwd=self.repo):
+            try:
+                guard_git.check_command(command, guard_git.Line(cwd, [], command))
+            except guard_git.Block:
+                return True
+            return False
+
+        Path(self.root, "title.json").write_text('{"title": "x"}', encoding="utf-8")
+        Path(self.root, "closed.json").write_text('{"state": "closed"}', encoding="utf-8")
+        patch = "gh api -X PATCH repos/o/r/issues/1"
+        with mock.patch.object(guard_git, "native_path", native), \
+                mock.patch.dict(os.environ, CLAUDE_PROJECT_DIR=self.repo):
+            self.assertFalse(blocked("cd /q/other && git push origin develop"))
+            self.assertFalse(blocked("pushd /q/other; git push origin develop"))
+            self.assertFalse(blocked("git -C /q/other push origin develop"))
+            self.assertFalse(blocked("git -C /q/repo push origin passed", cwd=self.other))
+            self.assertTrue(blocked("cd /q/repo && git push origin develop", cwd=self.other))
+            self.assertTrue(blocked("cd /q/missing && git push origin passed"))
+            self.assertFalse(blocked(f"{patch} --input /q/title.json"))
+            self.assertFalse(blocked(f"cd $NOWHERE && {patch} --input /q/title.json"))
+            self.assertTrue(blocked(f"{patch} --input /q/closed.json"))
+            self.assertTrue(blocked(f"{patch} --input /q/missing.json"))
+            self.assertTrue(blocked("gh api graphql -F query=@/q/repo/close.graphql"))
+
+    @unittest.skipUnless(sys.platform == "win32", "/c/x is a drive path only on Windows")
+    def test_git_bash_paths_on_windows(self):
+        drive, _, rest = self.other.partition(":")
+        for letter in (drive.lower(), drive.upper()):
+            self.assert_allowed(f"cd /{letter}{rest} && git push origin develop")
+            self.assert_allowed(f"git -C /{letter}{rest} push origin develop")
+
+    def test_the_call_and_the_output_of_programs_are_utf_8(self):
+        cp1252 = {"PYTHONIOENCODING": "cp1252"}
+        sh(["git", "branch", "větev", "passed"], self.repo)
+        try:
+            self.assertEqual(0, self.code("git push origin větev", **cp1252), self.reason)
+        finally:
+            sh(["git", "branch", "-D", "větev"], self.repo)
+        # A locale that cannot decode the answer of gh.
+        ascii_locale = {"LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}
+        rows = [{"name": "merged-č", "isMerged": True}, {"name": "passed"}]
+        self.stack({"branches": rows})
+        self.assertEqual(0, self.code("gh stack push", **ascii_locale), self.reason)
+        self.view.write_bytes(b'{"branches": [{"name": "\xff", "isMerged": true}, {"name": "passed"}]}')
+        self.assertEqual(0, self.code("gh stack push"), self.reason)
+
+    def test_a_call_that_is_not_readable(self):
+        forms = (
+            '["%s"]',
+            '"%s"',
+            "not JSON: %s",
+            '{"tool_input": "%s"}',
+            '{"tool_input": ["%s"]}',
+            '{"tool_input": null, "description": "%s"}',
+            '{"tool_input": {"command": ["%s"]}}',
+            '{"tool_input": {"command": null, "description": "%s"}}',
+            '{"tool_input": ["x\\n%s"]}',
+        )
+        for form in forms:
+            self.assertEqual(2, self.code_of_input((form % "git push").encode()), form)
+            self.assertEqual(0, self.code_of_input((form % "git log").encode()), form)
+        self.assertEqual(2, self.code_of_input(b"[" * 100000 + b"push"))
+        for empty in (b"", b"{}", b'{"tool_input": {}}'):
+            self.assertEqual(0, self.code_of_input(empty), empty)
+        call = {"tool_input": {"command": "git push origin develop"}, "cwd": ["x"]}
+        self.assertEqual(2, self.code_of_input(json.dumps(call).encode()))
 
 
 if __name__ == "__main__":

@@ -19,7 +19,7 @@ import math
 import re
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 OWNER, NAME = "bedaHovorka", "interlockSim"
@@ -40,7 +40,7 @@ LISTS = {
         "closedByPullRequestsReferences": ("includeClosedPrs:true", "number repository{nameWithOwner}"),
         "timelineItems": (
             "itemTypes:[CROSS_REFERENCED_EVENT]",
-            "... on CrossReferencedEvent{source{... on PullRequest{%s repository{nameWithOwner}}}}" % BRIEF,
+            "... on CrossReferencedEvent{source{... on PullRequest{" + BRIEF + " repository{nameWithOwner}}}}",
         ),
         "subIssues": ("", "number subIssuesSummary{total}"),
     },
@@ -60,7 +60,7 @@ def ask(query, what, **variables):
     for name, value in variables.items():
         command += ["-F" if isinstance(value, int) else "-f", f"{name}={value}"]
     try:
-        done = subprocess.run(command, capture_output=True, encoding="utf-8", timeout=60)
+        done = subprocess.run(command, check=False, capture_output=True, encoding="utf-8", timeout=60)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise NoAnswer(f"gh did not run: {error}") from error
     if done.returncode != 0:
@@ -155,7 +155,7 @@ def row(*cells):
 
 
 def time_of(text):
-    return datetime.fromisoformat(text.replace("Z", "+00:00"))
+    return datetime.fromisoformat(text)
 
 
 def short(text):
@@ -245,7 +245,7 @@ def span(pulls):
     opened = (short(first["createdAt"]), f"#{first['number']}")
     waiting = [number for number, pull in pulls.items() if not pull["mergedAt"]]
     if waiting:
-        end, merge = datetime.now(timezone.utc), ("open", f"not merged: {numbers_text(waiting)}")
+        end, merge = datetime.now(UTC), ("open", f"not merged: {numbers_text(waiting)}")
     else:
         last = max(pulls.values(), key=lambda pull: pull["mergedAt"])
         end, merge = time_of(last["mergedAt"]), (short(last["mergedAt"]), f"#{last['number']}")
@@ -278,7 +278,7 @@ def order(args):
     missing, collecting = pulls.missing_neighbours()
     opened, merge, days = span(pulls.counted)
     still_open = [issue for issue in issues.values() if issue["state"] == "OPEN"]
-    today = f"{datetime.now(timezone.utc):%Y-%m-%d}"
+    today = f"{datetime.now(UTC):%Y-%m-%d}"
     lines = [
         row("What", "Value", "Source"), "|---|---|---|",
         row("Issues in the list", str(len(issues)), numbers_text(issues)),
@@ -390,9 +390,9 @@ def checks(pull):
 
 
 def boxes(body):
-    text = re.sub(r"^```.*?^```", "", body or "", flags=re.M | re.S)
+    text = re.sub(r"^```.*?^```", "", body or "", flags=re.MULTILINE | re.DOTALL)
     # The scope of an issue can stand in a quote block ("> - [ ] item"). Its boxes count too.
-    found = re.findall(r"^[\s>]*[-*] \[([ xX])\]", text, re.M)
+    found = re.findall(r"^[\s>]*[-*] \[([ xX])\]", text, re.MULTILINE)
     return f"{found.count(' ')} of {len(found)} not ticked" if found else "no boxes"
 
 
@@ -431,7 +431,7 @@ def status(args):
         ]
         lines.append(row(f"#{number} {cell(issue['title'])}", issue["state"].lower(), boxes(issue["body"]),
                          "; ".join(parts) or "none"))
-    now = f"{datetime.now(timezone.utc):%Y-%m-%d %H:%M}Z"
+    now = f"{datetime.now(UTC):%Y-%m-%d %H:%M}Z"
     return [*lines, "", f"Source: GitHub, {now}.", *notes, "", *estimate_rows(args.estimates, issues)], 0
 
 
@@ -551,7 +551,7 @@ def main():
     except NoAnswer as error:
         print(f"No result: {error}", file=sys.stderr)
         return 2
-    except Exception as error:  # A crash must not end with 1: that code means "check-pr found a gap".
+    except Exception as error:  # noqa: BLE001 - a crash must not end with 1: that code means "check-pr found a gap".
         print(f"No result, the script failed: {type(error).__name__}: {error}", file=sys.stderr)
         return 2
     # Windows consoles use another encoding by default, and titles hold any character.

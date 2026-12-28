@@ -6,8 +6,8 @@ Usage: memory_check.py <memory folder> <backup folder made before the move>
 The archive is the folder `memory-archive` beside the memory folder. The memory folder stays flat.
 The archive may hold subfolders: the checks read it recursively and name its files by their path
 under the archive. Exit code 0: all checks
-pass. 1: a check found something. 64: wrong folders, nothing was checked. Notes with a changed text
-are named, but they are no error.
+pass. 1: a check found something. 2: no result, the check failed. 64: wrong folders, nothing was
+checked. Notes with a changed text are named, but they are no error.
 """
 
 import re
@@ -28,7 +28,7 @@ def slug(name):
 def slugs_of(path, text):
     """A note answers to its file name and to the `name:` of its frontmatter."""
     names = {slug(path.stem), slug(re.sub(r"^(project|feedback|reference|user)_", "", path.stem))}
-    match = re.search(r"^name:\s*(.+)$", text, re.M)
+    match = re.search(r"^name:\s*(.+)$", text, re.MULTILINE)
     if match:
         names.add(slug(match.group(1).strip("\"' ")))
     return names
@@ -117,7 +117,7 @@ def check(memory, backup):
         # An archived note links relative to its own folder, with the archive root as a second choice,
         # so a subfolder note may name a root file plainly. A saved copy of an old
         # MEMORY.md (its name starts with MEMORY) is history: its file links are not rewritten on a move.
-        f"memory-archive/{path.relative_to(archive)}: {link}"
+        f"memory-archive/{path.relative_to(archive).as_posix()}: {link}"
         for path, text in archive_notes.items()
         if not path.name.startswith("MEMORY")
         for link in FILE_LINK.findall("" if text is None else text)
@@ -138,7 +138,7 @@ def check(memory, backup):
             for name, link in sorted(link_slugs("" if text is None else text).items())
             if name not in home
         ) + sorted(
-            f"memory-archive/{path.relative_to(archive)}: [[{link}]]"
+            f"memory-archive/{path.relative_to(archive).as_posix()}: [[{link}]]"
             for path, text in archive_notes.items()
             if not path.name.startswith("MEMORY")
             for name, link in sorted(link_slugs("" if text is None else text).items())
@@ -149,12 +149,15 @@ def check(memory, backup):
             path.name for path in memory.iterdir() if path.is_file() and path.name not in found
         ),
         "archived without a line in INDEX.md": sorted(
-            f"memory-archive/{path.relative_to(archive)}"
+            f"memory-archive/{path.relative_to(archive).as_posix()}"
             for path in archive_files if path.name != "INDEX.md" and path.name not in index
         ),
         "unreadable (not UTF-8)": sorted(
-            [f"memory-archive/{path.relative_to(archive)}" for path, text in archive_notes.items() if text is None]
-            + [str(path.relative_to(memory)) for path, text in notes.items() if text is None]
+            [
+                f"memory-archive/{path.relative_to(archive).as_posix()}"
+                for path, text in archive_notes.items() if text is None
+            ]
+            + [path.relative_to(memory).as_posix() for path, text in notes.items() if text is None]
         ),
         "MEMORY.md too large": [f"{size} bytes, limit {LIMIT}"] if size > LIMIT else [],
     }
@@ -169,19 +172,19 @@ def changed(memory, backup, archive):
             continue
         for target in targets:
             if target.name == path.name and path.read_bytes() != target.read_bytes():
-                different.add(str(path.relative_to(backup)))
+                different.add(path.relative_to(backup).as_posix())
                 break
     return sorted(different)
 
 
-def main():
+def run():
     folders = [Path(arg).resolve() for arg in sys.argv[1:]]
     if len(folders) != 2 or folders[0] == folders[1]:
         print(__doc__, file=sys.stderr)
         return 64
     memory, backup = folders
     needed = [memory / "MEMORY.md", backup / "MEMORY.md", memory.parent / "memory-archive" / "INDEX.md"]
-    missing = [str(path) for path in needed if not path.is_file()]
+    missing = [path.as_posix() for path in needed if not path.is_file()]
     if missing:
         print(f"Not found: {', '.join(missing)}", file=sys.stderr)
         return 64
@@ -193,6 +196,17 @@ def main():
         for item in items:
             print(f"    {item}")
     return 1 if any(results.values()) else 0
+
+
+def main():
+    # Windows consoles use another encoding by default, and file names hold any character.
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8")
+    try:
+        return run()
+    except Exception as error:  # noqa: BLE001 - a crash must not end with 1: that code means "found something".
+        print(f"No result, the check failed: {type(error).__name__}: {error}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

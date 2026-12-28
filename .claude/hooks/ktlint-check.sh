@@ -6,14 +6,26 @@
 set -uo pipefail
 
 INPUT=$(cat)
-FILE_PATH=$(echo "$INPUT" | python3 -c \
-    "import json,sys; d=json.load(sys.stdin); print(d.get('tool_input',{}).get('file_path',''))" \
+FILE_PATH=$(echo "$INPUT" | python3 -c '
+import json, sys
+sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+sys.stdout.reconfigure(encoding="utf-8")
+print(json.load(sys.stdin).get("tool_input", {}).get("file_path", ""))' \
     2>/dev/null || echo "")
+# Python on Windows ends the line with \r\n, and Bash keeps the \r.
+FILE_PATH=${FILE_PATH%$'\r'}
 
 [[ "$FILE_PATH" == *.kt ]] || exit 0
 
-TOP=$(git -C "$(dirname "$FILE_PATH")" rev-parse --show-toplevel 2>/dev/null) || exit 0
-RELATIVE=${FILE_PATH#"$TOP"/}
+# Claude Code on Windows gives C:\a\B.kt, which dirname and basename cannot split.
+if command -v cygpath >/dev/null; then
+    FILE_PATH=$(cygpath -m "$FILE_PATH")
+fi
+
+DIRECTORY=$(dirname "$FILE_PATH")
+TOP=$(git -C "$DIRECTORY" rev-parse --show-toplevel 2>/dev/null) || exit 0
+# git names the folder below the top itself: the two paths need not be spelled alike.
+RELATIVE=$(git -C "$DIRECTORY" rev-parse --show-prefix)$(basename "$FILE_PATH")
 MODULE=${RELATIVE%%/*}
 
 case "$MODULE" in
