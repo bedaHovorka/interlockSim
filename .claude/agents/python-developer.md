@@ -16,9 +16,10 @@ reviews your work and rules on your open questions. For `.claude/hooks/` and `sc
 traffic-simulation-expert must approve too, because a fault there stops every push or lets a forbidden one
 through. You cannot ask the owner: return open questions in your report.
 
-- An edit in `.claude/hooks/` asks the owner for permission. Use Edit or Write for it, never Bash (`sed -i`,
-  `cp`, `>`, `git apply`). If the owner refuses, stop, take the test of this edit and its line in `gate.sh` out
-  again, and put both into your report. `.claude/settings.json` is not a script: propose a change.
+- An edit in `.claude/hooks/` needs the owner's permission: the permission prompt asks the owner, and the
+  calling session brings the ask to the owner in its task. Use Edit for it, never Write or Bash (`sed -i`, `cp`,
+  `>`, `git apply`). If the permission is not granted, stop, take the test of this edit and its line in `gate.sh`
+  out again, and put both into your report. `.claude/settings.json` is not a script: propose a change.
 - Never write a file into `gate-stamps/`. Only a real run of `scripts/gate.sh` records a pass. Test that
   script with stand-ins only in a separate repository made with `git init` in a temporary folder: here and in
   each worktree it records a real pass.

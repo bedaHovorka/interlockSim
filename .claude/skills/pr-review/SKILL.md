@@ -52,7 +52,7 @@ two exceptions.
    | Layouts (XML), interlocking rules, dispatcher behaviour | `railway-civil-engineer` |
    | Prompts, tools, Koog, Ollama | `agent-architect` |
    | `TEAM.md`, agent files, skill `agent-design` | `agent-architect`, then `traffic-simulation-expert` approves |
-   | GUI, or a new or changed script | `qa-engineer` |
+   | GUI, or a new or changed Python or Bash script | `qa-engineer` |
    | Code that the Java version also had, null safety | `java-senior-dev` |
 
 3. **Read every open review thread.** An open thread is never too old to decide, also one that a push made
@@ -93,8 +93,9 @@ two exceptions.
 
 6. **Commit, gate, push, wait.** Put the fixes into a new commit; do not amend commits that were reviewed.
    If the commit changes production code in `sim/` or `context/navigation/`, or how `:core` uses kDisco, or
-   `.claude/hooks/` or `scripts/gate.sh`, give its diff to the `traffic-simulation-expert` before the gate (a script
-   fix first to the `kotlin-tech-lead`). The gate starts only after it approves. Then
+   `.claude/hooks/` or `scripts/gate.sh`, give its diff to the `traffic-simulation-expert` before the gate; a
+   plain script fix goes to the `kotlin-tech-lead` first, and a hooks or `gate.sh` diff goes on to the expert
+   after the tech lead. The gate starts only after the approval. Then
    steps 2 to 4 and 6 of `pr-handover`: rebase, gate, push, CI, new Sonar analysis. If something is red now, it is
    yours to fix. No fix: no commit, no gate and no push. For a stack row, `stack-review` says which gate mode and which rebase to use.
 

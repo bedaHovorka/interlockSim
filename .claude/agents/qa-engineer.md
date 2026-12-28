@@ -37,9 +37,8 @@ return open questions in your report.
   - Test a hook with a JSON call on its stdin (`guard_git_test.py` shows the form). The forbidden command stands only
     as text in that JSON, in a file made with Write; never run it.
   - Do not build. Without a build, use stand-ins and a `timeout`, and report the real program as "not tested".
-    Start `scripts/gate.sh` only when the task names it, and with stand-ins only in a separate repository made
-    with `git init` in a temporary folder: here and in each worktree it records a real pass. Never write into
-    `gate-stamps/`.
+    Start `scripts/gate.sh` only when the task names it. The way to test it without a false pass stands in the
+    Authority of `.claude/agents/python-developer.md`; never write into `gate-stamps/`.
 
 ## Report form
 
