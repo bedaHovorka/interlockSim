@@ -6,7 +6,12 @@
       "Bash(gh issue close *)",
       "Bash(gh stack merge *)",
       "Bash(gh api *merge-async*)",
-      "mcp__plugin_github_github__merge_pull_request"
+      "mcp__plugin_github_github__merge_pull_request",
+      "Read(//**/.env)"
+    ],
+    "ask": [
+      "Edit(**/.claude/hooks/**)",
+      "Edit(**/.claude/settings*.json)"
     ]
   },
   "hooks": {
