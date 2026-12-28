@@ -283,7 +283,7 @@ non-null Modelfile hash, the recorded profile matches the bound one (`profileMat
 overridden (`profileOverrides` is empty; the keys of #1587).
 
 The values of the shipped ThinkingCap profile were provisional until the Order 10 acceptance test (ruling F2 of #1587;
-`dispatcher-agent/CLAUDE.md` lists what that test measures). Its accepted values (the accepted
+the comments of `dispatcher-model-profiles.properties` list what that test measures). Its accepted values (the accepted
 `expectedP95CycleLatencySeconds` and `numCtx`, R56; **to be measured**, nothing here fixes them) are the ones each
 campaign binds: the binding names them in its comment on #1448. The shipped values today, used below only as the
 arithmetic's example, are `expectedP95CycleLatencySeconds` 36, `minimumPacedSpeed` 0.1 and `numCtx` 16384.
@@ -325,7 +325,7 @@ Since #1636 `aiSweep` has a traffic-seed axis. Arbiter ruling of 2026-12-20 (wit
 shakedown run and the campaigns of Orders 13 and 14 run in the `aiSweep` mode of the frozen jar, with the `trafficSeed`
 axis, so a run that the timeout kills leaves a `RunEndCause.TIMEOUT_ABORT` record and the grid file is the harness line
 of the binding. The grid is written for the campaign, kept out of `docs/`, and its content goes into the binding
-(`dispatcher-agent/CLAUDE.md`, "Manual-only dispatcher sweep"). A direct `java -jar ... example ...` line is used only
+(skill `dispatcher-run`). A direct `java -jar ... example ...` line is used only
 for a single smoke run: a JVM killed by `timeout` persists nothing, and `replay <run.json>` is impossible for it.
 
 **Seed validation** (control arm, rule-based, no Ollama needed): one control grid on the candidates in the order of
@@ -537,7 +537,7 @@ time, and then both reviewers sign off ([section 2](#2-the-freeze-rule)).
 - Measurements: #1591 (peak control arm, 31 runs), the #1655 re-measure, #1643 (16-train level, 31 runs); the #992
   census comment of 2026-11-27.
 - #1587 (PR #1662): `DispatcherModelProfile`, `dispatcher-model-profiles.properties`, the Order 10 measurement list in
-  `dispatcher-agent/CLAUDE.md`.
+  the comments of that properties file.
 - `docs/PRAHA_PEAK_TIMETABLE.md` (sections 4 and 6), [SP10-praha-llm-dispatcher.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP10-praha-llm-dispatcher.md),
   `docs/INTERLOCKING_SCOPE_LIMITATIONS.md`, `docs/GOAL_9B_COMMAND_MODEL_ADR.md`.
 - Symbols: `DispatcherPacing`, `PacingSimulationController`, `ThrottlingSimulationController`, `RateThrottle`,

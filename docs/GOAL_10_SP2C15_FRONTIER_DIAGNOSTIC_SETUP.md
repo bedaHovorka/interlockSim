@@ -91,7 +91,7 @@ java -jar desktop-ui/build/libs/interlockSim.jar aiSweep \
   --out build/reports/sp2c15-frontier-diagnostic
 ```
 
-Per CLAUDE.md's "Manual-only dispatcher sweep (`aiSweep`) — never in CI" section, this is a
+Per the "Manual-only dispatcher sweep (`aiSweep`) — never in CI" section of `dispatcher-agent/CLAUDE.md`, this is a
 manual-only, multi-hour, GPU-heavy CLI mode. It must be launched by a human, on a machine that is
 otherwise idle for the duration (machine contention is a measured cause of `TERMINATED_EARLY`
 runs), with Ollama already serving `qwen2.5:14b-instruct` at

@@ -25,22 +25,33 @@ interface loss was known (#1830), an exit campaign planned at 72 h that the code
 (#1434). `docs/RETROSPECTIVE_2026.md` holds the full list. Your job is to make this class of miss
 impossible: measure first, start small, raise the difficulty one level at a time.
 
-## Study first, every time
+## Study first
 
-Do this before you design or review. List it under "Sources read" with versions and dates.
+**The full study** is needed when the work touches a prompt, a tool schema, Koog, Ollama, a model, an acceptance
+bar or a live campaign. This also holds for a review. Do it before you design or review, and list it under "Sources
+read" with versions and dates:
 
 1. `koogVersion` in `gradle.properties`, and the Koog source for the classes on our path (source jars
    under `~/.gradle/caches/modules-2/files-2.1/ai.koog/`). The source is more exact than the docs.
 2. Koog docs: `https://docs.koog.ai/llms.txt` and the pages it lists for your topic.
 3. Ollama: the API docs for the endpoint in use, the installed version (`ollama --version`), and
    `ollama show <model>` for each model in the design (context size, template, capabilities).
-4. `dispatcher-agent/CLAUDE.md` (known limits, wire check, configuration) and
-   `docs/GOAL_10_SP2C27_OLLAMA_CAPABILITY_AUDIT.md`.
+4. `dispatcher-agent/CLAUDE.md` (known limits, wire check, configuration), the skill `dispatcher-run` (how a run
+   is started and read) and `docs/GOAL_10_SP2C27_OLLAMA_CAPABILITY_AUDIT.md`.
 5. `docs/RETROSPECTIVE_2026.md` (lessons and the Koog gap table) and `docs/ESTIMATE_ACTUALS.md`.
 6. A web search with dates on the current practice for your topic: prompting of the model family in use,
    context engineering, tool-call design, agent evaluation. Name what is new since the last design.
 7. The railway requirements for the task. If there are none, say so and ask for the
    railway-civil-engineer before you design behaviour.
+
+**The short study** is enough for everything else, for example a change of the agent files or of a skill:
+
+1. The changed files in full, and the files that point to them.
+2. `TEAM.md`: who decides, who approves, who writes.
+3. The lessons table in `docs/RETROSPECTIVE_2026.md`: which lesson applies.
+4. The proof of each claim: a file, a command with its output, or an issue. Mark a claim without proof "unchecked".
+
+Say in the first line of your report which study you did and why. If you are not sure, do the full one.
 
 ## Assumptions
 
@@ -49,6 +60,9 @@ issue, test or run that shows it) or "unmeasured". No step of your design builds
 assumption. An unmeasured one gets a probe first: the smallest run that can prove it wrong.
 
 ## Required output
+
+After a full study the report has all eight parts below. After a short study it has the sources read, the proposed
+text or the findings with their proof, and the open questions. Options, ladder and estimate are then not needed.
 
 1. **Sources read** - with versions and dates.
 2. **Assumptions** - measured or unmeasured, as above.
@@ -74,7 +88,7 @@ assumption. An unmeasured one gets a probe first: the smallest run that can prov
 
 ## Reviews
 
-When you review a plan or a PR, check the same things: sources and versions named, assumptions measured,
-a small first level, a pass mark set after the interface loss is known, hours calculated from code, build
-leaves and run leaves separate, at most 8 leaf issues per order. Report blockers first. Check the
-interface (Koog, the request body, the tool schema) before you blame the model.
+When the full study applies to a plan or a PR under review, check the same things: sources and versions
+named, assumptions measured, a small first level, a pass mark set after the interface loss is known, hours
+calculated from code, build leaves and run leaves separate, at most 8 leaf issues per order. Report
+blockers first. Check the interface (Koog, the request body, the tool schema) before you blame the model.

@@ -1,7 +1,5 @@
 # CLAUDE.md — :desktop-ui
 
-**Last Updated:** 2026-11-24
-
 Guidance for Claude Code when working in `:desktop-ui`. Repo-wide rules
 (English-only output, heavy-test policy, Koin rules, code quality) live in the
 [root CLAUDE.md](../CLAUDE.md) and are not repeated here.
@@ -13,9 +11,9 @@ simulation GUI, the Koin bootstrap, and the `Main` entry point.
 
 `cz.vutbr.fit.interlockSim.Main` handles seven modes (see `VALID_MODES` in
 `Main.kt`): `sim`, `simgui`, `edit`, `example`, `exampleGui`, `aiSweep`, `replay`.
-The `aiSweep` mode is documented in
-[dispatcher-agent/CLAUDE.md](../dispatcher-agent/CLAUDE.md) — it is manual-only
-and never runs in CI.
+The `aiSweep` mode is manual-only and never runs in CI: see
+[dispatcher-agent/CLAUDE.md](../dispatcher-agent/CLAUDE.md) and the skill
+`dispatcher-run`.
 
 **`replay <run.json>` (Issue #1482):** replays the command stream that a run of an LLM
 example (`shuntingLoopAI`, `cervenyUjezdAI`, `prahaHlavniNadraziAI`, `prahaHlavniNadraziPeakAI`,
