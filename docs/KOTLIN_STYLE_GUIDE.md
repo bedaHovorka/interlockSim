@@ -1848,7 +1848,7 @@ Multi-stage Dockerfile: Builder stage (Temurin 25 JDK, compiles, creates the ube
 The `ollama-test`-tagged tests of `:dispatcher-agent` need a live Ollama; how it is started
 (native or the compose `ollama` profile), what `integrationTest` does when it is unreachable, and
 the CI behaviour are described in [dispatcher-agent/CLAUDE.md](../dispatcher-agent/CLAUDE.md)
-("Ollama Setup"). Pull the model once:
+("Build and Test", "Ollama Setup"). Pull the model once:
 
 ```bash
 ollama pull qwen2.5:7b-instruct                              # native

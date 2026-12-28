@@ -44,8 +44,8 @@ Do the steps in this order. Each arrow is a handover with a written result.
 3. **Spikes** (after the owner approved round 1) - run the spike of each option that survived on paper. The main session or a
    `kotlin-junior-dev` agent runs them, because the architect writes no files. A spike takes at most
    1 hour, uses a small fixture and the real model through Koog, and ends with the number that was named
-   in advance. Check the GPU and Ollama state first (`ollama ps`, `nvidia-smi`) and run no Gradle build at
-   the same time, or the timing is worthless. Record the raw numbers and the commands in the session
+   in advance. Do the machine checks of the skill `dispatcher-run` first and run no Gradle build at the same
+   time, or the timing is worthless. Record the raw numbers and the commands in the session
    ledger. A spike is thrown away.
 
 4. **Choice** - call the `agent-architect` again with the spike results. This second report must hold

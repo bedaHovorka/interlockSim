@@ -19,7 +19,7 @@ axes: example: ["shuntingLoop", "cervenyUjezd"]
 ```
 
 The other axes keep their defaults. Sum the railway outcomes over the 10 runs of an example. See
-[dispatcher-agent/CLAUDE.md](../dispatcher-agent/CLAUDE.md) for how to start `aiSweep`.
+the skill [dispatcher-run](../.claude/skills/dispatcher-run/SKILL.md) for how to start `aiSweep`.
 
 ## Columns
 
