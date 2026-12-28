@@ -382,7 +382,8 @@ class ProjectDataTest(unittest.TestCase):
     def test_run_hours_refuses_bad_values(self):
         good = ["--cycles", "3", "--seconds-per-cycle", "2"]
         for args in (["--runs", "0", *good], ["--runs", "3:1", *good], ["--runs", "nan", *good], ["--runs", "2"],
-                     ["--runs", "2", *good, "--rate", "1"], ["--runs", "2", *good, "--source", "speed=x"]):
+                     ["--runs", "2", *good, "--rate", "1"], ["--runs", "2", *good, "--source", "speed=x"],
+                     ["--runs", "2", *good, "--source", "cycles=a", "--source", "cycles=b"]):
             self.assertEqual(64, self.run_script("run-hours", *args).returncode, args)
 
     def test_run_hours_from_recorded_windows(self):
@@ -425,6 +426,21 @@ class ProjectDataTest(unittest.TestCase):
         self.assertIn("| #1 this | y |", result.stdout)
         self.assertNotIn("other", result.stdout)
         self.assertNotIn("Goal 3", result.stdout)
+
+    def test_status_shows_a_pull_that_only_names_the_issue_in_its_title(self):
+        self.issue(1)
+        self.pull(12, mentions=[1], title="#1: new baseline")
+        self.assertIn("#12 merged, title names this issue (unchecked)",
+                      self.run_script("status", 1).stdout)
+
+    def test_a_deleted_repository_does_not_end_the_run(self):
+        self.issue(1)
+        self.pull(10, closes=[1])
+        self.world["pullRequest"]["10"]["closingIssuesReferences"].append({"number": 90, "repository": None})
+        self.world["issue"]["1"]["timelineItems"][0]["source"] = None
+        result = self.run_script("order", 1)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("(deleted)#90", result.stdout)
 
     def test_a_pipe_in_a_title_does_not_break_the_table(self):
         self.issue(1)

@@ -19,14 +19,14 @@ memory changes. You cannot ask the owner: return open questions in your report.
 - **You do not commit or push.** The session that called you reads your change and commits it.
 - **GitHub:** you may read everything. You create, link and label only the issues that an approved plan
   lists. Anything else is a proposal in your report; the build session sets labels on a pull request.
-  Never merge, close, or mark a pull request ready.
+  Never merge, close, or mark a pull request ready, and never close an issue.
 
 ## Before you start
 
 You need the task, the absolute path of the worktree, the ledger folder and, for a count, the plan or a
 list of issues. If something is missing, return the question. Start each Bash call with `cd <worktree> &&`. Edit repository files only
 under that worktree: the main checkout belongs to the owner. In plan mode you only read. A task that only
-reads (1, 4, 9 and 10) needs no ledger, and without a worktree it runs in the main checkout.
+reads (1, 4, 6, 9 and 10) needs no ledger, and without a worktree it runs in the main checkout.
 
 ## Numbers
 
@@ -87,7 +87,8 @@ Exit code 0: done. 1: `check-pr` found a gap. 2: GitHub did not answer in full, 
 5. **Real numbers.** The pull request is open and green. Fill in the real columns of the row with `order`: the days from the
    first pull request to now, marked "to the handover", and "merge date open". The total with the not linked pull
    requests goes into the note. Never change an estimate column.
-6. **Plan against real.** Fill in the table of step 1 in `.claude/skills/retrospective/SKILL.md`. Also list older rows
+6. **Plan against real.** Fill in the table of step 1 in `.claude/skills/retrospective/SKILL.md`. Leave the rows
+   'Added after the plan was approved' and 'Cut or moved, and where to' to the caller. Also list older rows
    that still have an open value or an open merge date, with what GitHub gives now.
 7. **Memory, first call.** Read step 5 of the same skill. Make the backup, then write the list to
    `<ledger>/memory-list.md`: file, reason, what holds the content now, details to copy first. Change no note.

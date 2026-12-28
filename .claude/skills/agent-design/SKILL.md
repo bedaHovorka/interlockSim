@@ -75,8 +75,9 @@ Do the steps in this order. Each arrow is a handover with a written result.
    raise the level and do not lower the bar on your own.
 
 9. **Close** - step 9 of `pr-handover` writes the real numbers. For work without a pull request (a live run), the
-   `project-assistant` collects them at its close from the comment on the run issue and writes the finished row into
-   the session ledger. The first pull request of the next work puts that row into `docs/ESTIMATE_ACTUALS.md`.
+   `project-assistant` collects them at its close from the comment on the run issue and reports them (its task 10);
+   it writes the finished row into the session ledger only after the caller has checked the numbers (its task 11).
+   The first pull request of the next work puts that row into `docs/ESTIMATE_ACTUALS.md`.
 
 ## Rules that past misses taught
 

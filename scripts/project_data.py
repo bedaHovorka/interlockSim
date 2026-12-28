@@ -103,10 +103,10 @@ def load(kind, number):
         item[name] = nodes
     # A link can go to another repository (kDisco), where the same number is another issue.
     links = item["closedByPullRequestsReferences" if kind == "issue" else "closingIssuesReferences"]
-    item["links"] = {ref["number"] for ref in links if ref["repository"]["nameWithOwner"] == REPOSITORY}
+    item["links"] = {ref["number"] for ref in links if repo_name(ref) == REPOSITORY}
     item["foreign"] = sorted(
-        f"{ref['repository']['nameWithOwner']}#{ref['number']}" for ref in links
-        if ref["repository"]["nameWithOwner"] != REPOSITORY
+        f"{repo_name(ref) or '(deleted)'}#{ref['number']}" for ref in links
+        if repo_name(ref) != REPOSITORY
     )
     item["labels"] = [label["name"] for label in item["labels"]["nodes"]]
     return item
@@ -135,6 +135,11 @@ def numbers_text(numbers):
 
 def closes_text(pull):
     return ", ".join([numbers_text(pull["links"]), *pull["foreign"]])
+
+
+def repo_name(node):
+    """The repository of a link or a timeline source, or None when GitHub no longer has it."""
+    return (node.get("repository") or {}).get("nameWithOwner")
 
 
 def one_decimal(value):
@@ -185,7 +190,7 @@ class Pulls:
 
     def __init__(self, issues):
         self.counted, self.shared, self.unlinked, self.dropped = {}, {}, {}, {}
-        self.in_title, self.mentioned = set(), set()
+        self.in_title, self.mentioned = {}, set()
         linked = set().union(*(issue["links"] for issue in issues.values()))
         for number in sorted(linked):
             pull = load("pullRequest", number)
@@ -222,12 +227,12 @@ class Pulls:
 
     def add_mention(self, source, issues, linked):
         number = source.get("number")
-        if not number or number in linked or source["repository"]["nameWithOwner"] != REPOSITORY:
+        if not number or number in linked or repo_name(source) != REPOSITORY:
             return
         if source["state"] != "CLOSED" and named_in_brackets(source["title"], issues):
             self.unlinked[number] = source
         elif {int(found) for found in re.findall(r"#(\d+)", source["title"])} & set(issues):
-            self.in_title.add(number)
+            self.in_title[number] = source
         else:
             self.mentioned.add(number)
 
@@ -419,6 +424,11 @@ def status(args):
             f"#{pull['number']} {pull['state'].lower()}, not linked{UNCHECKED}"
             for pull in pulls.unlinked.values() if named_in_brackets(pull["title"], {number})
         ]
+        parts += [
+            f"#{pull['number']} {pull['state'].lower()}, title names this issue{UNCHECKED}"
+            for pull in pulls.in_title.values()
+            if number in {int(found) for found in re.findall(r"#(\d+)", pull["title"])}
+        ]
         lines.append(row(f"#{number} {cell(issue['title'])}", issue["state"].lower(), boxes(issue["body"]),
                          "; ".join(parts) or "none"))
     now = f"{datetime.now(timezone.utc):%Y-%m-%d %H:%M}Z"
@@ -430,6 +440,9 @@ def windows_hours(args):
         args.fail("--windows stands alone, with --source windows=...")
     if set(dict(args.source)) - {"windows"}:
         args.fail("--source names a value that is not given")
+    names = [name for name, _ in args.source]
+    if len(names) != len(set(names)):
+        args.fail("--source names a value twice")
     where = dict(args.source).get("windows")
     lines = [row("What", "Value", "Source"), "|---|---|---|"]
     lines += [row(text, f"{minutes} min", cell(where or "unchecked")) for text, minutes in args.windows]
@@ -455,6 +468,9 @@ def hours(args):
         formula = "runs x sim-seconds / rate / 3600"
     else:
         args.fail("give --cycles with --seconds-per-cycle, or --sim-seconds with --rate")
+    names = [name for name, _ in args.source]
+    if len(names) != len(set(names)):
+        args.fail("--source names a value twice")
     sources = dict(args.source)
     unknown = set(sources) - set(values)
     if unknown:
@@ -518,7 +534,7 @@ def arguments():
     routine.set_defaults(run=check_pr)
     routine = routines.add_parser("run-hours", description="Each value is one number or LOW:HIGH.")
     routine.add_argument("--runs", type=low_high)
-    routine.add_argument("--windows", type=window, nargs="+", help="recorded times of finished runs, HH:MM-HH:MM; each one is added, also when two overlap")
+    routine.add_argument("--windows", type=window, nargs="+", help="recorded times of runs (finished or failed), HH:MM-HH:MM; each one is added, also when two overlap")
     routine.add_argument("--cycles", type=low_high, help="cycles of one run")
     routine.add_argument("--seconds-per-cycle", type=low_high, help="measured")
     routine.add_argument("--sim-seconds", type=low_high, help="simulated seconds of one run")

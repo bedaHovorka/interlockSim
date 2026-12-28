@@ -41,7 +41,7 @@ update the tests that assert on it. Do not bypass this with `@Suppress` or a com
 - **Every PR** is a draft, is linked to its issue, and gets a separate reviewer session before the owner
   merges it. The session that hands over the last PR of an order writes the real numbers into
   docs/ESTIMATE_ACTUALS.md.
-- **End of an order or goal:** the skill `retrospective`, before the gate of the last PR.
+- **End of an order or goal:** the skill `retrospective`, before the last gate of the last PR.
 - **PR skills.** The session that builds uses `pr-handover` (rebase, gate, push, draft PR, link, CI and
   Sonar). The reviewer session uses `pr-review` for one PR and `stack-review` for a stack.
 - **Live LLM runs** follow the skill `dispatcher-run`. A run starts only if an approved plan names it with its

@@ -63,7 +63,7 @@ steps 2 to 4 and 6.
    branch, and it locks the base as soon as the PR is in a stack.
    1. `gh pr create --draft --base develop --label <a,b> --milestone "<name>"`, with one line `Closes #N` per issue in
       the body. The PR carries every label and the milestone of the issues that it closes (no milestone there: none here;
-      different ones: one of them, and the PR text names the difference).
+      different ones: the milestone of the first `Closes` line that has one, and the PR text names the difference).
    2. Wait 5 seconds, then let the `project-assistant` run `check-pr` with the issues that this PR must close. Fix each
       gap before the base changes; labels and milestone with `gh pr edit <N> --add-label <a,b> --milestone "<name>"`.
    3. Only if the real base is another branch: `gh pr edit <N> --base <real base>`. The link stays.
