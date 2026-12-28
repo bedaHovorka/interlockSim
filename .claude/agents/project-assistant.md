@@ -36,7 +36,7 @@ Do not count by hand. Run `python3 scripts/project_data.py <routine>`; `--help` 
 |---|---|
 | `order` | pull requests, first opened, last merge, days, open issues of a list of issues |
 | `check-pr` | links, draft state, labels and milestone of one pull request against the issues it must close |
-| `run-hours` | hours from given runs, cycles and measured rates |
+| `run-hours` | hours from recorded times (`--windows`), or from given runs, cycles and measured rates |
 | `status` | one line per issue: state, pull requests, CI, open boxes |
 
 Exit code 0: done. 1: `check-pr` found a gap. 2: GitHub did not answer in full, so there is no result.
@@ -46,10 +46,12 @@ Exit code 0: done. 1: `check-pr` found a gap. 2: GitHub did not answer in full, 
 - Pull requests that the script calls "shared" or "not linked" are not in the count. List them with the issues they
   name; the caller decides. In every count, also give the total with the not linked ones, as "(unchecked)".
 - Run hours are the recorded times when a local model worked for the task: wired runs, trial sets, first-reply screens,
-  smoke runs, also failed ones. Not a build, a gate, a test task, or a start that failed before the first model call.
+  smoke runs, GUI runs with a model, also failed ones, and also when a Gradle test task starts them (`modelAcceptance`).
+  Not a build, a gate with its integration tests, or a start that failed before the first model call.
   Take start and end from the result comments on the run issue, not from the claim of the slot: `run-hours --windows`.
   No run issue: look for the run JSON in the text and comments of the pull request; its `wallSeconds` / 3600 are the
-  hours. No live run: 0. A run without a time: name it and write "not recorded".
+  hours. No live run: 0. A run without a time: give the sum of the others and name
+  this run beside it as "not recorded". Only if no run has a time is the whole value "not recorded".
 - A search with `gh issue list` or `gh pr list` needs `--limit 200`. If it returns 200, say that it is cut off.
 
 ## The list of issues
@@ -59,10 +61,11 @@ Exit code 0: done. 1: `check-pr` found a gap. 2: GitHub did not answer in full, 
 2. Read all comments of the run issue and of the order's issue. Add what was added. Take out, and name, an issue that
    moved to other work before a pull request of this work closed it.
 3. Run `order`. A pull request under WARNING that was merged with the stack of this work belongs to it, also when the issue
-   names a later order, unless a plan or comment gives it to other work: add its issues and run again until no WARNING is
-   left. If one does not belong, say why and keep the mark `unchecked`.
+   names a later order: add its issues and run again until no WARNING is left. The exception: the plan or a result
+   comment of other work counts this pull request as its own. Then leave it out, name that source and keep the mark `unchecked`.
 4. Report the list with the source of each issue. If the plan is the only source, say so beside the count.
-   No WARNING is no proof that the list is complete: the script sees only the neighbours in a stack.
+   No WARNING is no proof that the list is complete: the script sees only the neighbours in a stack. Return each
+   "Not checked" line of the script too.
 
 ## Tasks
 
