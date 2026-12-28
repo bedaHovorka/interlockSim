@@ -496,6 +496,18 @@ class SweepProfileAndSeedAxesTest {
 		assertFailure {
 			driver(runner).run(grid(SweepAxes(temperature = listOf(0.5, 0.5))), outputRoot, mainClass)
 		}.isInstanceOf<SweepGridException>().messageContains("The axis temperature repeats the value 0.5")
+		assertFailure {
+			driver(runner, jsonPlanProfiles).run(
+				grid(SweepAxes(profile = listOf("planner"), toolMode = listOf("JSON_PLAN", "JSON_PLAN"))),
+				outputRoot,
+				mainClass,
+				dryRun = true
+			)
+		}.isInstanceOf<SweepGridException>().messageContains("The axis toolMode repeats the value JSON_PLAN")
+		// A variant name is read without regard to case, so these two spellings are one value.
+		assertFailure {
+			driver(runner).run(grid(SweepAxes(promptVariant = listOf("V2", "v2"))), outputRoot, mainClass)
+		}.isInstanceOf<SweepGridException>().messageContains("The axis promptVariant repeats the value V2")
 		assertThat(runner.launched).isEmpty()
 	}
 

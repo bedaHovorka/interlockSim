@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.sweep
 
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
+import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
 
@@ -132,10 +133,11 @@ object SweepGridCheck {
 			"historyN" to axes.historyN,
 			"maxActionsPerTick" to axes.maxActionsPerTick,
 			"inferenceTimeoutSeconds" to axes.inferenceTimeoutSeconds,
-			"promptVariant" to axes.promptVariant,
+			"promptVariant" to axes.promptVariant.map { PromptVariant.parse(it)?.name ?: it },
 			"profile" to axes.profile,
 			"llmSeed" to axes.llmSeed,
-			"trafficSeed" to axes.trafficSeed
+			"trafficSeed" to axes.trafficSeed,
+			"toolMode" to axes.toolMode
 		).firstNotNullOfOrNull { (name, values) ->
 			values
 				.groupingBy { it }
