@@ -1,14 +1,13 @@
 # CLAUDE.md — :core-test
 
-**Last Updated:** 2026-11-27
-
 Guidance for Claude Code when working in `:core-test`. Repo-wide rules live in
 the [root CLAUDE.md](../CLAUDE.md).
 
 `:core-test` is a shared **test-fixture library** (KMP, `commonMain`/`jvmMain`
 only). It exists so other modules can reuse fixtures from their test scopes. Its
-tests are `RepeatedTestCapExtensionTest` and the `TestLoggingSingleStreamTest`
-tripwire of Issue #1011 (see Contents).
+tests are `RepeatedTestCapExtensionTest`, `ArrivalTallyTest`,
+`FaultInjectionProcessFixtureTest` and the `TestLoggingSingleStreamTest` tripwire
+of Issue #1011 (see Contents).
 
 ## Design Rules
 
@@ -61,8 +60,8 @@ tripwire of Issue #1011 (see Contents).
   `logback-test.xml` (Issue #1011) — the same single-console-stream wiring every other
   JVM test config has. The module ships no logging engine of its own, so this dependency
   (`logback-classic`) also stops SLF4J's no-provider banner writing to stderr.
-- `src/commonMain/resources/cz/vutbr/fit/interlockSim/xml/fixtures/` — 28 XML
-  fixture files: 18 station/track networks from `minimal-network.xml` up to
+- `src/commonMain/resources/cz/vutbr/fit/interlockSim/xml/fixtures/` — 29 XML
+  fixture files: 19 station/track networks from `minimal-network.xml` up to
   `praha-hlavni-nadrazi.xml`, six `invalid-*.xml` negative cases and four
   `roundtrip-*.xml` helpers. (`cerveny_ujezd.xml` left the directory with the
   duplicate-file relink of PR #1287 — `NetworkResources.CERVENY_UJEZD_XML`

@@ -1,7 +1,5 @@
 # CLAUDE.md — :fast-sim
 
-**Last Updated:** 2026-08-27
-
 Guidance for Claude Code when working in `:fast-sim`. Repo-wide rules live in
 the [root CLAUDE.md](../CLAUDE.md).
 

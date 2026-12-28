@@ -1,7 +1,5 @@
 # CLAUDE.md — :core
 
-**Last Updated:** 2026-10-29
-
 Guidance for Claude Code when working in the `:core` subproject. Repo-wide rules
 (English-only output, heavy-test policy, Koin rules, code quality) live in the
 [root CLAUDE.md](../CLAUDE.md) and are not repeated here.
@@ -124,7 +122,7 @@ version comes from `kdiscoVersion` in `gradle.properties`). See the root CLAUDE.
 
 **Navigation services** (`context/navigation`; replaced the removed `pathToNextSemaphore()` API),
 reached through the `RoutingServices` facade (`SimulationEnvironment.getRoutingServices()`),
-which has five getters:
+whose main getters return:
 - `TopologyNavigator` — static topology navigation (pure graph traversal)
 - `PathReservationService` — dispatcher logic: find FREE paths, reserve atomically
 - `ReservationTargetQuery` — read-only next-target candidate query
@@ -204,16 +202,17 @@ core/src/
   traffic-simulation-expert approval.
 - **Tests required** — any change MUST have comprehensive test coverage first.
 - **No unsolicited improvements** — only make explicitly requested changes.
-- **Koin injection allowed** since 2026-03-20 (kDisco Phase 1 migration complete).
+- **Koin injection is allowed.**
 - **Never modify kDisco** — it is maintained as a separate project.
 
 ## Known Issues
 
-- **SIM-004:** ✅ resolved by SP2 (#1149): the `Station` abstraction replaced the hardcoded
-  `vyhybna.xml` topology. `ShuntingLoop.compatibilityIssues` limits the scenario to stations with
-  InOuts of both orientations, a platform track and home signals; Červený Újezd runs since SP3
-  (#1150), Praha does not (see [SP3-cerveny-ujezd-scenario.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP3-cerveny-ujezd-scenario.md)).
-  Minor simulation issues SIM-001 to SIM-006 are documented in code comments.
+- **SIM-004:** `ShuntingLoop` runs only on a station that `ShuntingLoop.compatibilityIssues` accepts: InOuts of both
+  orientations, a platform track, a home signal on every entry/exit block, and no other `RailSemaphore` than home
+  signals and platform-track ends. Červený Újezd and
+  `praha-hlavni-nadrazi-station.xml` pass, the hand-tuned `praha-hlavni-nadrazi.xml` does not (`StationCapacityTest`;
+  background in [SP3-cerveny-ujezd-scenario.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP3-cerveny-ujezd-scenario.md)).
+- SIM-001, SIM-003 and SIM-005 are minor and documented in code comments.
 - Train-physics passivation fix (Issue #291) is documented in
   [../docs/TRAIN_PASSIVATION_FIX.md](../docs/TRAIN_PASSIVATION_FIX.md) — a
   `sim/` change must not regress it.
