@@ -128,6 +128,9 @@ whose main getters return:
 - `ReservationTargetQuery` — read-only next-target candidate query
 - `ReservationExpiry` — kernel-side reservation expiry trigger
 - `TrainNavigationService` — train-side navigation: follow RESERVED paths only
+- The remaining getters are narrow query views of the same services: `getContentionQuery` (#1305),
+  `getExpiryTotalsQuery` (#1360), `getRouteRenewalStep` (#1589), `getHeldSignalMarks`, `getExpiryDeadlineQuery`
+  and `getExpiryClocks`
 
 `DefaultPathReservationService` is composed of internal SP12 units (`RouteReleaser`,
 `SwitchConfigurator`, `RouteSignalConfigurator`, `ReservationTargetDiscovery`,
@@ -212,7 +215,7 @@ core/src/
   signals and platform-track ends. Červený Újezd and
   `praha-hlavni-nadrazi-station.xml` pass, the hand-tuned `praha-hlavni-nadrazi.xml` does not (`StationCapacityTest`;
   background in [SP3-cerveny-ujezd-scenario.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP3-cerveny-ujezd-scenario.md)).
-- SIM-001, SIM-003 and SIM-005 are minor and documented in code comments.
+- SIM-001, SIM-003 and SIM-005 are minor and documented in test code comments.
 - Train-physics passivation fix (Issue #291) is documented in
   [../docs/TRAIN_PASSIVATION_FIX.md](../docs/TRAIN_PASSIVATION_FIX.md) — a
   `sim/` change must not regress it.

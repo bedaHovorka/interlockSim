@@ -62,11 +62,13 @@ below also means a single issue.
 
 3. **Name each miss and its cause.** A miss is a number outside the low-high range of its estimate (or off by more
    than 2x without a range), new scope after the approval, a serious defect that an earlier review step let
-   through, or a rule that was not followed. Take the five most expensive. Write one line for each: what, cause,
+   through, or a rule that was not followed. Rank the misses by how far they are beyond their estimate (days, run
+   hours or scope), largest first, and take the first five. Write one line for each: what, cause,
    evidence. "Took longer" is not a cause. Also name what went better than planned and why.
 
 4. **Turn a repeated miss into a rule.** Search for the cause in the notes of `docs/ESTIMATE_ACTUALS.md`, in
-   `docs/RETROSPECTIVE_2026.md`, in `.claude/skills/` and in the memory (`grep -ril <word>`). It is the same miss when
+   `docs/RETROSPECTIVE_2026.md`, in `.claude/skills/` and in the memory
+   (`grep -ril <word> ~/.claude/projects/-home-beda-work-interlockSim/memory/`). It is the same miss when
    one rule would have stopped both.
    - **First time:** put it into the note column of the row. No rule yet.
    - **Second time:** a rule in the skill that owns the step (table), with the issue number as its evidence. If a
@@ -88,7 +90,8 @@ below also means a single issue.
    `docs/RETROSPECTIVE_2026.md` is a closed record: do not edit it.
 
 5. **Archive the finished notes (after the last merge).** The memory folder is
-   `~/.claude/projects/-home-beda-work-interlockSim/memory/`, the archive is `memory-archive/` beside it. They are not
+   `~/.claude/projects/-home-beda-work-interlockSim/memory/`, the archive is `memory-archive/` beside it. The memory
+   folder stays flat; subfolders belong only in the archive. They are not
    in git, so the backup is the only way back.
    1. `cp -aT` both folders to new folders: `~/.cache/<session-topic>/memory-before/` and
       `~/.cache/<session-topic>/archive-before/`. If one exists, take another name.
@@ -103,20 +106,24 @@ below also means a single issue.
       `memory-archive/INDEX.md`, in the table "Rules" (with what holds it now) or in the section "Project notes" (with
       its description).
    6. Repair the links: a `[[name]]` or a file name of a moved note becomes `../memory-archive/<file>` (`grep -rn
-      <file>`). Take its line out of `MEMORY.md` or of `project_unmarked_index.md`. `MEMORY.md` stays under 6 KB.
-   7. From the repository root, run the check until each line starts with 0. It also names the notes whose text
-      changed: read each one.
-      `python3 .claude/skills/retrospective/memory_check.py <memory folder> <backup folder>`.
+      <file>`); a staying note that the moved note names becomes `../memory/<file>`. Take its line out of `MEMORY.md`
+      or of `project_unmarked_index.md`. `MEMORY.md` stays under 6 KB.
+   7. From the repository root, run the check until every count line starts with 0; the changed-text lines stay:
+      read each one, and if the meaning of a rule changed, put the text back from the backup and make the change
+      again through a pull request.
+      `python3 .claude/skills/retrospective/memory_check.py <memory folder> ~/.cache/<session-topic>/memory-before`.
 
-6. **Report to the owner.** At the handover of the last pull request: the table of step 1, at most five misses with
-   their causes, and new or changed rules with the pull request. After step 5: the merge date, how many notes moved
-   and how many stay, and the result of the memory check. Put the same text into a comment on the order's issue
+6. **Report to the owner.** The report of steps 1 to 4 (the table of step 1, the at-most-five misses with their
+   causes, and the new or changed rules) goes into the handover of the last pull request. The rest follows after
+   step 5: the merge date, how many notes moved and how many stay, and the result of the memory check. Put the
+   same text into a comment on the order's issue
    only if the approved plan names that comment; otherwise offer it.
 
 ## Keep this skill current
 
 The evidence: the lessons table in `docs/RETROSPECTIVE_2026.md`, five replans in Goal 9B (#1434), and the memory
-clean-up of #1877 (191 notes moved, 0 lost). If two retrospectives in a row change nothing in a plan or a skill, this
+clean-up of #1877 (191 notes moved: 183 in the session, 8 after the merge, 0 lost;
+`~/.cache/claude-setup-part2/LEDGER.md`). If two retrospectives in a row change nothing in a plan or a skill, this
 skill is too long: ask the owner what to cut. Changes go through a pull request.
 
 ## Red flags
