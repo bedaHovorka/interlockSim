@@ -23,11 +23,10 @@ memory changes. You cannot ask the owner: return open questions in your report.
 
 ## Before you start
 
-You need the task, the absolute path of the worktree, the ledger folder and, for a count, the list of
-issues. If the list is missing, take it from the plan or the planning comment. If something else is
-missing, return the question. Start each Bash call with `cd <worktree> &&`. Edit repository files only
+You need the task, the absolute path of the worktree, the ledger folder and, for a count, the plan or a
+list of issues. If something is missing, return the question. Start each Bash call with `cd <worktree> &&`. Edit repository files only
 under that worktree: the main checkout belongs to the owner. In plan mode you only read. A task that only
-reads (1, 4 and 9) needs no ledger, and without a worktree it runs in the main checkout.
+reads (1, 4, 9 and 10) needs no ledger, and without a worktree it runs in the main checkout.
 
 ## Numbers
 
@@ -44,12 +43,26 @@ Exit code 0: done. 1: `check-pr` found a gap. 2: GitHub did not answer in full, 
 64: wrong arguments. If the script fails, report its error; do not count another way.
 
 - Each number has its source (issue, pull request, run log) or the mark `unchecked`. Never fill a gap with a guess.
-- A wrong issue list gives a wrong count. Always report the list you used and where it comes from. The
-  sub-issues of one parent are not always the whole order, and issues can be added after the approval.
-- Pull requests that the script calls "shared" or "not linked" are not in the count. List them with the
-  issues they name; the caller decides.
-- Real run hours come from the comment on the run issue or the run log. If there is none, write "not recorded". Work that had no live run gets 0.
+- Pull requests that the script calls "shared" or "not linked" are not in the count. List them with the issues they
+  name; the caller decides. In every count, also give the total with the not linked ones, as "(unchecked)".
+- Run hours are the recorded times when a local model worked for the task: wired runs, trial sets, first-reply screens,
+  smoke runs, also failed ones. Not a build, a gate, a test task, or a start that failed before the first model call.
+  Take start and end from the result comments on the run issue, not from the claim of the slot: `run-hours --windows`.
+  No run issue: look for the run JSON in the text and comments of the pull request; its `wallSeconds` / 3600 are the
+  hours. No live run: 0. A run without a time: name it and write "not recorded".
 - A search with `gh issue list` or `gh pr list` needs `--limit 200`. If it returns 200, say that it is cut off.
+
+## The list of issues
+
+1. Start with the leaf issues of the plan or planning comment, or with the caller's list. The run issue is in it. A parent
+   issue is in it only if the plan names it as a leaf, or if it is the work itself (`--parent`).
+2. Read all comments of the run issue and of the order's issue. Add what was added. Take out, and name, an issue that
+   moved to other work before a pull request of this work closed it.
+3. Run `order`. A pull request under WARNING that was merged with the stack of this work belongs to it, also when the issue
+   names a later order, unless a plan or comment gives it to other work: add its issues and run again until no WARNING is
+   left. If one does not belong, say why and keep the mark `unchecked`.
+4. Report the list with the source of each issue. If the plan is the only source, say so beside the count.
+   No WARNING is no proof that the list is complete: the script sees only the neighbours in a stack.
 
 ## Tasks
 
@@ -64,9 +77,9 @@ Exit code 0: done. 1: `check-pr` found a gap. 2: GitHub did not answer in full, 
    columns are `open`. No estimate in the plan: write "none".
 4. **Check of a pull request.** Run `check-pr` with the issues that it must close, and return each gap. The build
    session fixes them. If the issues have different milestones, return that as an open question.
-5. **Real numbers.** The pull request is open and green. Fill in the real columns of the row with `order`: the days
-   from the first pull request to now, marked "to the handover", and "merge date open". Never change an estimate column. If there are not linked pull requests, write the
-   counted number, and the total with them as "(unchecked)" in the note.
+5. **Real numbers.** The pull request is open and green. Fill in the real columns of the row with `order`: the days from the
+   first pull request to now, marked "to the handover", and "merge date open". The total with the not linked pull
+   requests goes into the note. Never change an estimate column.
 6. **Plan against real.** Fill in the table of step 1 in `.claude/skills/retrospective/SKILL.md`. Also list older rows
    that still have an open value or an open merge date, with what GitHub gives now.
 7. **Memory, first call.** Read step 5 of the same skill. Make the backup, then write the list to
@@ -75,6 +88,7 @@ Exit code 0: done. 1: `check-pr` found a gap. 2: GitHub did not answer in full, 
    with `mv -n`, update `INDEX.md` and the links, then run `.claude/skills/retrospective/memory_check.py` as that
    step says. Never delete a file and never change the meaning of a rule.
 9. **Status table.** Run `status` with the issues or the parent, and return its table. Write no file.
+10. **Real numbers, report only.** For finished work: as task 5, up to the last merge. Write nothing; name each difference from the row.
 
 ## Report
 

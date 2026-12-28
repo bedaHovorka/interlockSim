@@ -113,22 +113,20 @@ def load(kind, number):
 
 
 def stack_neighbours(pull):
-    """The pull requests directly under and above this one in a stack, by their branch names."""
-    nodes = "(first:100 states:[OPEN,MERGED] %s){nodes{number title} pageInfo{hasNextPage}}"
-    fields = "above:pullRequests" + nodes % "baseRefName:$head"
-    if pull["baseRefName"] not in TRUNKS:
-        fields += " under:pullRequests" + nodes % "headRefName:$base"
-    query = (
-        f"query($head:String!{'' if pull['baseRefName'] in TRUNKS else ',$base:String!'})"
-        f"{{repository(owner:\"{OWNER}\",name:\"{NAME}\"){{{fields}}}}}"
-    )
-    names = {"head": pull["headRefName"]}
+    """The pull requests directly under and above this one in a stack, and the count on each branch.
+
+    A branch with more than one pull request on it is a collecting branch (`goal-9B`), not a stack row.
+    """
+    nodes = "(first:2 states:[OPEN,MERGED] %s){totalCount nodes{number title}}"
+    fields, names, variables = "", {"head": pull["headRefName"]}, "$head:String!"
     if pull["baseRefName"] not in TRUNKS:
         names["base"] = pull["baseRefName"]
-    answer = ask(query, f"stack of #{pull['number']}", **names)
-    if any(part["pageInfo"]["hasNextPage"] for part in answer.values()):
-        raise NoAnswer(f"stack of #{pull['number']}: more than 100 neighbours")
-    return {node["number"]: node["title"] for part in answer.values() for node in part["nodes"]}
+        variables += ",$base:String!"
+        fields = "under:pullRequests" + nodes % "headRefName:$base"
+        fields += " beside:pullRequests" + nodes % "baseRefName:$base"
+    fields += " above:pullRequests" + nodes % "baseRefName:$head"
+    query = f"query({variables}){{repository(owner:\"{OWNER}\",name:\"{NAME}\"){{{fields}}}}}"
+    return ask(query, f"stack of #{pull['number']}", **names)
 
 
 def numbers_text(numbers):
@@ -203,12 +201,24 @@ class Pulls:
                 self.add_mention(event.get("source") or {}, issues, linked)
 
     def missing_neighbours(self):
-        """Neighbours in a stack that no group holds: a sign that the list of issues is not complete."""
+        """Neighbours in a stack that no group holds: a sign that the list of issues is not complete.
+
+        Also returns the collecting branches, where the neighbours say nothing about the list.
+        """
         known = {*self.counted, *self.shared, *self.unlinked, *self.dropped}
-        found = {}
+        found, collecting = {}, {}
         for pull in self.counted.values():
-            found.update(stack_neighbours(pull))
-        return {number: title for number, title in sorted(found.items()) if number not in known}
+            stack = stack_neighbours(pull)
+            rows = [(stack["above"], stack["above"]["totalCount"], pull["headRefName"])]
+            if "under" in stack:
+                rows.append((stack["under"], stack["beside"]["totalCount"], pull["baseRefName"]))
+            for part, count, branch in rows:
+                new = {node["number"]: node["title"] for node in part["nodes"] if node["number"] not in known}
+                if count > 1 and (new or count > len(part["nodes"])):
+                    collecting[branch] = count
+                elif count <= 1:
+                    found.update(new)
+        return dict(sorted(found.items())), collecting
 
     def add_mention(self, source, issues, linked):
         number = source.get("number")
@@ -260,7 +270,7 @@ def pull_rows(pulls):
 def order(args):
     issues, notes = load_issues(args)
     pulls = Pulls(issues)
-    missing = pulls.missing_neighbours()
+    missing, collecting = pulls.missing_neighbours()
     opened, merge, days = span(pulls.counted)
     still_open = [issue for issue in issues.values() if issue["state"] == "OPEN"]
     today = f"{datetime.now(timezone.utc):%Y-%m-%d}"
@@ -294,6 +304,9 @@ def order(args):
                      "close no issue of the list. Add their issues if they belong to the work, and run again:")
         lines += [f"- #{number} {title}: closes {closes_text(load('pullRequest', number))}"
                   for number, title in missing.items()]
+    for branch, count in collecting.items():
+        lines.append(f"Not checked: {count} pull requests go into the branch `{branch}`. "
+                     "One of them can belong to the work without its issue in the list.")
     if pulls.in_title:
         lines.append("Not counted, but the title names an issue of the list. Look at each: "
                      + numbers_text(pulls.in_title))
@@ -469,6 +482,8 @@ def window(text):
         raise ValueError(text)
     start_h, start_m, end_h, end_m = map(int, match.groups())
     minutes = (end_h * 60 + end_m - start_h * 60 - start_m) % (24 * 60)
+    if not minutes:
+        raise ValueError(text)
     return text, minutes
 
 
@@ -503,7 +518,7 @@ def arguments():
     routine.set_defaults(run=check_pr)
     routine = routines.add_parser("run-hours", description="Each value is one number or LOW:HIGH.")
     routine.add_argument("--runs", type=low_high)
-    routine.add_argument("--windows", type=window, nargs="+", help="recorded times of finished runs, HH:MM-HH:MM")
+    routine.add_argument("--windows", type=window, nargs="+", help="recorded times of finished runs, HH:MM-HH:MM; each one is added, also when two overlap")
     routine.add_argument("--cycles", type=low_high, help="cycles of one run")
     routine.add_argument("--seconds-per-cycle", type=low_high, help="measured")
     routine.add_argument("--sim-seconds", type=low_high, help="simulated seconds of one run")

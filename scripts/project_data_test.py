@@ -28,9 +28,10 @@ if "above:pullRequests" in args["query"]:
     def part(field, name):
         nodes = [{{"number": p["number"], "title": p["title"]}} for p in world["pullRequest"].values()
                  if name and p[field] == name and p["state"] != "CLOSED"]
-        return {{"nodes": nodes, "pageInfo": {{"hasNextPage": False}}}}
+        return {{"nodes": nodes[:2], "totalCount": len(nodes)}}
     print(json.dumps({{"data": {{"repository": {{
-        "above": part("baseRefName", args["head"]), "under": part("headRefName", args.get("base"))}}}}}}))
+        "above": part("baseRefName", args["head"]), "under": part("headRefName", args.get("base")),
+        "beside": part("baseRefName", args.get("base"))}}}}}}))
     sys.exit(0)
 query, number, after = args["query"], args["number"], int(args.get("after") or 0)
 kind = "issue" if "issue(number" in query else "pullRequest"
@@ -268,6 +269,18 @@ class ProjectDataTest(unittest.TestCase):
             self.assertEqual(warned, "- #11 Change 11: closes #2" in out, given)
             self.assertEqual(warned, "WARNING" in out)
 
+    def test_a_collecting_branch_gives_a_note_and_no_warning(self):
+        self.issue(1)
+        self.issue(2)
+        self.pull(10, closes=[1])
+        for n in range(20, 140):
+            self.pull(n, closes=[2] if n == 20 else [n], base="branch-10")
+        for given in (1, 2):  # the collecting pull request, and one of those that it collects
+            out = self.run_script("order", given).stdout
+            self.assertEqual("1", self.cell(out, "Pull requests, counted"))
+            self.assertNotIn("WARNING", out)
+            self.assertIn("120 pull requests go into the branch `branch-10`", out)
+
     # GitHub does not answer, wrong arguments
 
     def test_unknown_issue_and_broken_answers_are_no_result(self):
@@ -377,7 +390,7 @@ class ProjectDataTest(unittest.TestCase):
         self.assertEqual("1.0", self.cell(result.stdout, "Run hours"))
         self.assertIn("sum of 61 min", result.stdout)
         self.assertIn("unchecked", self.run_script("run-hours", "--windows", "12:05-12:36").stdout)
-        for args in (["--windows", "12:05"], ["--windows", "12:05-25:00"], ["--windows", "12:05-12:06", "--runs", "1"]):
+        for args in (["--windows", "12:05"], ["--windows", "12:05-25:00"], ["--windows", "12:05-12:05"], ["--windows", "12:05-12:06", "--runs", "1"]):
             self.assertEqual(64, self.run_script("run-hours", *args).returncode, args)
 
     # status
