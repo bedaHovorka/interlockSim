@@ -36,7 +36,7 @@ jobs:
     - name: Delete old workflow runs
       env:
         GH_TOKEN: ${{ github.token }}
-        DELETE: ${{ github.event_name == 'schedule' || inputs.dry_run == false }}
+        DELETE: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run) }}
       run: |
         arguments=(--max-deletes 700 --max-minutes 30)
         if [[ "$DELETE" == "true" ]]; then

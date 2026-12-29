@@ -9,10 +9,14 @@ A run is deleted when it is completed and too old:
   green (success)          older than 30 days; the newest 1 is kept
   red (every other result) older than 7 days; the newest 3 are kept
 "Newest" counts per workflow and branch, and only for a branch or tag that still exists. A run that
-is not completed, or has a result that the script does not know, is never deleted.
+is not completed, or has a result that the script does not know, is never deleted. The age counts from
+created_at. A workflow_run run (SonarCloud) reports develop as its head_branch, so all these runs of a
+workflow share one group. The newest runs are deleted first, so that old runs that cannot be deleted
+do not block the others.
 
 Exit code 0: done, also when --max-deletes or --max-minutes stopped it. 1: a delete failed. 2: GitHub
-did not answer in full, so nothing was deleted, or the script crashed. 64: wrong arguments.
+did not answer in full, so nothing was deleted; or the script crashed or was interrupted, maybe after
+some deletes (the count line says how many). 64: wrong arguments.
 """
 
 import argparse
@@ -20,6 +24,7 @@ import json
 import math
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -188,15 +193,27 @@ def delete_once(repository, run_id):
     return parse_response(done)
 
 
+def header_number(response, name):
+    """The number in a header, or None when the header is missing or unreadable."""
+    try:
+        value = float(response.headers[name])
+    except (KeyError, ValueError):
+        return None
+    return value if math.isfinite(value) and value >= 0 else None
+
+
 def rate_limit_wait(response, attempt):
     """Seconds to wait when the answer is a rate limit, else None."""
     if response.status not in (403, 429):
         return None
-    if "retry-after" in response.headers:
-        return float(response.headers["retry-after"])
-    if response.headers.get("x-ratelimit-remaining") == "0":
-        return max(float(response.headers["x-ratelimit-reset"]) - time.time(), 0) + 1
-    if response.status == 429 or "rate limit" in response.text.lower():
+    retry_after = header_number(response, "retry-after")
+    if retry_after is not None:
+        return retry_after
+    used_up = response.headers.get("x-ratelimit-remaining") == "0"
+    reset = header_number(response, "x-ratelimit-reset")
+    if used_up and reset is not None:
+        return max(reset - time.time(), 0) + 1
+    if used_up or response.status == 429 or "rate limit" in response.text.lower():
         return 60.0 * 2**attempt
     return None
 
@@ -217,12 +234,15 @@ def delete_run(repository, run_id, deadline):
 
 
 def delete_runs(repository, runs, max_deletes, deadline):
-    """Deletes the runs, oldest first. Returns False when a delete failed."""
+    """Deletes the runs, newest first. Returns False when a delete failed.
+
+    The count line is printed however the deletes end.
+    """
     counts = Counter()
     failed_in_a_row = 0
-    reason, stopped_by_failure = None, False
+    stopped_by_failure = False
     try:
-        for run in sorted(runs, key=lambda run: (run.created, run.id)):
+        for run in sorted(runs, key=lambda run: (run.created, run.id), reverse=True):
             done = counts.total()
             if done >= max_deletes:
                 raise Stop("--max-deletes is reached", failed=False)
@@ -244,16 +264,21 @@ def delete_runs(repository, runs, max_deletes, deadline):
             if counts.total() % PROGRESS_EVERY == 0:
                 print(f"progress: {counts.total()} of {len(runs)}, {counts_text(counts)}", flush=True)
     except Stop as stop:
-        reason, stopped_by_failure = str(stop), stop.failed
-    if reason:
-        print(f"stopped: {reason}")
-    left = len(runs) - counts["deleted"] - counts["already gone"]
-    print(f"{counts_text(counts)}, left for another run {left}")
+        print(f"stopped: {stop}")
+        stopped_by_failure = stop.failed
+    finally:
+        left = len(runs) - counts["deleted"] - counts["already gone"]
+        print(f"{counts_text(counts)}, left for another run {left}", flush=True)
     return not (counts["failed"] or stopped_by_failure)
 
 
 def counts_text(counts):
     return ", ".join(f"{name} {counts[name]}" for name in ("deleted", "already gone", "failed"))
+
+
+def is_repository(name):
+    """True for OWNER/NAME. `.` and `..` would change the path of a request."""
+    return bool(re.fullmatch(REPOSITORY_PATTERN, name)) and not {".", ".."} & set(name.split("/"))
 
 
 def repository_name(argument):
@@ -262,7 +287,7 @@ def repository_name(argument):
         text = answer_of("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner",
                          what="repository")
         name = text.strip()
-    if not re.fullmatch(REPOSITORY_PATTERN, name):
+    if not is_repository(name):
         raise NoAnswer(f"repository: `{name}` is not OWNER/NAME")
     return name
 
@@ -275,22 +300,24 @@ class Parser(argparse.ArgumentParser):
 
 
 def repository_argument(text):
-    if not re.fullmatch(REPOSITORY_PATTERN, text):
-        raise ValueError(text)
+    if not is_repository(text):
+        raise argparse.ArgumentTypeError(f"`{text}` is not OWNER/NAME")
     return text
 
 
 def positive_int(text):
-    value = int(text)
-    if value <= 0:
-        raise ValueError(text)
-    return value
+    if not re.fullmatch(r"[0-9]+", text) or int(text) == 0:
+        raise argparse.ArgumentTypeError(f"`{text}` is not a whole number above 0")
+    return int(text)
 
 
 def positive_minutes(text):
-    value = float(text)
+    try:
+        value = float(text)
+    except ValueError:
+        value = math.nan
     if not (math.isfinite(value) and value > 0):
-        raise ValueError(text)
+        raise argparse.ArgumentTypeError(f"`{text}` is not a number above 0")
     return value
 
 
@@ -321,8 +348,14 @@ def housekeeping(args):
     return 0 if delete_runs(repository, to_delete, args.max_deletes, deadline) else 1
 
 
+def interrupt(signal_number, frame):
+    """SIGTERM ends the script as Ctrl+C does, so that the count line is printed."""
+    raise KeyboardInterrupt
+
+
 def main():
     args = arguments()
+    signal.signal(signal.SIGTERM, interrupt)
     # Output to a pipe on Windows is not UTF-8 by default, and an error text holds any character.
     sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     try:

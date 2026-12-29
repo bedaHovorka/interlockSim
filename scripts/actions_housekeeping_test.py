@@ -21,7 +21,7 @@ import actions_housekeeping as housekeeping
 
 # Runs the script as `python actions_housekeeping.py ...` does. The world file says what `gh` answers.
 RUNNER = '''
-import json, runpy, subprocess, sys, time
+import json, runpy, signal, subprocess, sys, time
 path, script = sys.argv[1:3]
 with open(path, encoding="utf-8") as file:
     world = json.load(file)
@@ -46,7 +46,14 @@ def run(command, **kwargs):
         if status == "interrupt":
             save()
             raise KeyboardInterrupt
+        if status == "terminate":
+            save()
+            signal.raise_signal(signal.SIGTERM)
+        if status == "crash":
+            save()
+            raise RuntimeError("boom")
         if status == "hang":
+            save()
             raise subprocess.TimeoutExpired(command, 60)
         head = "".join(f"{name}: {value}\\n" for name, value in headers.items())
         out = f"HTTP/2.0 {status} Text\\n{head}\\n{body}"
@@ -182,11 +189,11 @@ class ScriptTest(unittest.TestCase):
         self.assertIn("dry run", done.stdout)
         self.assertEqual(self.sent(), [])
 
-    def test_delete_sends_the_oldest_first_with_a_pause(self):
+    def test_delete_sends_the_newest_first_with_a_pause(self):
         self.runs([item(1, days=40), item(2, days=60), item(3, days=50)])
         done = self.script("--delete")
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(self.sent(), [2, 3, 1])
+        self.assertEqual(self.sent(), [1, 3, 2])
         self.assertEqual(self.log["sleeps"], [1.0, 1.0])
         self.assertIn("deleted 3, already gone 0, failed 0, left for another run 0", done.stdout)
 
@@ -246,7 +253,7 @@ class ScriptTest(unittest.TestCase):
         self.deletes = {"1": [[500, {}, "boom"]]}
         done = self.script("--delete")
         self.assertEqual(done.returncode, 1, done.stderr)
-        self.assertEqual(self.sent(), [1, 2, 3])
+        self.assertEqual(self.sent(), [3, 2, 1])
         self.assertIn("delete of run 1 failed: 500", done.stderr)
         self.assertIn("deleted 2, already gone 0, failed 1, left for another run 1", done.stdout)
 
@@ -255,61 +262,61 @@ class ScriptTest(unittest.TestCase):
         self.deletes = {str(n): [[403, {}, "Resource not accessible by integration"]] for n in range(1, 9)}
         done = self.script("--delete")
         self.assertEqual(done.returncode, 1, done.stderr)
-        self.assertEqual(self.sent(), [1, 2, 3, 4, 5])
+        self.assertEqual(self.sent(), [8, 7, 6, 5, 4])
         self.assertIn("5 deletes failed in a row", done.stdout)
 
     def test_a_delete_that_hangs_is_a_failure(self):
         self.deletes = {"1": [["hang", {}, ""]]}
         done = self.script("--delete")
         self.assertEqual(done.returncode, 1, done.stderr)
-        self.assertEqual(self.sent(), [1, 2, 3])
+        self.assertEqual(self.sent(), [3, 2, 1])
 
     def test_retry_after_is_obeyed(self):
-        self.deletes = {"1": [[403, {"Retry-After": "30"}, ""], [204, {}, ""]]}
+        self.deletes = {"3": [[403, {"Retry-After": "30"}, ""], [204, {}, ""]]}
         done = self.script("--delete")
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(self.sent(), [1, 1, 2, 3])
+        self.assertEqual(self.sent(), [3, 3, 2, 1])
         self.assertEqual(self.log["sleeps"][0], 30)
 
     def test_an_empty_primary_limit_waits_until_the_reset(self):
         headers = {"X-Ratelimit-Remaining": "0", "X-Ratelimit-Reset": "1500"}
-        self.deletes = {"1": [[403, headers, "API rate limit exceeded"], [204, {}, ""]]}
+        self.deletes = {"3": [[403, headers, "API rate limit exceeded"], [204, {}, ""]]}
         done = self.script("--delete")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.log["sleeps"][0], 501)
 
     def test_a_secondary_limit_without_a_header_waits_longer_each_time(self):
         answer = [403, {}, "You have exceeded a secondary rate limit"]
-        self.deletes = {"1": [answer, answer, [204, {}, ""]]}
+        self.deletes = {"3": [answer, answer, [204, {}, ""]]}
         done = self.script("--delete")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.log["sleeps"][:2], [60, 120])
 
     def test_a_limit_that_never_ends_stops_with_1(self):
-        self.deletes = {"1": [[429, {}, ""]]}
+        self.deletes = {"3": [[429, {}, ""]]}
         done = self.script("--delete")
         self.assertEqual(done.returncode, 1, done.stderr)
-        self.assertEqual(self.sent(), [1] * 7)
+        self.assertEqual(self.sent(), [3] * 7)
         self.assertIn("still rate limited", done.stdout)
 
     def test_a_wait_beyond_the_time_limit_ends_cleanly(self):
         self.deletes = {"2": [[429, {"Retry-After": "3600"}, ""]]}
         done = self.script("--delete", "--max-minutes", "5")
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(self.sent(), [1, 2])
+        self.assertEqual(self.sent(), [3, 2])
         self.assertEqual(self.log["sleeps"], [1.0])
         self.assertIn("left for another run 2", done.stdout)
 
     def test_the_time_limit_stops(self):
         done = self.script("--delete", "--max-minutes", "0.01")
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(self.sent(), [1])
+        self.assertEqual(self.sent(), [3])
         self.assertIn("--max-minutes is reached", done.stdout)
 
     def test_max_deletes_stops_cleanly(self):
         done = self.script("--delete", "--max-deletes", "2")
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(self.sent(), [1, 2])
+        self.assertEqual(self.sent(), [3, 2])
         self.assertIn("left for another run 1", done.stdout)
 
     def test_progress_is_printed(self):
@@ -318,17 +325,39 @@ class ScriptTest(unittest.TestCase):
         self.assertIn("progress: 100 of 201", done.stdout)
         self.assertIn("progress: 200 of 201", done.stdout)
 
-    def test_an_interrupt_gives_2(self):
-        self.deletes = {"2": [["interrupt", {}, ""]]}
-        done = self.script("--delete")
-        self.assertEqual(done.returncode, 2)
-        self.assertIn("Run the script again", done.stderr)
+    def test_an_end_during_the_deletes_gives_2_and_prints_the_counts(self):
+        cases = (("interrupt", "Interrupted"), ("terminate", "Interrupted"), ("crash", "The script failed"))
+        for status, message in cases:
+            with self.subTest(status):
+                self.deletes = {"2": [[status, {}, ""]]}
+                done = self.script("--delete")
+                self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+                self.assertIn(message, done.stderr)
+                self.assertIn("deleted 1, already gone 0, failed 0, left for another run 2", done.stdout)
+                self.assertNotIn("nothing was deleted", done.stdout + done.stderr)
 
-    def test_a_crash_gives_2(self):
-        self.deletes = {"1": [[403, {"Retry-After": "soon"}, ""]]}
+    def test_runs_that_never_delete_do_not_block_the_newer_ones(self):
+        self.runs([item(number, days=100) for number in range(1, 6)] + [item(number) for number in (6, 7, 8)])
+        self.deletes = {str(number): [[500, {}, "boom"]] for number in range(1, 6)}
         done = self.script("--delete")
-        self.assertEqual(done.returncode, 2, done.stdout)
-        self.assertIn("The script failed", done.stderr)
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual(self.sent(), [8, 7, 6, 5, 4, 3, 2, 1])
+        self.assertIn("deleted 3, already gone 0, failed 5", done.stdout)
+
+    def test_an_unreadable_or_missing_rate_limit_header_counts_as_no_header(self):
+        cases = (
+            (429, {"Retry-After": "soon"}),
+            (429, {"Retry-After": "inf"}),
+            (429, {"Retry-After": "-5"}),
+            (403, {"X-Ratelimit-Remaining": "0"}),
+            (403, {"X-Ratelimit-Remaining": "0", "X-Ratelimit-Reset": "later"}),
+        )
+        for status, headers in cases:
+            with self.subTest(headers=headers):
+                self.deletes = {"3": [[status, headers, ""], [204, {}, ""]]}
+                done = self.script("--delete")
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                self.assertEqual(self.log["sleeps"][0], 60)
 
     def test_where_the_repository_comes_from(self):
         cases = ((["--repo", "a/b"], "o/n", "a/b"), ([], "o/n", "o/n"), ([], None, "o/from-gh"))
@@ -349,6 +378,25 @@ class ScriptTest(unittest.TestCase):
                 done = self.script("--delete", *arguments)
                 self.assertEqual(done.returncode, 64, done.stderr)
                 self.assertEqual(self.log["calls"], [])
+
+    def test_usage_errors_are_plain_text(self):
+        cases = ((["--repo", "../x"], "not OWNER/NAME"), (["--max-deletes", "x"], "not a whole number above 0"),
+                 (["--max-deletes", "0"], "not a whole number above 0"),
+                 (["--max-minutes", "x"], "not a number above 0"))
+        for arguments, message in cases:
+            with self.subTest(arguments):
+                done = self.script(*arguments)
+                self.assertEqual(done.returncode, 64, done.stderr)
+                self.assertIn(message, done.stderr)
+                self.assertNotIn("_", done.stderr.splitlines()[-1].partition(": ")[2])
+
+    def test_dot_names_are_no_repository(self):
+        for name in ("./n", "../n", "o/.", "o/.."):
+            with self.subTest(name):
+                done = self.script("--delete", "--repo", name)
+                self.assertEqual(done.returncode, 64, done.stderr)
+                self.assertEqual(self.log["calls"], [])
+                self.assert_no_result(self.script("--delete", repository=name))
 
     def test_output_is_utf8_on_a_cp1252_console(self):
         self.deletes = {"1": [[500, {}, "větev"]]}
