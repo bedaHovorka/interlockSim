@@ -24,7 +24,8 @@ two exceptions.
 
 ## Steps
 
-1. **Take the PR.** Read the PR text, its issue and the boxes in it. `git fetch origin`, then create your own
+1. **Take the PR.** Read the PR text, and its issue with all comments (`gh issue view <number> --json body,comments`)
+   and boxes: owner decisions can stand in a comment. `git fetch origin`, then create your own
    worktree under `.worktrees/` of the main checkout, on the remote head. Run `git -C <main checkout> ...`: a
    relative `.worktrees/` path from your own worktree would nest the new one inside it:
    - The branch does not exist on this machine:
@@ -39,8 +40,9 @@ two exceptions.
 
 2. **Review only the PR's own change:** `git diff origin/<base>...HEAD`, not against `develop` when the base is
    another branch.
-   - Run `superpowers:requesting-code-review` with the issue as the requirement, `git merge-base origin/<base>
-     HEAD` as the base sha, and the worktree path. Do not tell the reviewer your own opinion.
+   - Run `superpowers:requesting-code-review` with the issue and all its comments as the requirement,
+     `git merge-base origin/<base> HEAD` as the base sha, and the worktree path. Do not tell the reviewer your own
+     opinion.
    - Call the role agents that own the changed code. Give them the worktree path and the diff range, not a
      summary. Tell each one that it is read-only: it reports, and this session makes the fixes.
 
@@ -51,7 +53,7 @@ two exceptions.
    | Python and Bash scripts | `kotlin-tech-lead`; for `.claude/hooks/` and `scripts/gate.sh` then `traffic-simulation-expert` approves |
    | Layouts (XML), interlocking rules, dispatcher behaviour | `railway-civil-engineer` |
    | Prompts, tools, Koog, Ollama | `agent-architect` |
-   | `TEAM.md`, agent files, skill `agent-design` | `agent-architect`, then `traffic-simulation-expert` approves |
+   | `TEAM.md`, agent files, skills `agent-design`, `dispatcher-run` and `customer-view` | `agent-architect`, then `traffic-simulation-expert` approves |
    | GUI, or a new or changed Python or Bash script | `qa-engineer` |
    | Code that the Java version also had, null safety | `java-senior-dev` |
 

@@ -17,13 +17,14 @@ row of the whole order and does what comes after it.
 
 ## When
 
-Run steps 1 to 4 when the last pull request of the order is green and the row is written (`pr-handover`, step 9),
+Run steps 1 to 4 (step 3a when it applies) when the last pull request of the order is green and the row is written
+(`pr-handover`, step 9),
 **before the gate of that last commit**: a correction of the row or a new rule then goes into the same commit. Step 5 waits until the last merge. What the reviewer
 session finds later goes into the first pull request of the next work. The same holds when the work is already
 merged, or when an order has no pull request at all (Order 12 was only live runs).
 
-For one pull request with nothing that step 3 calls a miss, do step 2, one sentence for the owner, and step 5. "Order"
-below also means a single issue.
+For one pull request with nothing that step 3 calls a miss, do step 2, one sentence for the owner, step 3a if it
+applies, and step 5. "Order" below also means a single issue.
 
 ## Steps
 
@@ -63,6 +64,12 @@ below also means a single issue.
    hours or scope), largest first, and take the first five. Write one line for each: what, cause,
    evidence. "Took longer" is not a cause. Also name what went better than planned and why.
 
+3a. **Ask the customers.** At the end of a goal, or of an order whose result a user can see (not a bug fix, a
+   refactoring, a setup or a document), run the skill `customer-view` in the mode "retrospective", also when step 3
+   found no miss. The table of step 1 and the misses of step 3 are sources for its sheet. The short part of its report
+   goes into step 6. A product problem that came back is a recommendation to the owner there, not a rule in step 4. If
+   this step does not apply, write "no customer view" and go on.
+
 4. **Turn a repeated miss into a rule.** Search for the cause in the notes of `docs/ESTIMATE_ACTUALS.md`, in
    `docs/RETROSPECTIVE_2026.md`, in `.claude/skills/` and in the memory
    (`grep -ril <word> ~/.claude/projects/-home-beda-work-interlockSim/memory/`). It is the same miss when
@@ -79,6 +86,7 @@ below also means a single issue.
    | Scope, size, time, owner decisions | `plan-session` | owner, through the pull request |
    | Prompts, tools, Koog, models, bars, campaign estimates | `agent-design` | `agent-architect` proposes, `traffic-simulation-expert` approves |
    | Machine state, start, resume and reading of live runs | `dispatcher-run` | `agent-architect` proposes, `traffic-simulation-expert` approves |
+   | The customers: case, sheet, number of customers, use of the report | `customer-view` | `agent-architect` proposes, `traffic-simulation-expert` approves |
    | Gate, push, links, CI, Sonar | `pr-handover` | owner, through the pull request |
    | Late review findings, threads | `pr-review`, `stack-review` | owner, through the pull request |
    | What a role does; the rules for scripts (`python-developer`) | its file in `.claude/agents/` | `agent-architect` proposes, `traffic-simulation-expert` approves |
@@ -113,7 +121,7 @@ below also means a single issue.
       `python3 .claude/skills/retrospective/memory_check.py <memory folder> ~/.cache/<session-topic>/memory-before`.
 
 6. **Report to the owner.** The report of steps 1 to 4 (the table of step 1, the at-most-five misses with their
-   causes, and the new or changed rules) goes into the handover of the last pull request. The rest follows after
+   causes, the short part of step 3a, and the new or changed rules) goes into the handover of the last pull request. The rest follows after
    step 5: the merge date, how many notes moved and how many stay, and the result of the memory check. Put the
    same text into a comment on the order's issue
    only if the approved plan names that comment; otherwise offer it.
