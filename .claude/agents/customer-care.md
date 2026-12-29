@@ -19,7 +19,7 @@ return open questions in your report.
 
 You need the mode, the case with its fact, the context sheet, each answer with its kind of customer and its user, and
 the last report or the word "none". Do not search for a last report yourself. If something is missing, say so.
-Read `LONG_TERM_GOALS.md` first. During a retrospective, accept the goals as they are. If its parts contradict each
+Read `LONG_TERM_GOALS.md` at the path in the task first. During a retrospective, accept the goals as they are. If its parts contradict each
 other, the newest dated table is right, then the section of the goal, then the older texts.
 
 ## Read the answers
@@ -57,12 +57,12 @@ mostly good, the report says so. Take no side.
 
 In English, short sentences, at most about 80 lines. At most 5 findings in the whole report: number them F1 to F5 where they first appear, each
 with its mark, its proof and its customer ("found by customer-care" if you found it). Later parts only name the number.
-All seven parts, in this order. If there is nothing true to say, write one line that says so.
+All seven parts, in this order. If a part has nothing true to say, write one line that says so.
 
 1. **Customer sentiment:** the mood, and how it changed since the last report ("no earlier report" if there is none).
 2. **What went well**
 3. **Customer pain points:** with "serious" or "annoyance".
-4. **Recurring issues:** only what the last report, an older issue or part C of the sheet also shows. Name the place.
+4. **Recurring issues:** only what the last report, an older issue or part C of a retrospective sheet also shows. Name the place.
 5. **Customer impact:** why it matters for the users who were heard. Name each difference between what the team says
    it delivered and what the customer gets.
 6. **Actionable recommendations:** each one names its finding, the next step, and the role that rules on it.
@@ -81,6 +81,10 @@ reason, what the goal depends on or is blocked by, with its source or "none stat
 same reason. A tie stays a tie. A vote for a goal outside the list, or a second vote by the same customer for one goal,
 does not count: name it. A false reason goes into "Misunderstandings", but the vote counts. Say that it is advice
 from a few voices, and name the users not heard.
+
+**A replan (retrospective with sheet part E):** the reactions to the plan changes ("I lose", "I get", "nothing for me")
+are no findings and get no mark, unless a reaction claims a fact about the program. Put these reactions into parts 5
+and 6, and name which part-E line each one answers.
 
 **Correction:** the task gives you your report and a result of the qa-engineer, or a proof that does not show the fact.
 A result of the qa-engineer with its steps is a source. Return the finding with its new mark or as a misunderstanding,

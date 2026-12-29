@@ -33,7 +33,7 @@ block reservation, dispatchers, loop scenarios. `core/CLAUDE.md` has its stricte
   railway-civil-engineer, java-senior-dev, and project-assistant, because it writes shared files. Up to three qa-engineer. Any number of kotlin-junior-dev.
   Up to two python-developer, if their files do not overlap; only one works in `.claude/hooks/`, and the calling
   session alone edits `scripts/gate.sh` while two of them run. Customers, angry to happy: 1:1 for something new or a
-  vote, 2:1 for a bad result or a replan, 1:3 for a good result (skill `customer-view`), then one customer-care.
+  vote, 2:1 for a bad or mixed result or a replan, 1:3 for a good result (skill `customer-view`), then one customer-care.
   Parallel work uses the sonnet roles and the customers on haiku, because the opus roles are for decisions and reviews.
 - **The agent-architect stays on opus.** Do not pass another model when you call it; a hook blocks that.
   The owner wants its designs to come from deep reasoning on a model that is strong at it.

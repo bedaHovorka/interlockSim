@@ -124,7 +124,8 @@ steps 2 to 4 and 6.
 9. **Write the real numbers (after step 6 is green, before step 8).** This is for the last PR of an order, or the only PR
    of an issue with a row in `docs/ESTIMATE_ACTUALS.md`. The `project-assistant` fills in the row up to the handover, and
    the merge date stays open.
-   - Read the row, do steps 1 to 4 of `retrospective`, and commit both as the last commit of this PR. Then
+   - Read the row, do steps 1 to 4 of `retrospective` (step 3a when it applies), and commit both as the last commit of
+     this PR. Then
      steps 2 to 4 and 6 again: this commit needs its own gate, push, CI and Sonar analysis. It holds no fix for a red
      CI or Sonar: that comes before it, in a commit of its own. If this commit turns red, a fix commit follows, and the
      row changes only if a number in it is now wrong.

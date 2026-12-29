@@ -17,7 +17,8 @@ row of the whole order and does what comes after it.
 
 ## When
 
-Run steps 1 to 4 when the last pull request of the order is green and the row is written (`pr-handover`, step 9),
+Run steps 1 to 4 (step 3a when it applies) when the last pull request of the order is green and the row is written
+(`pr-handover`, step 9),
 **before the gate of that last commit**: a correction of the row or a new rule then goes into the same commit. Step 5 waits until the last merge. What the reviewer
 session finds later goes into the first pull request of the next work. The same holds when the work is already
 merged, or when an order has no pull request at all (Order 12 was only live runs).

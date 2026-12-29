@@ -15,7 +15,7 @@ The team judges its own work, and nobody speaks for the user. Two kinds of custo
 | Occasion | Mode |
 |---|---|
 | End of a goal, or of an order whose result a user can see | retrospective |
-| An idea for a new goal, stage or feature is chosen and gets a plan | feature |
+| A plan session starts for a new goal, stage or feature that a user will see | feature |
 | A replan, when its proposed changes are known | retrospective, with sheet part E |
 | The owner asks for a vote, or a next goal is needed and none is chosen | vote |
 
@@ -29,7 +29,7 @@ An order that is only a bug fix, a refactoring, a setup or a document needs no c
    | Case | Fact | Angry : happy |
    |---|---|---|
    | negative | Something that it promised is unfinished, cut or moved; a replan is planned; good and bad are mixed | 2 : 1 |
-   | positive | Everything that it promised is delivered, also after a replan | 1 : 3 |
+   | positive | Everything that it promised was delivered, also when an earlier replan had moved part of it | 1 : 3 |
    | neutral | Something new is planned; a vote | 1 : 1 |
 
    Write the case and its fact down for `customer-care`. The customers do not hear the case.
@@ -68,9 +68,12 @@ An order that is only a bug fix, a refactoring, a setup or a document needs no c
 
    - **Feature:** one part, "I. The idea" (I1, I2): what a user could do with it, in the words of the owner. Never name
      a goal or an issue that matches, also not in the prompt: the agents must find it, or its absence, themselves.
-   - **Vote:** one part, "Open goals": number, title and status from "Goals Summary Table"; "blocked" and its reason
+   - **Vote:** one part, "Open goals": number, title and status from the newest dated "Goals Summary Table"; "blocked"
+     and its reason
      from the section of the goal. Open means that the status says open, planned or not planned yet. Work that closed
      with a limited exit is not open.
+   - **A replan:** parts D and E always; part A only where the goal stands now and what a user can do now, without the
+     before-and-now half; part B from the promise of the goal section; part C only if a retrospective report exists.
 
 4. **Call all customers in one message,** with the Agent tool and without a `model`. All get this text, and only the
    line "You are" differs. Add no opinion, no case and no answer of another customer:
@@ -78,7 +81,7 @@ An order that is only a bug fix, a refactoring, a setup or a document needs no c
    ```
    Mode: <retrospective | feature | vote>
    You are: <the user>. Your question: <the question of this user from step 2>
-   Goals: <absolute path of your worktree>/LONG_TERM_GOALS.md
+   Goals: <absolute path of this checkout>/LONG_TERM_GOALS.md
    Context sheet:
    <the sheet as text>
    ```
@@ -98,7 +101,7 @@ An order that is only a bug fix, a refactoring, a setup or a document needs no c
 7. **Use the report.**
    - The role that owns the topic rules on a recommendation (`TEAM.md`). Scope, the order of goals and a product problem
      that came back: the owner. In a plan session these are forks for its step 3.
-   - Report, sheet and answers go into the ledger as `~/.cache/<session-topic>/customer-report-<mode>.md` (if it exists, `-<mode>-2.md`). In plan
+   - Report, sheet and answers go into the ledger as `~/.cache/<session-topic>/customer-report-<mode>.md` (if it exists, append `-2`, `-3`, … before `.md`). In plan
      mode, do this after the approval.
    - A short part goes into the handover of the pull request or into the plan: mood, at most three findings with their
      marks, the recommendations with their rulings, and the users not heard. For a vote: the table and the users not
@@ -106,7 +109,14 @@ An order that is only a bug fix, a refactoring, a setup or a document needs no c
 
 ## Keep this skill current
 
-The evidence is #1892, with its trials. If two reports in a row change nothing in a plan or a goal, ask the owner what
+The evidence is #1892, with its trials. Its final pass mark: (a) no two customers of one trial have the same set of
+main findings, values or votes (exemptions: "none, little changed", the "Please continue" part, and an equal set of
+one finding that (b) decides); (b) for 2:1 and 1:3 trials, one fresh agent matches the anonymized answers to the users
+with the four user questions on its first attempt; one wrong match fails, and with fewer than two answers left there
+is no result. (b) does not apply to a 1:1 trial: there the different question of each user carries the difference of
+view. The mark holds for the retrospective and vote modes, which the trials covered (a replan runs in the
+retrospective mode); a trial of the feature mode has no pass mark yet, and its first run sets one. If two reports in
+a row change nothing in a plan or a goal, ask the owner what
 to cut. If a customer invents a finding, look at the sheet first, then at the agent file. Changes are proposed by the
 `agent-architect`, approved by the `traffic-simulation-expert`, and go through a pull request.
 

@@ -26,8 +26,9 @@ If the superpowers plugin is installed, this skill works together with `superpow
 
 1a. **Hear the customers.** For a new goal, stage or feature that a user will see, run the skill `customer-view` now, in
    the mode "feature". For a replan, run it after step 4, in the mode "retrospective", with the proposed changes as
-   part E of its sheet. Put the short part of the report into the plan. A recommendation that changes the scope is a
-   fork: ask it as in step 3. Skip this step for all other work.
+   part E of its sheet. If a next goal is needed and none is chosen, run the mode "vote" first. Put the short part of
+   the report into the plan. A recommendation that changes the scope is a fork: ask it as in step 3. Skip this step
+   for all other work.
 
 2. **Ask the time box first.** "By when, and in how many PRs?" Everything else is sized against the answer.
 
@@ -51,7 +52,8 @@ If the superpowers plugin is installed, this skill works together with `superpow
    PR to the last merge, as in that table; work before the first PR goes into the note. For work on
    documents, hooks and skills, start from the real days of #1874, #1877 and #1876 (0.1 to 0.2): all three estimates
    were 2.5 to 10 times too high. The work before the first PR took 0.5 to 0.7 hours in
-   #1879, #1891 and #1892; two of the estimates were 2 to 4 times too high. Calculate run hours
+   #1879, #1891 and #1892; of the two estimates that existed (#1879 and #1892), both were 2 to 4 times too high.
+   Calculate run hours
    from code and measured rates (runs x cycles x seconds per cycle). If no similar past work exists, say
    so. For dispatcher or prompt work the estimate comes from the `agent-design` skill.
 
