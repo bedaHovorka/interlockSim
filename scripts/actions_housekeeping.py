@@ -46,16 +46,24 @@ RULES = (
     Rule("red", frozenset({"failure", "timed_out", "startup_failure", "cancelled", "skipped",
                            "action_required", "neutral", "stale"}), timedelta(days=7), 3),
 )
-# GitHub asks for at least one second between requests that change something.
+# The script's own pacing, not a rule from GitHub: it protects the GITHUB_TOKEN budget that is shared
+# repository-wide (1000 requests per hour).
 PAUSE_SECONDS = 1.0
 MAX_WAITS = 6
 MAX_FAILURES_IN_A_ROW = 5
 PROGRESS_EVERY = 100
+# A list call is rerun from scratch when the call itself fails; a bad answer is never tried again.
+LIST_ATTEMPTS = 3
+LIST_RETRY_SECONDS = 5.0
 REPOSITORY_PATTERN = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
 
 
 class NoAnswer(Exception):
     """GitHub did not give the full data, so nothing may be deleted."""
+
+
+class CallFailed(NoAnswer):
+    """The `gh` call itself failed, so no answer arrived at all; such a call can be tried again."""
 
 
 class Stop(Exception):
@@ -88,19 +96,36 @@ def gh(*arguments, timeout):
         return subprocess.run(["gh", *arguments], check=False, capture_output=True, encoding="utf-8",
                               errors="replace", timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise NoAnswer(f"gh did not run: {error}") from error
+        raise CallFailed(f"gh did not run: {error}") from error
 
 
 def answer_of(*arguments, what):
     done = gh(*arguments, timeout=900)
     if done.returncode != 0:
-        raise NoAnswer(f"{what}: {done.stderr.strip() or 'gh failed without a text'}")
+        raise CallFailed(f"{what}: {done.stderr.strip() or 'gh failed without a text'}")
     return done.stdout
+
+
+def list_answer_of(*arguments, what):
+    """The answer of one whole list call, tried again when the call itself fails.
+
+    A `CallFailed` is transient, so the whole call is rerun from scratch. An answer that arrived in
+    full is a plain `NoAnswer` and is never retried: it is wrong, and repeating it changes nothing.
+    """
+    for attempt in range(1, LIST_ATTEMPTS + 1):
+        try:
+            return answer_of(*arguments, what=what)
+        except CallFailed as error:
+            if attempt == LIST_ATTEMPTS:
+                raise
+            print(f"{error}; trying again in {LIST_RETRY_SECONDS:.0f} s "
+                  f"(attempt {attempt + 1} of {LIST_ATTEMPTS})", file=sys.stderr, flush=True)
+            time.sleep(LIST_RETRY_SECONDS)
 
 
 def pages_of(path, what):
     """All pages of a list. `gh` fails as a whole when one page fails."""
-    text = answer_of("api", "--paginate", "--slurp", path, what=what)
+    text = list_answer_of("api", "--paginate", "--slurp", path, what=what)
     try:
         pages = json.loads(text)
     except ValueError as error:
@@ -114,16 +139,16 @@ def load_runs(repository):
     pages = pages_of(f"repos/{repository}/actions/runs?per_page=100", "runs")
     try:
         total = pages[0]["total_count"]
-        # A new run moves the others to later pages, so one run can come twice.
-        runs = {
-            item["id"]: Run(item["id"], item["workflow_id"], item["head_branch"], item["status"],
-                            item["conclusion"], datetime.fromisoformat(item["created_at"]))
-            for page in pages for item in page["workflow_runs"]
-        }
+        parsed = [Run(int(item["id"]), item["workflow_id"], item["head_branch"], item["status"],
+                      item["conclusion"], datetime.fromisoformat(item["created_at"]))
+                  for page in pages for item in page["workflow_runs"]]
     except (KeyError, TypeError, ValueError) as error:
         raise NoAnswer(f"runs: unexpected answer ({type(error).__name__}: {error})") from error
+    # A new run moves the others to later pages, so one run can come twice.
+    runs = {run.id: run for run in parsed}
     if len(runs) < total:
-        raise NoAnswer(f"runs: the list is partial, {len(runs)} of {total}")
+        raise NoAnswer(f"runs: the list is partial, {len(runs)} of {total}; a run may have been "
+                       "deleted while reading, run the script again")
     return list(runs.values())
 
 
@@ -165,7 +190,7 @@ def select(runs, refs, now):
 
 
 def summary(runs, selected):
-    lines = [f"{'':6}{'total':>8}{'delete':>8}{'keep':>8}"]
+    lines = [f"{'':6}{'total':>8}{'delete':>8}{'stay':>8}"]
     for name, (matching, delete) in selected.items():
         lines.append(f"{name:6}{len(matching):8}{len(delete):8}{len(matching) - len(delete):8}")
     other = len(runs) - sum(len(matching) for matching, _ in selected.values())
@@ -174,8 +199,14 @@ def summary(runs, selected):
 
 
 def parse_response(done):
-    """The answer of `gh api --include`: status line, headers, empty line, body."""
-    head, _, body = done.stdout.partition("\n\n")
+    """The answer of `gh api --include`: status line, headers, an empty line, the body.
+
+    GitHub ends the header lines and the empty line with a carriage return and a newline; the split
+    accepts a plain newline too.
+    """
+    parts = re.split(r"\r?\n\r?\n", done.stdout, maxsplit=1)
+    head = parts[0]
+    body = parts[1] if len(parts) > 1 else ""
     first, *lines = head.split("\n")
     match = re.match(r"HTTP/\S+ (\d{3})", first)
     headers = {name.lower(): value.strip() for name, separator, value in
@@ -328,7 +359,9 @@ def arguments():
     parser.add_argument("--repo", type=repository_argument,
                         help="OWNER/NAME; default: GITHUB_REPOSITORY, else the repository of this folder")
     parser.add_argument("--delete", action="store_true", help="delete; without it, only count")
-    parser.add_argument("--max-deletes", type=positive_int, default=math.inf, help="stop after so many")
+    parser.add_argument("--max-deletes", type=positive_int, default=math.inf,
+                        help="stop after so many delete attempts (a failed or already-gone answer "
+                             "consumes one too)")
     parser.add_argument("--max-minutes", type=positive_minutes, default=math.inf,
                         help="send no delete after this time, counted from the start")
     return parser.parse_args()
@@ -337,6 +370,7 @@ def arguments():
 def housekeeping(args):
     deadline = time.monotonic() + args.max_minutes * 60
     repository = repository_name(args.repo)
+    print(f"reading {repository}", flush=True)
     runs, refs = load(repository)
     selected = select(runs, refs, datetime.now(UTC))
     print(f"{repository}: {len(runs)} runs, {len(refs)} branch and tag names")
@@ -355,10 +389,10 @@ def interrupt(signal_number, frame):
 
 def main():
     args = arguments()
-    signal.signal(signal.SIGTERM, interrupt)
-    # Output to a pipe on Windows is not UTF-8 by default, and an error text holds any character.
-    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     try:
+        signal.signal(signal.SIGTERM, interrupt)
+        # Output to a pipe on Windows is not UTF-8 by default, and an error text holds any character.
+        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
         return housekeeping(args)
     except NoAnswer as error:
         print(f"No result, nothing was deleted: {error}", file=sys.stderr)

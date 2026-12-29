@@ -26,6 +26,7 @@ path, script = sys.argv[1:3]
 with open(path, encoding="utf-8") as file:
     world = json.load(file)
 log = {"calls": [], "sleeps": []}
+tried = {}
 clock = [1000.0]
 
 def save():
@@ -55,13 +56,17 @@ def run(command, **kwargs):
         if status == "hang":
             save()
             raise subprocess.TimeoutExpired(command, 60)
-        head = "".join(f"{name}: {value}\\n" for name, value in headers.items())
-        out = f"HTTP/2.0 {status} Text\\n{head}\\n{body}"
+        head = "".join(f"{name}: {value}\\r\\n" for name, value in headers.items())
+        out = f"HTTP/2.0 {status} Text\\n{head}\\r\\n{body}"
         code = 0 if status < 300 else 1
         err = "" if status < 300 else f"gh: HTTP {status}"
     else:
         what = "repo" if command[1] == "repo" else command[-1].split("?")[0].rsplit("/", 1)[1]
-        if what in world["fail"]:
+        number = tried.get(what, 0)
+        tried[what] = number + 1
+        plan = world["fail"].get(what, [])
+        # A call of `what` fails on its attempt number 0, 1, ...; "always" fails every attempt.
+        if plan == "always" or number in plan:
             code, err = 1, "gh: HTTP 502"
         else:
             out = world["answers"][what]
@@ -122,7 +127,9 @@ class SelectionTest(unittest.TestCase):
         self.assertEqual(deleted(runs, refs=("develop", "v1.0")), [])
 
     def test_a_deleted_branch_and_no_branch_get_no_exception(self):
-        self.assertEqual(deleted([run_of(1, branch="gone"), run_of(2, branch=None)]), [1, 2])
+        young = run_of(3, days=3, branch="gone")
+        runs = [run_of(1, branch="gone"), run_of(2, branch=None), young]
+        self.assertEqual(deleted(runs), [1, 2])
 
     def test_same_time_the_higher_id_is_newer(self):
         self.assertEqual(deleted([run_of(2), run_of(1)]), [1])
@@ -146,13 +153,18 @@ class ScriptTest(unittest.TestCase):
         self.world_file = Path(tmp.name) / "world.json"
         self.answers = {"branches": [[{"name": "develop"}]], "tags": [[{"name": "v1.0"}]],
                         "repo": "o/from-gh\n"}
-        self.failing = []
+        # A list call of `what` fails on the attempts in the list, or on every attempt for "always".
+        self.failing = {}
         self.deletes = {}
         self.runs([item(number) for number in (1, 2, 3)])
 
     def runs(self, items, total=None):
         total = len(items) if total is None else total
         self.answers["runs"] = [{"total_count": total, "workflow_runs": items}]
+
+    def list_calls(self, what):
+        """The recorded list calls of one kind (`runs`, `branches`, `tags`)."""
+        return [call for call in self.log["calls"] if call[-1].endswith(f"{what}?per_page=100")]
 
     def script(self, *arguments, repository="o/n", env=None):
         answers = {name: value if isinstance(value, str) else json.dumps(value)
@@ -219,12 +231,40 @@ class ScriptTest(unittest.TestCase):
     def test_a_failed_list_gives_no_result(self):
         for what in ("runs", "branches", "tags"):
             with self.subTest(what):
-                self.failing = [what]
+                self.failing = {what: "always"}
                 self.assert_no_result(self.script("--delete"))
 
     def test_a_partial_list_of_runs_gives_no_result(self):
         self.runs([item(1)], total=2)
         self.assert_no_result(self.script("--delete"))
+
+    def test_a_list_call_that_fails_once_is_tried_again(self):
+        self.failing = {"runs": [0]}
+        done = self.script("--delete")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.sent(), [3, 2, 1])
+        self.assertEqual(len(self.list_calls("runs")), 2)
+        self.assertEqual(self.log["sleeps"], [5.0, 1.0, 1.0])
+        self.assertEqual(len(done.stderr.splitlines()), 1, done.stderr)
+        self.assertIn("runs: gh: HTTP 502", done.stderr)
+        self.assertIn("trying again", done.stderr)
+
+    def test_a_list_call_that_fails_every_time_gives_no_result(self):
+        self.failing = {"runs": "always"}
+        done = self.script("--delete")
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertEqual(self.sent(), [])
+        self.assertEqual(len(self.list_calls("runs")), 3)
+        self.assertEqual(self.log["sleeps"], [5.0, 5.0])
+        self.assertEqual(done.stderr.count("trying again"), 2)
+
+    def test_an_unreadable_answer_is_not_tried_again(self):
+        self.answers["runs"] = "<html>"
+        done = self.script("--delete")
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertEqual(self.sent(), [])
+        self.assertEqual(len(self.list_calls("runs")), 1)
+        self.assertEqual(self.log["sleeps"], [])
 
     def test_no_branches_gives_no_result(self):
         self.answers["branches"] = [[]]
@@ -236,9 +276,13 @@ class ScriptTest(unittest.TestCase):
 
     def test_an_unreadable_answer_gives_no_result(self):
         good = dict(self.answers)
-        for what, answer in (("runs", "<html>"), ("runs", []), ("runs", [{"message": "no"}]),
-                             ("runs", [{"total_count": 1, "workflow_runs": [{"id": 1}]}]),
-                             ("branches", [{"message": "no"}]), ("tags", "")):
+        bad_id = item(1)
+        bad_id["id"] = "soon"
+        cases = (("runs", "<html>"), ("runs", []), ("runs", [{"message": "no"}]),
+                 ("runs", [{"total_count": 1, "workflow_runs": [{"id": 1}]}]),
+                 ("runs", [{"total_count": 1, "workflow_runs": [bad_id]}]),
+                 ("branches", [{"message": "no"}]), ("tags", ""))
+        for what, answer in cases:
             with self.subTest(what=what, answer=answer):
                 self.answers = {**good, what: answer}
                 self.assert_no_result(self.script("--delete"))
@@ -368,7 +412,7 @@ class ScriptTest(unittest.TestCase):
                 self.assertIn(f"{expected}: 3 runs", done.stdout)
 
     def test_no_repository_gives_no_result(self):
-        self.failing = ["repo"]
+        self.failing = {"repo": "always"}
         self.assert_no_result(self.script("--delete", repository=None))
 
     def test_wrong_arguments_give_64_and_call_nothing(self):
@@ -402,6 +446,7 @@ class ScriptTest(unittest.TestCase):
         self.deletes = {"1": [[500, {}, "větev"]]}
         done = self.script("--delete", env={"PYTHONIOENCODING": "cp1252"})
         self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
 
 
 if __name__ == "__main__":
