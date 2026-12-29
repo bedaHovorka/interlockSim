@@ -18,10 +18,16 @@ If the superpowers plugin is installed, this skill works together with `superpow
 
 ## Steps
 
-1. **Look first.** Read the issue, the code it touches, `docs/ESTIMATE_ACTUALS.md` and the memory notes
-   on the topic. Check existing issues before you invent a task. Never ask the owner what the repository
+1. **Look first.** Read the issue with all its comments (`gh issue view <number> --json body,comments`), the code it
+   touches, `docs/ESTIMATE_ACTUALS.md` and the memory notes on the topic. The owner puts later decisions into the
+   comments (#1892). Check existing issues before you invent a task. Never ask the owner what the repository
    already answers. Let the `project-assistant` collect the data: past rows of the same kind, real numbers of similar
    work, and existing issues on the topic.
+
+1a. **Hear the customers.** For a new goal, stage or feature that a user will see, run the skill `customer-view` now, in
+   the mode "feature". For a replan, run it after step 4, in the mode "retrospective", with the proposed changes as
+   part E of its sheet. Put the short part of the report into the plan. A recommendation that changes the scope is a
+   fork: ask it as in step 3. Skip this step for all other work.
 
 2. **Ask the time box first.** "By when, and in how many PRs?" Everything else is sized against the answer.
 
