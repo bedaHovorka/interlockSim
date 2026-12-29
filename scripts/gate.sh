@@ -61,6 +61,7 @@ python3 .claude/skills/retrospective/memory_check_test.py
 python3 scripts/project_data_test.py
 python3 scripts/rebaseline_timeouts_test.py
 python3 scripts/check_circular_deps_test.py
+python3 scripts/actions_housekeeping_test.py
 ./gradlew build detekt ktlintCheck test integrationTest
 
 if [[ "$mode" == full ]]; then

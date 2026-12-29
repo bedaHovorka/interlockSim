@@ -1,0 +1,45 @@
+name: Actions Run Housekeeping
+
+# Deletes old workflow runs by the rules in scripts/actions_housekeeping.py. A deleted run cannot
+# come back, so a manual start is a dry run unless dry_run is unticked.
+# GITHUB_TOKEN has 1000 requests per hour, shared by all workflows of the repository. The limits
+# below leave a part of it to the others; what is left over is deleted on the next day.
+
+on:
+  schedule:
+    - cron: '23 3 * * *'  # daily, at night in Europe
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Only count, delete nothing'
+        type: boolean
+        default: true
+
+concurrency:
+  group: actions-housekeeping
+  cancel-in-progress: false
+
+jobs:
+  housekeeping:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write   # delete workflow runs
+      contents: read   # checkout, list branches and tags
+    timeout-minutes: 45
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+
+    - name: Delete old workflow runs
+      env:
+        GH_TOKEN: ${{ github.token }}
+        DELETE: ${{ github.event_name == 'schedule' || inputs.dry_run == false }}
+      run: |
+        arguments=(--max-deletes 700 --max-minutes 30)
+        if [[ "$DELETE" == "true" ]]; then
+          arguments+=(--delete)
+        fi
+        python3 scripts/actions_housekeeping.py "${arguments[@]}"
