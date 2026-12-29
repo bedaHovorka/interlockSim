@@ -50,7 +50,8 @@ If the superpowers plugin is installed, this skill works together with `superpow
    high value, next to the rows of `docs/ESTIMATE_ACTUALS.md` that you compare with. Days count from the first
    PR to the last merge, as in that table; work before the first PR goes into the note. For work on
    documents, hooks and skills, start from the real days of #1874, #1877 and #1876 (0.1 to 0.2): all three estimates
-   were 2.5 to 10 times too high. Calculate run hours
+   were 2.5 to 10 times too high. The work before the first PR took 0.5 to 0.7 hours in
+   #1879, #1891 and #1892; two of the estimates were 2 to 4 times too high. Calculate run hours
    from code and measured rates (runs x cycles x seconds per cycle). If no similar past work exists, say
    so. For dispatcher or prompt work the estimate comes from the `agent-design` skill.
 
