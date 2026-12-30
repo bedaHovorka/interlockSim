@@ -53,7 +53,7 @@ two exceptions.
    | Python and Bash scripts | `kotlin-tech-lead`; for `.claude/hooks/` and `scripts/gate.sh` then `traffic-simulation-expert` approves |
    | Layouts (XML), interlocking rules, dispatcher behaviour, `docs/RAILWAY_KNOWLEDGE.md`, `docs/CZECH_RAILWAY_TERMINOLOGY.md` | `railway-civil-engineer` |
    | Prompts, tools, Koog, Ollama | `agent-architect` |
-   | `TEAM.md`, agent files, skills `agent-design`, `dispatcher-run`, `customer-view`, `issue-election`, `llm-bugfix` and `gui-acceptance` (without its script and its table of positions) | `agent-architect`, then `traffic-simulation-expert` approves |
+   | `TEAM.md`, agent files, skills `agent-design`, `dispatcher-run`, `customer-view`, `issue-election`, `llm-bugfix` and `gui-acceptance` (without its script, its test, and the positions in its section "Where things are") | `agent-architect`, then `traffic-simulation-expert` approves |
    | GUI, or a new or changed Python or Bash script | `qa-engineer` |
    | Code that the Java version also had, null safety | `java-senior-dev` |
 

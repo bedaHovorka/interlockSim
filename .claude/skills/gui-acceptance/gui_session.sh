@@ -10,7 +10,7 @@
 #   gui_session.sh stop  <session-dir>
 #
 # The screen is 1600x1000. A key has the name that xdotool knows: Return, Escape, F1, ctrl+s, alt+F4.
-# The program runs in <session-dir>/work, so file arguments of the program must be absolute. --file
+# The program runs in <session-dir>/work, so other file arguments of the program must be absolute. --file
 # copies a file into that folder, and the program then takes its name alone: --file a/loop.xml --
 # simgui loop.xml. The paths of --jar and --file can be relative. JVM options go through the variable
 # JAVA_TOOL_OPTIONS.
@@ -172,11 +172,20 @@ remove_records() { # <name of a process>...
 	rm -f "${dir:?}/display"
 }
 
+# Whether a socket file of the display stands and no server has it. A server of another start can
+# claim the number between the check and its kernel list, so the caller asks again after a moment.
+is_leftover_socket() { # <display number>
+	[[ -e "/tmp/.X11-unix/X$1" && -z "$(display_sockets "$1")" ]]
+}
+
 # Ends the recorded processes and removes their records.
 # 1: something of them is left. 2: a record is damaged, so its process is not known.
 end_session() {
 	local name pid started status number="" failed=0 damaged=0 ended=()
-	[[ -f "$dir/display" ]] && read -r number <"$dir/display"
+	if [[ -f "$dir/display" ]]; then
+		read -r number <"$dir/display" || number=""
+		[[ "$number" =~ ^[0-9]+$ ]] || { echo "gui_session: damaged session file: $dir/display" >&2; damaged=1; }
+	fi
 	for name in app openbox xvfb; do
 		status=0
 		load_record "$name" || status=$?
@@ -191,8 +200,10 @@ end_session() {
 		fi
 	done
 	((failed == 0)) || return 1
-	# A socket that a server listens on belongs to one that took the number in the meantime.
-	if [[ "$number" =~ ^[0-9]+$ && -e "/tmp/.X11-unix/X$number" && -z "$(display_sockets "$number")" ]]; then
+	# A socket that a server listens on belongs to one that took the number in the meantime. A
+	# server of another start can also claim the number between the two checks: when the socket
+	# stands with no server, the moment after, the same two checks must say it again.
+	if [[ "$number" =~ ^[0-9]+$ ]] && is_leftover_socket "$number" && sleep 0.1 && is_leftover_socket "$number"; then
 		echo "gui_session: the socket /tmp/.X11-unix/X$number is left over" >&2
 		failed=1
 	fi
@@ -210,7 +221,7 @@ lock_session() {
 use_session_display() {
 	local number pid started
 	[[ -f "$dir/display" && -f "$dir/xvfb.proc" ]] || die 2 "no session in $dir: run start first"
-	read -r number <"$dir/display"
+	read -r number <"$dir/display" || number=""
 	[[ "$number" =~ ^[0-9]+$ ]] || die 2 "damaged session file: $dir/display"
 	is_alive xvfb || die 2 "the Xvfb of this session has ended: run stop"
 	read_record xvfb
@@ -233,12 +244,6 @@ serves_or_ended() { # <display number>
 	serves_display "$1" || ! is_alive xvfb
 }
 
-# Whether the lock file of the display names another process than the recorded Xvfb.
-is_locked_by_another() { # <display number>
-	local pid started owner
-	read_record xvfb && [[ -r "/tmp/.X$1-lock" ]] && read -r owner <"/tmp/.X$1-lock" && [[ "$owner" != "$pid" ]]
-}
-
 # Starts Xvfb and sets `number` to a display that this very process holds the socket of.
 start_xvfb() {
 	local attempt
@@ -250,8 +255,13 @@ start_xvfb() {
 		spawn xvfb Xvfb ":$number" -screen 0 "${WIDTH}x${HEIGHT}x24" -nolisten tcp
 		wait_for xvfb "$SERVER_SECONDS" serves_or_ended "$number"
 		! serves_display "$number" || return 0
-		# Only a number that another server took is worth a new try.
-		if ! is_locked_by_another "$number" || ((attempt == DISPLAY_ATTEMPTS)); then
+		# Another server took the number in the meantime, with a lock or without one: worth a new
+		# try. A crash that took nothing is not, and the limit of the attempts ends the search.
+		if ((attempt == DISPLAY_ATTEMPTS)); then
+			fail_start xvfb "xvfb ended"
+		elif [[ -n "$(display_sockets "$number")" || -e "/tmp/.X$number-lock" ]]; then
+			continue
+		else
 			fail_start xvfb "xvfb ended"
 		fi
 	done
@@ -425,7 +435,7 @@ main() {
 	fi
 	[[ "$(uname -s)" == Linux ]] || die 2 "this script runs on Linux only"
 	(($# >= 2)) || usage
-	local command=$1 lock
+	local command=$1
 	dir=$2
 	shift 2
 	[[ -n "$dir" ]] || usage "the session folder is empty"

@@ -1,6 +1,6 @@
 ---
 name: gui-acceptance
-description: Use when an agent must start, see or operate the Swing GUI of interlockSim - an acceptance test of the simulation by the station-dispatcher, of the editor by the railway-civil-engineer, or a GUI test by the qa-engineer - or when a task needs a screenshot of the running program. Not for a start that the owner wants on the real screen, and not for the automated Swing tests
+description: Use when an agent must start, see or operate the Swing GUI of interlockSim - an acceptance test of the simulation by the station-dispatcher, of the editor by the railway-civil-engineer, or a GUI test by the qa-engineer - or when a task needs a screenshot of the running program. Not for a start that the owner wants on the real screen, and not for the automated Swing tests.
 ---
 
 # GUI acceptance
@@ -21,9 +21,11 @@ job with it? The simulation belongs to the `station-dispatcher`, the editor to t
    rebuild changes the jar under a running program. A tester does not build.
 2. Give the role, the scenario, the absolute paths of this file and of the jar, its commit, and a folder under
    `~/.cache/<session-topic>/`, one for each tester.
-3. Not during a live LLM run, a measurement or a gate: it uses the CPU.
+3. Not during a live LLM run, a measurement or a gate: it uses the CPU (an example with "AI" in its name also uses
+   the GPU).
 4. An example with "AI" in its name uses the GPU. Name it in the task with its minutes, and follow steps 1 and 3 of the
-   skill `dispatcher-run`: at most 15 minutes from `start` to `stop` without an approved plan, and not beside a gate.
+   skill `dispatcher-run`: at most 15 minutes from `start` to `stop` without an approved plan (wall time; the 15 live
+   minutes of step 1 still count over all reruns of the same question), and not beside a gate.
    A GUI trial is never a measured run.
 
 ## Steps for the tester
@@ -39,15 +41,17 @@ $G stop  $D
 
 1. Write down the tasks of your role before you look at the screen.
 2. Start. Each start gets a new folder (`s1`, `s2`), because a second start overwrites the log. The program
-   runs in `$D/work`, and `simgui` reads only files there: `--file` copies them in. In a file dialog, type absolute
-   paths. Save layouts only into your own folder. Start no "AI" example that the task does not name.
+   runs in `$D/work`, and `simgui` reads only files there: `--file` copies them in. In a file dialog, type an
+   absolute path into your own folder (`$D/<name>`). Save layouts only into your own folder, and name every `shot`
+   only inside that same folder. Start no "AI" example that the task does not name.
 3. Work in a loop: take a picture, read it, do one action, take the next picture. The table below saves
    time, but check each position in a picture of this session before you click it.
 4. Wait 0.5 s after a click, and 1.5 s after a dialog or a file. "Step Time" runs at the chosen speed: 20 s at 1x take
    20 s. The simulation runs on while you read: pause it before you study a picture. Your own slowness is no finding.
    Until #1954 is fixed, the dispatcher does not work during "Step Event" and "Step Time": trains wait at signals and
    queued trains are not admitted. Use the steps only to look at movement. To judge the dispatcher, use Play, then Pause.
-   "Stop" in Pause takes about 10 s (#1954). A layout from a file has no dispatcher (#1955).
+   "Stop" in Pause takes about 10 s (#1954). A layout from a file has no dispatcher (#1955): the run ends at about
+   199 s with FATAL "no route extension" in `app.log`, and the dock shows only "End: TERMINATED_EARLY" (#1957).
 5. If a command fails, read its message. "has ended" or "app ended" is a finding if you did not end the program:
    read `app.log` in the session folder. This is the only log that an acceptance test reads. "not found", "cannot
    write" or "wrong arguments" is a mistake in the call and no finding.
@@ -101,7 +105,7 @@ An acceptance is advice. It never says that a run is safe, and it is no pass mar
 
 ## Keep this skill current
 
-A tester reports a wrong position, and the calling session corrects the table. The part of `gui_session_test.py` that
+A tester reports a wrong position, and the calling session corrects the section "Where things are". The part of `gui_session_test.py` that
 uses the real program is not in the gate: run it after a change of the script or of the toolbar, with
 `GUI_SESSION_TEST_JAR=<jar>`. Changes to the script follow the rules for scripts in `TEAM.md`.
 

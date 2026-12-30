@@ -7,7 +7,6 @@ The second part runs the real programs and takes about half a minute. It runs on
 GUI_SESSION_TEST_JAR names the jar to test: the gate has no jar of the commit that it checks.
 """
 
-import fcntl
 import os
 import shutil
 import signal
@@ -27,33 +26,117 @@ REAL_TOOLS = ("Xvfb", "openbox", "xdotool", "import", "magick")
 SYSTEM_TOOLS = ("bash", "uname", "sed", "dirname", "mkdir", "rm", "mv", "tail", "sleep", "setsid", "flock",
                 "timeout", "readlink", "tr", "cp")
 
-# The lock of the server that wins the race against the fake Xvfb.
-TAKEN_LOCK = f"{1:>10}\n"
 LOOP = "while :; do sleep 0.05; done\n"
 FAKE_XVFB = """
 import os, signal, socket, sys, time
 number = sys.argv[1].removeprefix(":")
 path = f"/tmp/.X11-unix/X{number}"
+lock_path = f"/tmp/.X{number}-lock"
+taken = f"Server is already active for display {number}"
+
+def drop(file):
+    try:
+        os.unlink(file)
+    except FileNotFoundError:
+        pass
+
+def holder_is_dead(holder):
+    if not holder.isdigit():
+        return False
+    try:
+        os.kill(int(holder), 0)
+    except PermissionError:
+        return False
+    except ProcessLookupError:
+        return True
+    return False
+
+def given_up(claimed):
+    # One record for each attempt, in the order that the script tried the numbers.
+    with open(os.environ["FAKE_LOG"] + ".claims", "a", encoding="utf-8") as log:
+        log.write(f"{number} {1 if claimed else 0}\\n")
+
+def is_claimed():
+    # A display is claimed by a lock file or by the socket that a live server listens on.
+    if os.path.exists(lock_path):
+        return True
+    with open("/proc/net/unix", encoding="utf-8") as kernel:
+        return any(line.split()[-1].removeprefix("@") == path for line in kernel if line.strip())
+
+def claim_display_lock(owner):
+    # A real Xvfb keeps the lock of the display that it took while it serves it, and one that ends
+    # leaves its lock behind. A lock of an ended server stands in the way until someone takes it
+    # over: wait for the holder's end, clear the stale lock and write our own. If a live holder
+    # stands in the way for good, the write fails and a claim stays with the display all the same.
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            with open(lock_path, "x", encoding="utf-8") as lock:
+                lock.write(f"{owner:>10}\\n")
+            return True
+        except FileExistsError:
+            try:
+                with open(lock_path, encoding="utf-8") as lock:
+                    holder = lock.read().strip()
+            except FileNotFoundError:
+                continue
+            if holder_is_dead(holder):
+                drop(lock_path)
+                continue
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.01)
+
 with open(os.environ["FAKE_LOG"] + ".numbers", "a+", encoding="utf-8") as log:
     log.write(number + "\\n")
     log.seek(0)
     attempts = len(log.readlines())
-# Another start took the number first: its lock is there, and this server ends as Xvfb does.
+
+def taken_message():
+    # A real Xvfb keeps the lock of the display that it took while it serves it. One that finds the
+    # display taken ends here: with the lock of the winner still there, or with its own written now.
+    # Both keep the search of the script from coming back to the number.
+    claim_display_lock(os.environ["TAKEN_TOKEN"])
+    given_up(True)
+    sys.exit(taken)
+
 if attempts <= int(os.environ.get("TAKEN_TIMES", "0")):
-    with open(f"/tmp/.X{number}-lock", "x", encoding="utf-8") as lock:
-        lock.write(f"{1:>10}\\n")
-    sys.exit(f"Server is already active for display {number}")
+    taken_message()
 if os.environ.get("XVFB_FAILS"):
+    # The script decides in the next instant whether the number is worth another try. A copy of the
+    # suite that runs along can claim it in just that instant: before the end, wait a moment for
+    # such a claim, so that the record of the test tells a legitimate retry apart from a crash.
+    claimed = is_claimed()
+    deadline = time.monotonic() + 0.5
+    while not claimed and time.monotonic() < deadline:
+        time.sleep(0.01)
+        claimed = is_claimed()
+    given_up(claimed)
     sys.exit("boom from Xvfb")
+if attempts <= int(os.environ.get("LOCKLESS_TIMES", "0")):
+    # The number is claimed by a server that keeps no lock: wait until the claim of the test (or of
+    # a copy of the suite that runs along) shows, so that the script meets it, then end as Xvfb does.
+    deadline = time.monotonic() + 8
+    while not is_claimed() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    given_up(is_claimed())
+    sys.exit(taken)
+if not claim_display_lock(os.getpid()):
+    given_up(True)
+    sys.exit(taken)
 with open(os.environ["FAKE_LOG"] + ".xvfb", "w", encoding="utf-8") as log:
     log.write(f"{os.environ.get('DISPLAY')} {os.environ.get('WAYLAND_DISPLAY')}")
 server = socket.socket(socket.AF_UNIX)
 server.bind(path)
 server.listen()
+with open(os.environ["FAKE_LOG"] + ".sockets", "a", encoding="utf-8") as log:
+    log.write(f"{number} {os.stat(path).st_ino}\\n")
+given_up(True)
 
 def leave(*_):
     if not os.environ.get("KEEP_SOCKET"):
-        os.unlink(path)
+        drop(path)
+    drop(lock_path)
     sys.exit(0)
 
 signal.signal(signal.SIGTERM, leave)
@@ -141,9 +224,14 @@ class FakeProgramsTest(ScriptTest):
         self.jar = self.tmp / "app.jar"
         self.jar.touch()
         self.log = self.tmp / "fake.log"
+        # A real Xvfb writes its pid into the lock of the display that it takes. The fake that lost
+        # the race writes the pid of this test instead: another suite of the same pid runs never,
+        # so the cleanup knows the locks of this run alone and leaves the locks of others alone.
+        self.token = str(os.getpid())
+        self.taken_lock = f"{self.token:>10}\n"
         self.env = {
             "PATH": str(self.bin), "JAVA_HOME": str(self.tmp / "jdk"), "FAKE_LOG": str(self.log),
-            "DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0",
+            "DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0", "TAKEN_TOKEN": self.token,
         }
         self.numbers = []
         self.addCleanup(self.remove_leftovers)
@@ -152,23 +240,58 @@ class FakeProgramsTest(ScriptTest):
         killed = self.started_here()
         for pid in killed:
             os.kill(pid, signal.SIGKILL)
-        # A server is still listening for a moment after KILL.
+        # A server is still listening for a moment after KILL, and the kernel stops answering a
+        # display only when the socket of its server closes. The start of the next test must not
+        # meet that name: wait until every display of this test is free again.
         deadline = time.monotonic() + 5
-        while any(map(is_running, killed)) and time.monotonic() < deadline:
+        while (any(map(is_running, killed)) or any(map(is_served, self.numbers))) and time.monotonic() < deadline:
             time.sleep(0.01)
         for number in self.tried_numbers():
             lock = Path(f"/tmp/.X{number}-lock")
-            if lock.is_file() and lock.read_text(encoding="utf-8") == TAKEN_LOCK:
-                lock.unlink()
-        for number in self.numbers:
-            # A real session can have the number by now.
-            if not is_served(number):
-                Path(f"/tmp/.X11-unix/X{number}").unlink(missing_ok=True)
+            try:
+                owner = lock.read_text(encoding="utf-8").strip()
+            except FileNotFoundError:
+                continue
+            # A lock that a fake of this process lost the race for, or one whose fake is dead now.
+            # The lock of a live server, of another copy or of a real Xvfb, stays where it is.
+            if owner == self.token or (owner.isdigit() and not is_running(int(owner))):
+                lock.unlink(missing_ok=True)
+        # A real session can have the number by now, and the kept socket of a server of another copy
+        # of the suite must stand for the check of its own stop: unlink only a socket that a fake of
+        # this test bound, and only when no server holds it at this moment. The numbers of the tries
+        # that ended before the display record was written are in it, so that no socket of an ended
+        # start is left to stand in the way of the next one.
+        holders = self.socket_holders()
+        for number in dict.fromkeys([*self.tried_numbers(), *self.numbers]):
+            socket_file = Path(f"/tmp/.X11-unix/X{number}")
+            try:
+                inode = socket_file.stat().st_ino
+            except FileNotFoundError:
+                continue
+            if not is_served(number) and holders.get(number) == inode:
+                socket_file.unlink()
 
     def tried_numbers(self):
         """The display numbers that the fake Xvfb was started with, in order."""
         log = Path(f"{self.log}.numbers")
         return [int(line) for line in log.read_text(encoding="utf-8").split()] if log.exists() else []
+
+    def claim_records(self):
+        """The (display, was the number claimed at its end) record of each attempted Xvfb, in order."""
+        log = Path(f"{self.log}.claims")
+        return [line.split() for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+
+    def socket_holders(self):
+        """The inode of each socket that a fake of this test has bound, per display number."""
+        log = Path(f"{self.log}.sockets")
+        if not log.exists():
+            return {}
+        return {int(number): int(inode) for number, inode in
+                (line.split() for line in log.read_text(encoding="utf-8").splitlines())}
+
+    def is_claimed(self, number):
+        """Whether anything holds the display: the lock of an Xvfb or the socket of a server."""
+        return Path(f"/tmp/.X{number}-lock").is_file() or is_served(number)
 
     def started_here(self):
         """The processes that name the folder of this test on their command line."""
@@ -252,12 +375,20 @@ class FakeProgramsTest(ScriptTest):
         self.assertEqual({"xvfb", "openbox", "app"}, set(pids))
         # They outlive the shell of `start`, each in a session of its own.
         self.assertEqual(pids, {name: os.getsid(pid) for name, pid in pids.items()})
+        # The Xvfb keeps the lock of its display with its own pid in it, as a real Xvfb does.
+        self.assertEqual(f"{pids['xvfb']:>10}\n", Path(f"/tmp/.X{number}-lock").read_text(encoding="utf-8"))
         java_line = Path(f"{self.log}.java").read_text(encoding="utf-8")
         self.assertIn(f"-ea -Djava.util.prefs.userRoot={self.session}/prefs -jar {self.jar} exampleGui a name",
                       java_line)
         self.assert_exit(0, self.gui("stop", self.session))
         self.assert_all_ended(pids)
-        self.assertFalse(Path(f"/tmp/.X11-unix/X{number}").exists())
+        # The socket of the display of this session is gone. A server of a copy of the suite that
+        # runs along can have the number by then: its socket is a new one, at another inode.
+        inode = self.socket_holders().get(number)
+        if inode is not None:
+            socket_file = Path(f"/tmp/.X11-unix/X{number}")
+            self.assertFalse(socket_file.exists() and socket_file.stat().st_ino == inode,
+                             "the socket of the display of this session is left over")
         self.assert_exit(2, self.gui("stop", self.session), "no session")
 
     def test_input_goes_only_to_the_display_of_the_session(self):
@@ -333,6 +464,26 @@ class FakeProgramsTest(ScriptTest):
         self.assert_exit(2, self.gui("stop", self.session), "damaged")
         (self.session / "xvfb.proc").unlink()
 
+    def damaged_display(self, text):
+        """A session whose display record the script did not write."""
+        pids = self.started()
+        (self.session / "display").write_text(text, encoding="utf-8")
+        self.assert_exit(2, self.gui("click", self.session, 1, 1),
+                         f"damaged session file: {self.session}/display")
+        return pids
+
+    def test_an_empty_display_file_exits_two(self):
+        pids = self.damaged_display("")
+        self.assert_exit(2, self.gui("stop", self.session),
+                         f"damaged session file: {self.session}/display")
+        self.assert_all_ended(pids)
+
+    def test_a_display_file_without_a_newline_exits_two(self):
+        pids = self.damaged_display("29999")
+        self.assert_exit(2, self.gui("stop", self.session),
+                         f"damaged session file: {self.session}/display")
+        self.assert_all_ended(pids)
+
     def test_a_program_that_ignores_term_is_killed(self):
         pids = self.started(IGNORE_TERM="1")
         began = time.monotonic()
@@ -351,12 +502,27 @@ class FakeProgramsTest(ScriptTest):
         self.assert_all_ended({})
         self.assertEqual([], self.started_here())
 
+    def wait_for_free_display(self, number, deadline):
+        path = f"/tmp/.X11-unix/X{number}"
+        while Path(path).exists() or is_served(number):
+            self.assertLess(time.monotonic(), deadline, f"display :{number} never became free")
+            time.sleep(0.01)
+
     def serve(self, number):
         """A server that has only the path of the display, as some have."""
         server = socket.socket(socket.AF_UNIX)
         self.addCleanup(server.close)
         path = f"/tmp/.X11-unix/X{number}"
-        server.bind(path)
+        # A name that another server has just given up can still be in the way, and a claim of the
+        # copy of the suite that runs along can land on it: wait for the name to be free, take it,
+        # and wait for a free name again if that take lost a race.
+        deadline = time.monotonic() + 20
+        self.wait_for_free_display(number, deadline)
+        try:
+            server.bind(path)
+        except OSError:
+            self.wait_for_free_display(number, deadline)
+            server.bind(path)
         self.addCleanup(Path(path).unlink, missing_ok=True)
         server.listen()
         return Path(path)
@@ -387,6 +553,8 @@ class FakeProgramsTest(ScriptTest):
         self.assert_all_ended(pids)
 
     def test_a_locked_folder_is_refused(self):
+        import fcntl  # not on Windows, where this whole test is skipped
+
         pids = self.started()
         folder = os.open(self.session, os.O_RDONLY)
         try:
@@ -550,21 +718,78 @@ exec {real} "$@"
     def test_a_display_that_is_taken_meanwhile_gives_the_next_number(self):
         pids = self.started(TAKEN_TIMES="2")
         tried = self.tried_numbers()
-        self.assertEqual(3, len(set(tried)), tried)
+        # The search gave up at least the first two numbers, and a second copy of the suite that
+        # runs at the same time can claim more on the way. None of them comes back, and the session
+        # runs on the last one. That a given-up number is still claimed now is left to the one that
+        # claimed it: its own search and end of session can have come first.
+        records = self.claim_records()
+        self.assertEqual(len(tried), len(set(tried)), tried)
+        self.assertGreaterEqual(len(tried), 3, tried)
         self.assertEqual(tried[-1], self.numbers[0])
-        for number in tried[:2]:
-            self.assertEqual(TAKEN_LOCK, Path(f"/tmp/.X{number}-lock").read_text(encoding="utf-8"))
+        for number, was_claimed in records[:-1]:
+            self.assertTrue(int(was_claimed) or self.is_claimed(number), (tried, records))
         self.assert_exit(0, self.gui("stop", self.session))
         self.assert_all_ended(pids)
 
+    def test_a_claim_without_a_lock_is_retried(self):
+        # A server can hold a display over a socket with no lock file at all. The script must let the
+        # claim stand and search on, while a plain crash, with no claim, still ends the start.
+        command = [shutil.which("bash"), str(SCRIPT), "start", str(self.session), "--jar", str(self.jar),
+                   "--", "edit"]
+        with subprocess.Popen(command, env={**self.env, "LOCKLESS_TIMES": "1"}, cwd=self.tmp,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as script:
+            deadline = time.monotonic() + 10
+            while not self.tried_numbers():
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.01)
+            claimed = self.serve(self.tried_numbers()[0])
+            inode = claimed.stat().st_ino
+            self.assertEqual(0, script.wait(timeout=30), (claimed, script.stderr.read()))
+        tried = self.tried_numbers()
+        self.numbers.append(int((self.session / "display").read_text(encoding="utf-8")))
+        # The first display was claimed by the server of this test. The search went on to another
+        # one, and a copy of the suite that runs along can claim numbers in between, none of which
+        # comes back.
+        records = self.claim_records()
+        self.assertEqual(len(tried), len(set(tried)), tried)
+        self.assertGreaterEqual(len(tried), 2, tried)
+        self.assertEqual(tried[-1], self.numbers[0])
+        self.assertEqual(inode, claimed.stat().st_ino, "the claim was taken away")
+        for number, was_claimed in records[:-1]:
+            self.assertTrue(int(was_claimed) or self.is_claimed(number), (tried, records))
+        self.assert_exit(0, self.gui("stop", self.session))
+        self.assert_all_ended(recorded_pids(self.session))
+
     def test_the_search_for_a_display_has_a_limit(self):
         self.assert_exit(1, self.start(TAKEN_TIMES="1000"), "Server is already active")
-        self.assertEqual(20, len(self.tried_numbers()))
+        tried = self.tried_numbers()
+        # The search ends at or under the limit of the attempts. With no second set of searches
+        # running along it ends with the try that the limit names; the claim of an attempt can end
+        # in the meantime, and then the search is right to end early. Every gave-up number was
+        # claimed at the end of its attempt, and none of them comes back.
+        self.assertLessEqual(len(tried), 20, tried)
+        self.assertEqual(len(tried), len(set(tried)), tried)
+        self.assertTrue(tried, "the search made no attempt")
+        records = self.claim_records()
+        self.assertEqual(len(records), len(tried), (tried, records))
+        self.assertTrue(all(int(was_claimed) for _, was_claimed in records), (tried, records))
+        # Most of the locks of the gave-up tries name the token of this suite.
+        ours = [number for number in tried
+                if Path(f"/tmp/.X{number}-lock").is_file()
+                and Path(f"/tmp/.X{number}-lock").read_text(encoding="utf-8") == self.taken_lock]
+        self.assertTrue(ours, tried)
         self.assert_all_ended({})
 
     def test_an_xvfb_that_fails_for_another_reason_is_not_tried_again(self):
         self.assert_exit(1, self.start(XVFB_FAILS="1"), "boom from Xvfb")
-        self.assertEqual(1, len(self.tried_numbers()))
+        records = self.claim_records()
+        # A number that another party claims while the search runs is worth a new try, also for a
+        # copy of the suite that runs along. A number that nothing claims is not: every attempt
+        # before the last one must have seen the claim that brought the search further.
+        self.assertTrue(records, "the search made no attempt")
+        for number, was_claimed in records[:-1]:
+            self.assertTrue(int(was_claimed) or self.is_claimed(number),
+                            f"the search went on from :{number} with no claim, records: {records}")
         self.assert_all_ended({})
 
     def test_two_sessions_run_side_by_side(self):
