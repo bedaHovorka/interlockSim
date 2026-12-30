@@ -58,6 +58,7 @@ python3 .claude/hooks/agent_model_guard_test.py
 python3 .claude/hooks/ktlint_check_test.py
 python3 .claude/hooks/session_start_test.py
 python3 .claude/skills/retrospective/memory_check_test.py
+python3 .claude/skills/gui-acceptance/gui_session_test.py
 python3 scripts/project_data_test.py
 python3 scripts/rebaseline_timeouts_test.py
 python3 scripts/check_circular_deps_test.py
