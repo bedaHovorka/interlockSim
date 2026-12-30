@@ -20,9 +20,14 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isSameInstanceAs
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
+import io.mockk.Runs
+import io.mockk.every
+import io.mockk.just
+import io.mockk.mockkConstructor
+import io.mockk.unmockkConstructor
+import io.mockk.verify
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
@@ -196,18 +201,21 @@ class MainArgumentParsingTest {
 			}
 		}
 
-		@Disabled(
-			"simgui schedules Swing GUI creation on the EDT; calling main(\"simgui\") can " +
-				"create Swing UI and fail asynchronously in headless environments. " +
-				"Argument parsing for GUI modes is covered by dedicated " +
-				"integration tests (see MainEditModeTest for the edit-mode equivalent pattern)."
-		)
 		@Test
 		fun `simgui mode selected with simgui argument`() {
-			// GUI mode invocation is intentionally not exercised here because calling
-			// main(arrayOf("simgui")) can create Swing UI and fail asynchronously in
-			// headless environments. Argument parsing for GUI modes should be covered
-			// by dedicated GUI/integration tests or by the pure parseMode() function above.
+			// Main is replaced inside main(), so no Frame is created and the test runs without a display.
+			// What loadSimWithGui does with its arguments is covered by MainGuiRunNameTest.
+			mockkConstructor(Main::class)
+			try {
+				every { anyConstructed<Main>().loadSimWithGui(any()) } just Runs
+				val args = arrayOf("simgui", "network.xml")
+
+				main(args)
+
+				verify(exactly = 1) { anyConstructed<Main>().loadSimWithGui(args) }
+			} finally {
+				unmockkConstructor(Main::class)
+			}
 		}
 
 		// NOTE: edit mode test moved to MainEditModeTest.kt to ensure proper Frame disposal

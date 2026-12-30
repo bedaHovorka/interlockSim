@@ -129,9 +129,10 @@ class ExampleLoadingTest : KoinTestBase() {
 			val args = arrayOf("example")
 
 			// Act - this should log a warning but not throw
-			main.runExample(args)
+			val outcome = main.runExample(args)
 
-			// Assert - no exception thrown
+			// Assert - no run was started
+			assertThat(outcome).isEqualTo(RunOutcome.NOT_STARTED)
 		}
 
 		/**
@@ -144,9 +145,10 @@ class ExampleLoadingTest : KoinTestBase() {
 			val args = arrayOf("example", "unknownExample", "100")
 
 			// Act - should log error but not throw
-			main.runExample(args)
+			val outcome = main.runExample(args)
 
-			// Assert - no exception thrown
+			// Assert - no run was started
+			assertThat(outcome).isEqualTo(RunOutcome.NOT_STARTED)
 		}
 
 		/**
@@ -159,9 +161,10 @@ class ExampleLoadingTest : KoinTestBase() {
 			val args = arrayOf("example", ExampleNames.SHUNTING_LOOP) // Missing endTime
 
 			// Act - should catch ContextCreationException and log it
-			main.runExample(args)
+			val outcome = main.runExample(args)
 
-			// Assert - no exception propagated
+			// Assert - no run was started
+			assertThat(outcome).isEqualTo(RunOutcome.NOT_STARTED)
 		}
 
 		/**
@@ -174,9 +177,10 @@ class ExampleLoadingTest : KoinTestBase() {
 			val args = arrayOf("example", ExampleNames.SHUNTING_LOOP, "notANumber")
 
 			// Act - should catch NumberFormatException and log it
-			main.runExample(args)
+			val outcome = main.runExample(args)
 
-			// Assert - no exception propagated
+			// Assert - no run was started
+			assertThat(outcome).isEqualTo(RunOutcome.NOT_STARTED)
 		}
 	}
 

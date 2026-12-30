@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.context
 
 import assertk.assertThat
+import assertk.assertions.containsExactly
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isSameInstanceAs
@@ -170,21 +171,21 @@ class BaseContextTest : CommonKoinTestBase() {
 	fun `property change listener registration works`() {
 		editingContextFactory.createEmptyContext().use { context ->
 			// Arrange
-			var listenerCalled = false
+			val received = mutableListOf<String>()
 			val listener =
-				ContextPropertyChangeListener { _ ->
-					listenerCalled = true
+				ContextPropertyChangeListener { event ->
+					received.add(event.propertyName)
 				}
 
 			// Act
 			context.addPropertyChangeListener(listener)
 			// Trigger a property change by adding a cell
 			context.putCell(Point(1, 1), inA)
-
-			// Assert - Listener was registered successfully (no exception thrown)
-			// Note: We can't easily verify if listener was called without internal access,
-			// but we can verify registration/removal doesn't throw
 			context.removePropertyChangeListener(listener)
+			context.putCell(Point(10, 10), outB)
+
+			// Assert - the registered listener saw the first change only
+			assertThat(received).containsExactly(ContextChangeListener.CELL_ADDED)
 		}
 	}
 }

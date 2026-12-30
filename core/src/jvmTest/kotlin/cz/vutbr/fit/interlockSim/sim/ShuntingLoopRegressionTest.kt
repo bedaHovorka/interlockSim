@@ -1,8 +1,10 @@
 package cz.vutbr.fit.interlockSim.sim
 
 import assertk.assertThat
+import assertk.assertions.isBetween
 import assertk.assertions.isGreaterThanOrEqualTo
 import assertk.assertions.isLessThanOrEqualTo
+import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.prepareShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.runShuntingLoop
@@ -94,9 +96,8 @@ class ShuntingLoopRegressionTest : KoinTestBase() {
 	/**
 	 * Test that simulation completes within expected time bounds.
 	 *
-	 * The baseline simulation (commit 18108fa) completed in ~110 seconds of
-	 * simulation time with 3 trains. This test verifies we achieve similar
-	 * throughput after the fix.
+	 * The run must reach its own end time, not stop early, and must grant a route on the way. The
+	 * wall-clock bound is the [Timeout]. That trains also exit is checked by the 60 s test above.
 	 */
 	@Test
 	@Timeout(value = 120, unit = TimeUnit.SECONDS)
@@ -113,7 +114,7 @@ class ShuntingLoopRegressionTest : KoinTestBase() {
 
 		// When: Run simulation for 30 time units (short test for performance verification)
 		logger.info { "TEST: Creating ShuntingLoop..." }
-		val loop = prepareShuntingLoop(context, 30L)
+		prepareShuntingLoop(context, 30L)
 		logger.info { "TEST: ShuntingLoop created, starting simulation..." }
 		val startWallTime = System.currentTimeMillis()
 		context.run()
@@ -124,7 +125,12 @@ class ShuntingLoopRegressionTest : KoinTestBase() {
 		val wallTimeSeconds = (endWallTime - startWallTime) / 1000.0
 		logger.info { "Simulation completed in $wallTimeSeconds seconds (wall-clock)" }
 
-		// Note: Timeout is enforced by @Timeout(120 seconds) annotation, no explicit assertion needed
+		// The loop checks its end time once per control period of 2 s, so it stops at most one period late.
+		val summary = context.getMetricsServices().getMetricsCollectionService().runEndSummary()
+		assertThat(summary.endTimeReached, name = "end time reached").isTrue()
+		assertThat(requireNotNull(context.lastRunEndTime), name = "run end time").isBetween(30.0, 32.0)
+		// A queued train alone proves nothing (the generator queues one at t=0): a route must be granted.
+		assertThat(summary.blockTransitions, name = "granted routes").isGreaterThanOrEqualTo(1)
 	}
 
 	/**

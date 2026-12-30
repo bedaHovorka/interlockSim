@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.gui
 
 import assertk.assertThat
+import assertk.assertions.containsExactly
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
@@ -27,7 +28,10 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.koin.test.inject
+import java.awt.Rectangle
 import java.util.concurrent.TimeUnit
+import javax.swing.JComponent
+import javax.swing.RepaintManager
 
 /**
  * Tests for RailwayNetGridCanvas context type handling.
@@ -50,6 +54,36 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	private lateinit var canvas: RailwayNetGridCanvas
 	private lateinit var editingContext: EditingContext
 	private lateinit var simulationContext: SimulationContext
+
+	private companion object {
+		const val CANVAS_WIDTH = 800
+		const val CANVAS_HEIGHT = 600
+	}
+
+	/** Runs [block], which must run on the EDT, and returns the regions of [canvas] that it marked for repaint. */
+	private fun recordDirtyRegions(block: () -> Unit): List<Rectangle> {
+		val regions = mutableListOf<Rectangle>()
+		val previous = RepaintManager.currentManager(canvas)
+		RepaintManager.setCurrentManager(
+			object : RepaintManager() {
+				override fun addDirtyRegion(
+					c: JComponent,
+					x: Int,
+					y: Int,
+					w: Int,
+					h: Int
+				) {
+					if (c === canvas) regions.add(Rectangle(x, y, w, h))
+				}
+			}
+		)
+		try {
+			block()
+		} finally {
+			RepaintManager.setCurrentManager(previous)
+		}
+		return regions
+	}
 
 	@BeforeEach
 	override fun setUp() {
@@ -471,14 +505,17 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 		runOnEDT {
 			// Given: Canvas with context
 			canvas.setContext(editingContext)
+			canvas.setSize(CANVAS_WIDTH, CANVAS_HEIGHT)
 
-			// When: Property change with Point value
-			val point = java.awt.Point(5, 5)
-			val event = ContextChangeEvent("cell", null, point)
-			canvas.propertyChange(event)
+			// When: Property change with a grid Point value, as the context sends it
+			val event = ContextChangeEvent("cell", null, Point(3, 4))
+			val dirtyRegions = recordDirtyRegions { canvas.propertyChange(event) }
 
-			// Then: Canvas should handle property change (no exception)
-			// Repaint is called internally, we just verify no exception
+			// Then: only the changed cell is repainted
+			val cellWidth = RailwayNetGridCanvas.getCellWidth()
+			val cellHeight = RailwayNetGridCanvas.getCellHeight()
+			assertThat(dirtyRegions)
+				.containsExactly(Rectangle(3 * cellWidth, 4 * cellHeight, cellWidth, cellHeight))
 		}
 	}
 
@@ -489,13 +526,14 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 		runOnEDT {
 			// Given: Canvas with context
 			canvas.setContext(editingContext)
+			canvas.setSize(CANVAS_WIDTH, CANVAS_HEIGHT)
 
 			// When: Property change with non-Point value
 			val event = ContextChangeEvent("property", null, "value")
-			canvas.propertyChange(event)
+			val dirtyRegions = recordDirtyRegions { canvas.propertyChange(event) }
 
-			// Then: Canvas should handle property change (no exception)
-			// Repaint is called internally, we just verify no exception
+			// Then: the whole canvas is repainted
+			assertThat(dirtyRegions).containsExactly(Rectangle(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT))
 		}
 	}
 
