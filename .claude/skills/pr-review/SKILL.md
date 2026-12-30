@@ -53,7 +53,7 @@ two exceptions.
    | Python and Bash scripts | `kotlin-tech-lead`; for `.claude/hooks/` and `scripts/gate.sh` then `traffic-simulation-expert` approves |
    | Layouts (XML), interlocking rules, dispatcher behaviour | `railway-civil-engineer` |
    | Prompts, tools, Koog, Ollama | `agent-architect` |
-   | `TEAM.md`, agent files, skills `agent-design`, `dispatcher-run` and `customer-view` | `agent-architect`, then `traffic-simulation-expert` approves |
+   | `TEAM.md`, agent files, skills `agent-design`, `dispatcher-run`, `customer-view` and `issue-election` | `agent-architect`, then `traffic-simulation-expert` approves |
    | GUI, or a new or changed Python or Bash script | `qa-engineer` |
    | Code that the Java version also had, null safety | `java-senior-dev` |
 
@@ -121,6 +121,7 @@ two exceptions.
 9. **Report** in one PR comment and to the session or owner that asked: head sha, what was fixed, findings that
    were wrong and why, threads (answered, resolved, left for the owner), CI, Sonar numbers (issues, coverage,
    duplication), new issues, what is open. If something is not green, say it in the first line.
+   If the review added commits, update `~/Desktop/<PR number>.txt` (`pr-handover`, step 8) so that it matches the head.
 
 Do not merge, close or mark the PR ready.
 

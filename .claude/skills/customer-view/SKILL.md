@@ -1,6 +1,6 @@
 ---
 name: customer-view
-description: Use when a goal, or an order with a result that a user can see, ends in interlockSim, when a new goal, stage or feature or a replan is planned, or when the owner wants a customer vote on the goals. Called by retrospective (step 3a) and plan-session (step 1a)
+description: Use when a goal, or an order with a result that a user can see, ends in interlockSim, when a new goal, stage or feature or a replan is planned, or when the owner wants a customer vote on the goals. Called by retrospective (step 3a), plan-session (step 1a) and issue-election (step 7)
 ---
 
 # Customer view

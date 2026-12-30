@@ -30,7 +30,7 @@ Two statements exist. The owner decides between them when Goal 9C is planned.
 | #1493 | Advise train speed to avoid stops (successor of `SpeedAdjust`) | R1 | The planning snapshot with train position, speed and route ownership |
 | #1494 | Research whether the simulation can use more than one thread | R15 | The written threading contract; the kDisco findings of Goal 1B SP9 |
 | #1495 | Decide whether to reverse a train on a station track without shunting | R11, R12 | The peak timetable, which states its simplification |
-| #1496 | Decide on more measures: hold for a connection, cancel a train, divert, overtake | R13 | The command vocabulary and its ADR, the timetable with train categories |
+| #1496 | Decide on more measures: hold for a connection, cancel a train (divert and overtake moved to #1909, Goal 12) | R13 | The command vocabulary and its ADR, the timetable with train categories |
 | #1767 | Emergency release of a route lock as an operator-only command | R60 | The command model, open point P6 of its ADR |
 
 ## Scope that left Goal 9B on 2026-12-25 (owner rulings R120 to R134)

@@ -14,7 +14,7 @@ the owner, so its report ends with its open questions.
 | `kotlin-junior-dev` | Nothing (proposes) | A clear, bounded task: small feature, bug fix, tests, lint fixes, a time-boxed spike | Code, reviewed by the tech lead | sonnet |
 | `python-developer` | Nothing (proposes) | Any change of a Python or Bash script or its tests: explain, write, debug, test; a script fault that the qa-engineer reports | Scripts and their tests, reviewed by the tech lead | sonnet |
 | `java-senior-dev` | Nothing (analysis only) | Regression against the Java baseline (git tag `java`); null-safety questions | Nothing | sonnet |
-| `qa-engineer` | Nothing (advises) | GUI change, test plan, regression check, UX and accessibility review; a new or changed Python or Bash script, run as its user does | Test plans, scenarios, test data; no automated tests | sonnet |
+| `qa-engineer` | Nothing (advises) | GUI change, test plan, regression check, UX and accessibility review; a new or changed Python or Bash script, run as its user does; a check of evidence for the skill `customer-view` | Test plans, scenarios, test data; no automated tests | sonnet |
 | `project-assistant` | Nothing (data only; the traffic-simulation-expert rules on its questions) | Past numbers and existing issues for a plan; issues of an approved plan; links, labels and real numbers of a PR; status table; memory list and move | `docs/ESTIMATE_ACTUALS.md`, session memory and ledgers; on GitHub only the issues that an approved plan lists | sonnet |
 | `angry-customer` | Nothing (gives a view) | Through the skill `customer-view`: end of a goal or of an order that a user can see, a new feature, a replan, a vote on the goals | Nothing | haiku |
 | `happy-customer` | Nothing (gives a view) | Together with the `angry-customer`, with the same context sheet | Nothing | haiku |
@@ -35,14 +35,16 @@ block reservation, dispatchers, loop scenarios. `core/CLAUDE.md` has its stricte
   session alone edits `scripts/gate.sh` while two of them run. Customers, angry to happy: 1:1 for something new or a
   vote, 2:1 for a bad or mixed result or a replan, 1:3 for a good result (skill `customer-view`), then one customer-care.
   Parallel work uses the sonnet roles and the customers on haiku, because the opus roles are for decisions and reviews.
+  An election (skill `issue-election`) counts as a decision: its voters, one per role, run in parallel; sonnet
+  suffices for a voter that this session has not started on opus yet.
 - **The agent-architect stays on opus.** Do not pass another model when you call it; a hook blocks that.
   The owner wants its designs to come from deep reasoning on a model that is strong at it.
 - **Scripts.** The python-developer writes the Python and Bash scripts and their tests; its file holds the rules for
   them ("Rules for scripts"). The kotlin-tech-lead reviews each change, and a change of `.claude/hooks/` or
   `scripts/gate.sh` also needs the approval of the traffic-simulation-expert. The linters and the test by the
   qa-engineer belong to a change of a script: an agent that only runs a script needs neither.
-- **Changes to this file, the agent files and the skills `agent-design`, `dispatcher-run` and `customer-view`** are
-  proposed by the agent-architect and approved by the traffic-simulation-expert.
+- **Changes to this file, the agent files and the skills `agent-design`, `dispatcher-run`, `customer-view` and
+  `issue-election`** are proposed by the agent-architect and approved by the traffic-simulation-expert.
 - **Dispatcher and agent design** follows the `agent-design` skill: railway requirements first, at least
   three options, a spike per option, then a ladder of levels with pass marks, and an estimate that a
   second agent checks blind.
