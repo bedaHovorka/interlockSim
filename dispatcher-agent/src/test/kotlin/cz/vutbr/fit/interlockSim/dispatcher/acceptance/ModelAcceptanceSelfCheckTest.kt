@@ -348,26 +348,27 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 		assertThat(verdicts(result).getValue("L3")).isEqualTo(setOf(Verdict.PASS))
 	}
 
+	/** Koog alone would drop these calls; the V2 agent runs them (Issue #1830), so none is lost. */
 	@Test
-	fun `a call Koog drops because text stands beside it is lost, not legal and counted`() {
+	fun `a call beside text runs, is legal and no lost call is counted`() {
 		val modes = listOf(ToolMode.INLINED_TOOL_CALLS, ToolMode.NATIVE_TOOL_RESULTS)
 		val run = runFile(toolModes = modes, items = l3Only.copy(l1 = CellScope.ALL, l2 = CellScope.ALL))
 
 		val result = harness(run, { ScriptedAcceptance.TextBesideCallsModel() }).runAll().single()
 
-		// The first call of each L1 and L3 cycle runs and is legal, the second is lost; in L2 the correction is lost.
-		TrialLedger(out.resolve(PROFILE)).outcomes().forEach { trial ->
-			assertThat(trial.modelCalls.map { it.lost }, name = "${trial.id}: lost")
-				.isEqualTo(if (trial.item == TrialItem.L2) listOf(true) else listOf(false, true))
-			assertThat(trial.modelCalls.map { it.legal }, name = "${trial.id}: legal")
-				.isEqualTo(if (trial.item == TrialItem.L2) listOf(false) else listOf(true, false))
+		val outcomes = TrialLedger(out.resolve(PROFILE)).outcomes()
+		assertThat(outcomes, name = "trials").isNotEmpty()
+		outcomes.forEach { trial ->
+			assertThat(trial.modelCalls.filter { it.lost }, name = "${trial.id}: lost").isEmpty()
+			assertThat(trial.modelCalls.all { it.legal }, name = "${trial.id}: legal").isTrue()
+			assertThat(trial.modelCalls.all { it.result != null }, name = "${trial.id}: every call answered").isTrue()
 		}
+		assertThat(outcomes.filter { it.item == TrialItem.L3 }.map { it.modelCalls.size }, name = "L3 calls")
+			.isEqualTo(listOf(3, 3))
 		val verdicts = verdicts(result)
-		assertThat(verdicts["L1"], name = "L1").isEqualTo(setOf(Verdict.PASS))
-		assertThat(verdicts["L2"], name = "L2").isEqualTo(setOf(Verdict.FAIL))
-		assertThat(verdicts["L3"], name = "L3").isEqualTo(setOf(Verdict.FAIL))
+		listOf("L1", "L2", "L3").forEach { assertThat(verdicts[it], name = it).isEqualTo(setOf(Verdict.PASS)) }
 		result.passLines.filter { it.item in setOf("L1", "L2", "L3") }.forEach {
-			assertThat(it.figure, name = "${it.item} ${it.cell} ${it.tool}").contains(" 1 lost calls")
+			assertThat(it.figure, name = "${it.item} ${it.cell} ${it.tool}").contains(" 0 lost calls")
 		}
 	}
 

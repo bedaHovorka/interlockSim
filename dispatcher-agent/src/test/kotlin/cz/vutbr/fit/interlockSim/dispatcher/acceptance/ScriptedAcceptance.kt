@@ -83,8 +83,8 @@ object ScriptedAcceptance {
 	}
 
 	/**
-	 * The good model with a sentence beside every call it makes after the first turn of a cycle: Koog ends the cycle at
-	 * that text and never runs the call (Issue #1828).
+	 * The good model with a sentence beside every call it makes after the first turn of a cycle: Koog alone ends the
+	 * cycle at that text and never runs the call (Issue #1828); the V2 agent runs it (Issue #1830).
 	 */
 	class TextBesideCallsModel : ScriptedModel() {
 		private val good = GoodModel()

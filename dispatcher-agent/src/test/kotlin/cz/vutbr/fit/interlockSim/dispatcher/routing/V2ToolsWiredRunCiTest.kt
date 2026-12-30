@@ -10,9 +10,13 @@
 package cz.vutbr.fit.interlockSim.dispatcher.routing
 
 import assertk.assertThat
+import assertk.assertions.contains
+import assertk.assertions.hasSize
 import assertk.assertions.isEqualTo
 import assertk.assertions.isGreaterThan
 import assertk.assertions.isNotEmpty
+import assertk.assertions.isNotNull
+import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.ArmCommandExecution
@@ -21,7 +25,11 @@ import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelBatch
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.command.translate.CommandTranslator
+import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
+import cz.vutbr.fit.interlockSim.context.navigation.ExpiryDeadlineQuery
+import cz.vutbr.fit.interlockSim.context.navigation.HeldRoute
+import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.buildRouteTable
 import cz.vutbr.fit.interlockSim.dispatcher.AgentDriverLoop
@@ -34,6 +42,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchAction
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRuntime
+import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleMessageParts
 import cz.vutbr.fit.interlockSim.dispatcher.agents.DefaultAgentService
 import cz.vutbr.fit.interlockSim.dispatcher.agents.EmittedActionSink
@@ -48,6 +57,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaSimpleExecutor
+import cz.vutbr.fit.interlockSim.dispatcher.executor.ToolCallTextRemovingPromptExecutor
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter
 import cz.vutbr.fit.interlockSim.dispatcher.planner.PlannerTickListener
@@ -58,16 +68,24 @@ import cz.vutbr.fit.interlockSim.exceptions.DispatcherIdleException
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicInOut
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.core.DynamicPathSeparator
+import cz.vutbr.fit.interlockSim.objects.paths.PathInfo
 import cz.vutbr.fit.interlockSim.ports.DefaultDispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
+import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteLookup
+import cz.vutbr.fit.interlockSim.ports.RouteReading
+import cz.vutbr.fit.interlockSim.ports.RouteRecheck
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
+import cz.vutbr.fit.interlockSim.ports.SemaphoreReading
+import cz.vutbr.fit.interlockSim.ports.SwitchReading
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
+import cz.vutbr.fit.interlockSim.sim.TrainJourneyEvent
 import cz.vutbr.fit.interlockSim.sim.armCommandExecution
+import cz.vutbr.fit.interlockSim.sim.onTrainJourneyEvent
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
 import cz.vutbr.fit.interlockSim.testutil.cellsOfType
 import io.mockk.coEvery
@@ -86,7 +104,10 @@ import okhttp3.mockwebserver.RecordedRequest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import java.time.Duration
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -120,6 +141,10 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 	@Volatile
 	private var nextCall: () -> String? = { null }
 
+	/** Supplies the scripted model's reply to a tool result; `null` ends the cycle with plain text (Issue #1830). */
+	@Volatile
+	private var nextFollowUp: (toolResult: String) -> String? = { null }
+
 	/** Supplies the scripted JSON-plan answer's actions from the run's live state (Issue #1632); set per test. */
 	@Volatile
 	private var nextPlan: () -> List<JsonObject> = { emptyList() }
@@ -145,8 +170,9 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 						return json(chat("""{"role":"assistant","content":${JsonPrimitive(content)}}"""))
 					}
 					// The turn after a tool result (inlined as "Tool x returned", ToolResultInliningPromptExecutor) ends
-					// the cycle with plain text; the cycle's first turn gets one call.
-					val call = if (TOOL_RESULT.containsMatchIn(lastContent(body).orEmpty())) null else nextCall()
+					// the cycle with plain text unless [nextFollowUp] is set; the cycle's first turn gets one call.
+					val last = lastContent(body).orEmpty()
+					val call = if (TOOL_RESULT.containsMatchIn(last)) nextFollowUp(last) else nextCall()
 					return json(if (call == null) chat("""{"role":"assistant","content":"Done."}""") else call)
 				}
 			}
@@ -178,10 +204,12 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 
 	private fun toolCall(
 		name: String,
-		arguments: String
+		arguments: String,
+		content: String = ""
 	): String =
 		chat(
-			"""{"role":"assistant","content":"","tool_calls":[{"id":"c${toolCallIds.incrementAndGet()}",""" +
+			"""{"role":"assistant","content":${JsonPrimitive(content)},""" +
+				""""tool_calls":[{"id":"c${toolCallIds.incrementAndGet()}",""" +
 				""""function":{"name":"$name","arguments":$arguments}}]}"""
 		)
 
@@ -244,6 +272,260 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 			name = "a granted set_route line names its route id"
 		).isTrue()
 		run.outcomesPerParent().forEach { (id, count) -> assertThat(count, name = "outcomes of $id").isEqualTo(1) }
+	}
+
+	/** Issue #1830: such a call was dropped, see [ToolCallTextRemovingPromptExecutor]. */
+	@ParameterizedTest
+	@EnumSource(ToolMode::class, names = ["INLINED_TOOL_CALLS", "NATIVE_TOOL_RESULTS"])
+	fun `a set_route beside text in the reply to a refused call reaches the drain`(toolMode: ToolMode) {
+		val run = wire(toolMode = toolMode)
+		val corrected = AtomicReference<String?>(null)
+		nextCall = {
+			val snapshot = run.loop.latestDispatchLoopSnapshot()
+			val queued = snapshot.queuedTrains.firstOrNull()?.trainId
+			val active =
+				snapshot.snapshot.trainPerceptions
+					.firstOrNull()
+					?.trainId
+			val hop = active?.let { run.nextHopTarget(it) }
+			when {
+				active == null && queued != null -> {
+					toolCall("approve_train", """{"trainId":"$queued"}""")
+				}
+
+				active != null && hop != null -> {
+					corrected.set("""{"train":"$active","target":"$hop"}""")
+					toolCall("set_route", """{"train":"$active","target":"nowhere"}""")
+				}
+
+				else -> {
+					null
+				}
+			}
+		}
+		nextFollowUp = { corrected.getAndSet(null)?.let { toolCall("set_route", it, content = "I correct the target.") } }
+
+		// A run that loses every command ends by the idle bound; the lost command is what this test reports.
+		val end = runCatching { run.start() }.exceptionOrNull()
+
+		val stamps = run.stampsOf(HighLevelCommand.SetRoute::class.java)
+		assertThat(stamps, name = "set_route stamps (run end: $end)").isNotEmpty()
+		assertThat(end, name = "run end").isNull()
+		stamps.forEach { assertThat(it.command.author, name = "author").isEqualTo(ActionAuthor.LLM) }
+	}
+
+	/** Issue #1830: now that such a call runs, a second target for the same train must not replace the first route. */
+	@ParameterizedTest
+	@EnumSource(ToolMode::class, names = ["INLINED_TOOL_CALLS", "NATIVE_TOOL_RESULTS"])
+	fun `another target beside text for the same train leaves the first route in place`(toolMode: ToolMode) {
+		val run = wire(holds = true, toolMode = toolMode)
+		val train = AtomicReference<String?>(null)
+		val targets = AtomicReference<List<String>>(emptyList())
+		val second = AtomicReference<String?>(null)
+		val routeIdsLater = CopyOnWriteArrayList<String>()
+		nextCall = {
+			val snapshot = run.loop.latestDispatchLoopSnapshot()
+			if (train.get() != null) routeIdsLater += snapshot.snapshot.routes.map { it.routeId }
+			val queued = snapshot.queuedTrains.firstOrNull()?.trainId
+			val active =
+				snapshot.snapshot.trainPerceptions
+					.firstOrNull()
+					?.trainId
+			val hops = active?.let { run.nextHopTargets(it) }.orEmpty()
+			when {
+				active == null && queued != null -> {
+					toolCall("approve_train", """{"trainId":"$queued"}""")
+				}
+
+				active != null && train.get() == null && hops.size > 1 -> {
+					train.set(active)
+					targets.set(hops.take(2))
+					second.set("""{"train":"$active","target":"${hops[1]}"}""")
+					toolCall("set_route", """{"train":"$active","target":"${hops[0]}"}""")
+				}
+
+				else -> {
+					null
+				}
+			}
+		}
+		nextFollowUp = { second.getAndSet(null)?.let { toolCall("set_route", it, content = "Or the other one.") } }
+
+		run.start()
+
+		val stamps = run.stampsOf(HighLevelCommand.SetRoute::class.java)
+		val commands = stamps.map { it.parent as HighLevelCommand.SetRoute }
+		assertThat(commands.map { it.train to it.target }, name = "set_route commands")
+			.isEqualTo(targets.get().map { checkNotNull(train.get()) to it })
+		assertThat(stamps.map { codeOf(it.result) }, name = "denial codes")
+			.isEqualTo(listOf(null, DenialCode.PRECONDITION_CHANGED))
+		val firstRouteId = checkNotNull(run.commandOutcomes().first().routeId) { "the first set_route got no route id" }
+		assertThat(routeIdsLater, name = "routes of the later cycles").contains(firstRouteId)
+	}
+
+	/** What a `set_route` commit leaves in the kernel. */
+	private data class Held(
+		val routes: List<HeldRoute>,
+		/** The same routes as the dispatcher reads them, with their point names. */
+		val readings: List<RouteReading>,
+		val path: PathInfo?,
+		val switches: List<SwitchReading>,
+		val signals: List<SemaphoreReading>,
+		val expiresAt: Double?
+	)
+
+	/** A repeat beside text runs now (Issue #1830): the second commit must change nothing on the ground. */
+	@ParameterizedTest
+	@EnumSource(ToolMode::class, names = ["INLINED_TOOL_CALLS", "NATIVE_TOOL_RESULTS"])
+	fun `a repeated set_route beside text leaves route, switches, signals and expiry as they were`(toolMode: ToolMode) {
+		val states = CopyOnWriteArrayList<Held>()
+		val asked = AtomicReference<Pair<String, String>?>(null)
+		val repeats = ConcurrentLinkedQueue<Pair<String, String>>()
+		lateinit var run: V2Run
+		run =
+			wire(holds = true, toolMode = toolMode, afterRequestRoute = { train ->
+				if (train == asked.get()?.first) states += run.heldState(train)
+			})
+		nextCall = {
+			val snapshot = run.loop.latestDispatchLoopSnapshot()
+			val queued = snapshot.queuedTrains.firstOrNull()?.trainId
+			val active =
+				snapshot.snapshot.trainPerceptions
+					.firstOrNull()
+					?.trainId
+			val hop = active?.let { run.nextHopTarget(it) }
+			when {
+				active == null && queued != null -> {
+					toolCall("approve_train", """{"trainId":"$queued"}""")
+				}
+
+				active != null && hop != null && asked.get() == null -> {
+					asked.set(active to hop)
+					val arguments = """{"train":"$active","target":"$hop"}"""
+					repeats += "set_route" to arguments
+					toolCall("set_route", arguments)
+				}
+
+				else -> {
+					null
+				}
+			}
+		}
+		nextFollowUp = { repeats.poll()?.let { (tool, arguments) -> toolCall(tool, arguments, content = "Again.") } }
+
+		run.start()
+
+		val (train, target) = checkNotNull(asked.get()) { "no set_route was asked" }
+		val stamps =
+			run
+				.stampsOf(HighLevelCommand.SetRoute::class.java)
+				.filter { it.observedTick == run.stampsOf(HighLevelCommand.SetRoute::class.java).first().observedTick }
+		assertThat(stamps.map { it.parent }, name = "commands of the cycle")
+			.isEqualTo(List(2) { HighLevelCommand.SetRoute(train, target) })
+		assertThat(stamps.map { it.drainTick }.distinct().size, name = "drains").isEqualTo(1)
+		val (first, second) = states[0] to states[1]
+		assertThat(first.readings.filter { it.trainId == train && it.toName == target }, name = "routes to $target")
+			.hasSize(1)
+		assertThat(first.path, name = "path info").isNotNull()
+		assertThat(second.routes, name = "held routes").isEqualTo(first.routes)
+		assertThat(second.path, name = "path info").isEqualTo(first.path)
+		assertThat(second.switches, name = "switches").isEqualTo(first.switches)
+		assertThat(second.signals, name = "signals").isEqualTo(first.signals)
+		assertThat(second.expiresAt, name = "expiresAt").isEqualTo(first.expiresAt)
+	}
+
+	@ParameterizedTest
+	@EnumSource(ToolMode::class, names = ["INLINED_TOOL_CALLS", "NATIVE_TOOL_RESULTS"])
+	fun `a repeated approve_train beside text admits and activates the train once`(toolMode: ToolMode) {
+		val run = wire(holds = true, toolMode = toolMode)
+		val activations = CopyOnWriteArrayList<String>()
+		run.context.onTrainJourneyEvent { if (it is TrainJourneyEvent.Admitted) activations += it.trainId }
+		val asked = AtomicReference<String?>(null)
+		val repeats = ConcurrentLinkedQueue<Pair<String, String>>()
+		val approvedAfter = AtomicReference<Int?>(null)
+		val queuedAfter = AtomicReference<Boolean?>(null)
+		nextCall = {
+			val snapshot = run.loop.latestDispatchLoopSnapshot()
+			val queued = snapshot.queuedTrains.firstOrNull()?.trainId
+			val train = asked.get()
+			val drained = run.stampsOf(HighLevelCommand.ApproveTrain::class.java).firstOrNull()?.drainTick
+			if (train != null && drained != null && snapshot.tick > drained && approvedAfter.get() == null) {
+				approvedAfter.set(run.loop.getApprovedTrains().count { it.name == train })
+				queuedAfter.set(snapshot.queuedTrains.any { it.trainId == train })
+			}
+			if (train == null && queued != null) {
+				asked.set(queued)
+				val arguments = """{"trainId":"$queued"}"""
+				repeats += "approve_train" to arguments
+				toolCall("approve_train", arguments)
+			} else {
+				null
+			}
+		}
+		nextFollowUp = { repeats.poll()?.let { (tool, arguments) -> toolCall(tool, arguments, content = "Again.") } }
+
+		// The model sets no route, so the run may end by the idle bound.
+		val end = runCatching { run.start() }.exceptionOrNull()
+
+		val train = checkNotNull(asked.get()) { "no approve_train was asked" }
+		val stamps = run.stampsOf(HighLevelCommand.ApproveTrain::class.java)
+		assertThat(stamps.map { it.parent }, name = "commands")
+			.isEqualTo(List(2) { HighLevelCommand.ApproveTrain(train) })
+		assertThat(approvedAfter.get(), name = "read after the drain (run end: $end)").isNotNull()
+		assertThat(approvedAfter.get(), name = "times in the approved trains").isEqualTo(1)
+		assertThat(queuedAfter.get(), name = "still queued").isEqualTo(false)
+		assertThat(activations.filter { it == train }, name = "activations").hasSize(1)
+	}
+
+	@ParameterizedTest
+	@EnumSource(ToolMode::class, names = ["INLINED_TOOL_CALLS", "NATIVE_TOOL_RESULTS"])
+	fun `a different command after a repeat is carried out within the action cap`(toolMode: ToolMode) {
+		val run = wire(holds = true, toolMode = toolMode)
+		val activations = CopyOnWriteArrayList<String>()
+		run.context.onTrainJourneyEvent { if (it is TrainJourneyEvent.Admitted) activations += it.trainId }
+		val asked = AtomicReference<Pair<String, String>?>(null)
+		val followUps = ConcurrentLinkedQueue<Pair<String, String>>()
+		nextCall = {
+			val snapshot = run.loop.latestDispatchLoopSnapshot()
+			val queued = snapshot.queuedTrains.firstOrNull()?.trainId
+			val active =
+				snapshot.snapshot.trainPerceptions
+					.firstOrNull()
+					?.trainId
+			val hop = active?.let { run.nextHopTarget(it) }
+			when {
+				active == null && queued != null -> {
+					toolCall("approve_train", """{"trainId":"$queued"}""")
+				}
+
+				queued != null && active != null && hop != null && asked.get() == null -> {
+					asked.set(active to queued)
+					val arguments = """{"train":"$active","target":"$hop"}"""
+					followUps += "set_route" to arguments
+					followUps += "approve_train" to """{"trainId":"$queued"}"""
+					toolCall("set_route", arguments)
+				}
+
+				else -> {
+					null
+				}
+			}
+		}
+		nextFollowUp = { followUps.poll()?.let { (tool, arguments) -> toolCall(tool, arguments, content = "Next.") } }
+
+		val end = runCatching { run.start() }.exceptionOrNull()
+
+		val (_, waiting) = checkNotNull(asked.get()) { "no cycle had an active and a queued train" }
+		val routeStamps = run.stampsOf(HighLevelCommand.SetRoute::class.java)
+		assertThat(routeStamps, name = "set_route stamps (run end: $end)").isNotEmpty()
+		val cycle = routeStamps.first().observedTick
+		val approval =
+			run.stampsOf(HighLevelCommand.ApproveTrain::class.java).single { it.observedTick == cycle }
+		assertThat(run.stampsOf(HighLevelCommand.SetRoute::class.java).count { it.observedTick == cycle }, name = "set_route")
+			.isEqualTo(2)
+		assertThat(approval.parent, name = "the different command").isEqualTo(HighLevelCommand.ApproveTrain(waiting))
+		assertThat(approval.result, name = "its result").isEqualTo(CommitResult.Admitted)
+		assertThat(activations.filter { it == waiting }, name = "activations").hasSize(1)
 	}
 
 	@Test
@@ -523,8 +805,24 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 		private val intrusion: Intrusion?,
 		private val executor: OllamaSimpleExecutor,
 		val execution: ArmCommandExecution?,
+		val context: DefaultSimulationContext,
 		private val runSimulation: () -> Unit
 	) {
+		/** The kernel's state of [train]'s holding now; only on the simulation thread. */
+		fun heldState(train: String): Held {
+			val registry = context.scope.get<PathReservationRegistry>()
+			val expiry = context.getRoutingServices().getPathReservationService() as ExpiryDeadlineQuery
+			val snapshot = DefaultNetworkPerceptionPort(env = context, activeTrains = loop::getApprovedTrains).captureSnapshot()
+			return Held(
+				registry.heldRoutes(),
+				snapshot.routes,
+				registry.getPathInfo(train),
+				snapshot.switches,
+				snapshot.semaphores,
+				expiry.expiresAt(train)
+			)
+		}
+
 		fun start() {
 			try {
 				runWithDispatcher(runtime) { runSimulation() }
@@ -536,13 +834,16 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 		fun intruded(): Boolean = intrusion?.done == true
 
 		/** The first `set_route` target the route table offers from where [train] can start now, or `null`. */
-		fun nextHopTarget(train: String): String? {
+		fun nextHopTarget(train: String): String? = nextHopTargets(train).firstOrNull()
+
+		/** Every `set_route` target the route table offers from where [train] can start now. */
+		fun nextHopTargets(train: String): List<String> {
 			val snapshot = inputs.snapshot()
 			return inputs.routeTable.routes.values
 				.flatMap { (it as? RouteLookup.Found)?.routes.orEmpty() }
 				.map { it.toName }
 				.distinct()
-				.firstOrNull {
+				.filter {
 					CommandTranslator.preCheck(
 						snapshot,
 						inputs.routeTable,
@@ -612,7 +913,9 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 		intrude: Boolean = false,
 		holds: Boolean = false,
 		jsonPlan: Boolean = false,
-		tickListener: PlannerTickListener? = null
+		toolMode: ToolMode = ToolMode.INLINED_TOOL_CALLS,
+		tickListener: PlannerTickListener? = null,
+		afterRequestRoute: (train: String) -> Unit = {}
 	): V2Run {
 		val context = TestFixtures.newShuntingSimulationContext().tracked()
 		context.getInOuts()
@@ -656,7 +959,8 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 		val sensor = DefaultDispatchLoopSensorPort(loop::getLatestObservation)
 		val tools = ToolGroupRegistry().assembleV2Tools(inputs, holder, perception, sensor)
 		ToolSurface.assertExactly(tools, ToolSurface.V2)
-		val config = OllamaExecutorConfig(ollamaEndpoint = server.url("/").toString().trimEnd('/'), maxAgentIterations = 20)
+		val endpoint = server.url("/").toString().trimEnd('/')
+		val config = OllamaExecutorConfig(ollamaEndpoint = endpoint, maxAgentIterations = 20, toolMode = toolMode)
 		val executor = OllamaSimpleExecutor(config)
 		// Issue #1632: the JSON-plan mode's agent service where the tool-calling mode's builds a Koog agent.
 		val service =
@@ -694,7 +998,7 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 				cycleHandOff = pipeline.handOff
 			)
 		val outcomes = CopyOnWriteArrayList<AppliedOutcome>()
-		val actuator = DefaultNetworkActuatorPort(env = context)
+		val actuator = observed(DefaultNetworkActuatorPort(env = context), afterRequestRoute)
 		// Issue #1639: the hold tools need the arm's hold port, built as the production LLM arm builds it.
 		val execution =
 			if (holds) {
@@ -733,8 +1037,29 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 			).run()
 		}
 		context.setMainProcess(loop)
-		return V2Run(loop, pipeline, runtime, outcomes, inputs, intrusion, executor, execution) { context.run() }
+		return V2Run(loop, pipeline, runtime, outcomes, inputs, intrusion, executor, execution, context) { context.run() }
 	}
+
+	/** [actuator], calling [after] behind every route request, on the simulation thread. */
+	private fun observed(
+		actuator: NetworkActuatorPort,
+		after: (train: String) -> Unit
+	): NetworkActuatorPort =
+		object : NetworkActuatorPort by actuator {
+			override fun requestRoute(
+				trainName: String,
+				fromEndpointName: String,
+				toEndpointName: String
+			): RouteRequestResult = actuator.requestRoute(trainName, fromEndpointName, toEndpointName).also { after(trainName) }
+
+			override fun requestRoute(
+				trainName: String,
+				fromEndpointName: String,
+				toEndpointName: String,
+				recheck: RouteRecheck?
+			): RouteRequestResult =
+				actuator.requestRoute(trainName, fromEndpointName, toEndpointName, recheck).also { after(trainName) }
+		}
 
 	private companion object {
 		fun codeOf(result: CommitResult): DenialCode? =

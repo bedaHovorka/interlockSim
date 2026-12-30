@@ -15,7 +15,7 @@ Two statements exist. The owner decides between them when Goal 9C is planned.
 
 ## First steps
 
-1. Run the tests of #1830 and #1831 on the new Koog version. #1823 says that the Koog source on our path is the same
+1. (#1830: done in #1934, for the V2 tools.) Run the tests of #1830 and #1831 on the new Koog version. #1823 says that the Koog source on our path is the same
    in 1.1.1 and 1.5.0, so each gap is tested again before it is called fixed. Check `singleRunStrategy` too.
 2. After a Koog fix, test every accepted model again, because the tested agent changes (#1831, box 4). That run is
    #1829.
@@ -59,6 +59,7 @@ No model and no Koog are needed for #1748, and for #1741 to #1744 and #1808 in G
 - `qwen2.5:7b-instruct` is the default profile. It runs on the V1 tools and is not provisional.
 - `thinkingcap-qwen-dispatcher` runs on the V2 tools. It is provisional: **no model passed the V2 acceptance test.**
 - Koog (1.1.1 and 1.5.0) drops a tool call that comes beside text after a tool result (#1830), and drops earlier reasoning (#1831).
+  Since #1934 (2026-12-30) our own wrapper repairs #1830 for the V2 tools; the V1 tools still lose the call.
 - The ThinkingCap prompt token factor ships as 1.0. Measured values go up to 1.194.
 - `expectedModelfileSha256` is not set, so `profileMatch` proves no identity.
 - `DispatcherMode.MANUAL` is monitor-only. The "Apply" button is disabled. The Goal 9A resolver classes still exist.

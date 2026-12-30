@@ -41,6 +41,10 @@ import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaSimpleExecutor
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter
+import cz.vutbr.fit.interlockSim.dispatcher.planner.SilentCycleCause
+import cz.vutbr.fit.interlockSim.dispatcher.planner.TickOutcome
+import cz.vutbr.fit.interlockSim.dispatcher.planner.TickRecord
+import cz.vutbr.fit.interlockSim.dispatcher.planner.TimeoutNoOpCause
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedLockStep
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedPipeline
 import cz.vutbr.fit.interlockSim.dispatcher.routing.closeRunsAtRunEnd
@@ -178,6 +182,11 @@ class V2TrialRun(
 	/** Every recorded `/api/chat` exchange, in order. */
 	val exchanges: MutableList<ChatExchange> = CopyOnWriteArrayList()
 
+	/** The ticks whose first cycle ended with a failure, for example at the agent's iteration cap (Issue #1830). */
+	val failedCycles: Set<Long> get() = cycleFailures.filterValues { it }.keys
+
+	private val cycleFailures = ConcurrentHashMap<Long, Boolean>()
+
 	/** Every published outcome with the tick it was published at. */
 	val outcomes: MutableList<Pair<Long, AppliedOutcome>> = CopyOnWriteArrayList()
 
@@ -292,6 +301,8 @@ class V2TrialRun(
 					holder
 				)
 			adapter = adapterValue
+			// The driver reports a cycle while the lock-step still holds the simulation at the cycle's tick.
+			adapterValue.addTickListener { noteCycle(cycleFailures, loop.latestDispatchLoopSnapshot().tick, it) }
 			val signal = DefaultSnapshotSignal()
 			val driver =
 				AgentLoopDriver(
@@ -499,6 +510,35 @@ class V2TrialRun(
 	}
 
 	companion object {
+		/**
+		 * Puts into [failures] whether the first cycle of [tick] failed, from its [record]. A record without a latency
+		 * is skipped: no inference ran (an open circuit breaker), so a later cycle of the tick is the judged one.
+		 */
+		fun noteCycle(
+			failures: MutableMap<Long, Boolean>,
+			tick: Long,
+			record: TickRecord
+		) {
+			if (record.latencyMs != null) failures.putIfAbsent(tick, failed(record))
+		}
+
+		/**
+		 * Whether [record]'s cycle ended with a failure. A cycle the model ended without a call did not. A cut reply
+		 * (`THINKING_TRUNCATED`) does not count either: it can be followed by a complete reply whose call is dropped,
+		 * and that loss must stay visible.
+		 */
+		private fun failed(record: TickRecord): Boolean {
+			val afterEmission = record.failedAfterEmissionCause
+			val noOp = record.timeoutNoOpCause
+			return (afterEmission != null && afterEmission != SilentCycleCause.THINKING_TRUNCATED) ||
+				record.outcome == TickOutcome.LLM_EXCEPTION ||
+				(
+					noOp != null &&
+						noOp != TimeoutNoOpCause.NO_TOOL_CALL &&
+						noOp != TimeoutNoOpCause.THINKING_TRUNCATED
+				)
+		}
+
 		/** The lock-step bound of a scripted run. */
 		const val SCRIPTED_WAIT_BOUND_SECONDS: Long = 30L
 
