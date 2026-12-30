@@ -7,8 +7,10 @@ description: Use when a goal, or an order with a result that a user can see, end
 
 ## Why
 
-The team judges its own work, and nobody speaks for the user. Two kinds of customers look at the same facts, and
-`customer-care` checks what they say. The customers run on a small model: they are as good as the sheet that they get.
+The team judges its own work, and nobody speaks for the user. Three kinds of customers look at the same facts: two
+newcomers (`angry-customer`, `happy-customer`) and one experienced dispatcher (`station-dispatcher-customer`).
+`customer-care` checks what they say. Newcomers see what an expert no longer notices, and the expert sees what a newcomer
+cannot know, so all have the same weight. The customers run on a small model: they are as good as the sheet that they get.
 
 ## When
 
@@ -32,6 +34,9 @@ An order that is only a bug fix, a refactoring, a setup or a document needs no c
    | positive | Everything that it promised was delivered, also when an earlier replan had moved part of it | 1 : 3 |
    | neutral | Something new is planned; a vote | 1 : 1 |
 
+   In every case one `station-dispatcher-customer` joins. It stands outside the ratio, so the balance of angry and happy
+   stays: 2 : 1 + 1, 1 : 3 + 1, 1 : 1 + 1.
+
    Write the case and its fact down for `customer-care`. The customers do not hear the case.
 
 2. **Give each customer one user** of "Target Users" in `LONG_TERM_GOALS.md`, with the question of this user. The
@@ -43,12 +48,16 @@ An order that is only a bug fix, a refactoring, a setup or a document needs no c
    | student | Can I follow with it, step by step, how trains run through a station? |
    | researcher | Can I get figures on capacity and operation from many runs, trust them and compare them? |
    | railway engineer | Does it show me the faults in my interlocking design, and can I trust its result? |
+   | station dispatcher | Could I work a shift with it? |
+
+   The last row belongs to the `station-dispatcher-customer` alone, always. It is not a line of "Target Users". The rules
+   below are for the angry and the happy customers.
 
    - 2 : 1 and 1 : 3: each customer gets another user. Start with the users whom the result touches most.
    - 1 : 1 for a feature: both get the same user, the one whom it touches most. The difference then comes from the view.
    - 1 : 1 for a vote: two different users, because one user gives the same votes twice. Take the pair that no vote has
      heard yet (`ls ~/.cache/*/customer-report-vote*.md`): educator and researcher, then student and railway engineer.
-     If there is no report or both pairs were heard, take the first pair. The first of a pair is the angry one. The
+     The line "Users heard" of a report names them. If there is no report or both pairs were heard, take the first pair. The first of a pair is the angry one. The
      owner can ask for more pairs.
 
 3. **Make the sheet:** 1 to 2 pages. The `project-assistant` collects the facts. Write into its task: "facts for a
@@ -76,7 +85,8 @@ An order that is only a bug fix, a refactoring, a setup or a document needs no c
      before-and-now half; part B from the promise of the goal section; part C only if a retrospective report exists.
 
 4. **Call all customers in one message,** with the Agent tool and without a `model`. All get this text, and only the
-   line "You are" differs. Add no opinion, no case and no answer of another customer:
+   line "You are" differs. Add no opinion, no case and no answer of another customer. Never name `docs/RAILWAY_KNOWLEDGE.md`
+   to a customer: the newcomers must stay newcomers, and the dispatcher speaks here as a customer:
 
    ```
    Mode: <retrospective | feature | vote>
@@ -92,6 +102,11 @@ An order that is only a bug fix, a refactoring, a setup or a document needs no c
 5. **Call `customer-care`** with the mode, the case and its fact, the sheet, the path of the goals, the text of the last
    report (or "none") and all answers unchanged, each with its kind and user.
 
+   **Vote: the ballots are secret.** Give `customer-care` only the votes with their reasons, in a mixed order and named
+   "ballot 1", "ballot 2" and so on. Cut the lines that name the user or its question, and everything that is no vote;
+   change no other word. Say in the task which users voted, as one list without the numbers. Never tell a customer how
+   another one voted.
+
 6. **Check the marks.** Open the proof of each "verified by evidence". If the team is not sure about evidence that
    `customer-care` accepts, call the `qa-engineer` with the point under "For the qa-engineer". Give its result, or a
    proof that does not show the fact, back to `customer-care`, with its report: it returns the corrected lines. Do not change a mark
@@ -101,20 +116,23 @@ An order that is only a bug fix, a refactoring, a setup or a document needs no c
 7. **Use the report.**
    - The role that owns the topic rules on a recommendation (`TEAM.md`). Scope, the order of goals and a product problem
      that came back: the owner. In a plan session these are forks for its step 3.
-   - Report, sheet and answers go into the ledger as `~/.cache/<session-topic>/customer-report-<mode>.md` (if it exists, append `-2`, `-3`, … before `.md`). In plan
+   - Report, sheet and answers (for a vote: no answers) go into the ledger as `~/.cache/<session-topic>/customer-report-<mode>.md` (if it exists, append `-2`, `-3`, … before `.md`). In plan
      mode, do this after the approval.
    - A short part goes into the handover of the pull request or into the plan: mood, at most three findings with their
-     marks, the recommendations with their rulings, and the users not heard. For a vote: the table and the users not
-     heard. A vote is advice and changes no goal and no order.
+     marks, the recommendations with their rulings, and the users not heard. For a vote: the table and the users heard
+     and not heard, never who voted for what. A vote is advice and changes no goal and no order.
+   - **What the secrecy does not cover:** this session starts the customers, so it and its transcript hold the ballots. With
+     three voters a reader can also guess. Do not promise more than that.
+   - Railway correctness is never voted on: the `railway-civil-engineer` rules on it. A vote says what customers want.
 
 ## Keep this skill current
 
 The evidence is #1892, with its trials. Its final pass mark: (a) no two customers of one trial have the same set of
 main findings, values or votes (exemptions: "none, little changed", the "Please continue" part, and an equal set of
-one finding that (b) decides); (b) for 2:1 and 1:3 trials, one fresh agent matches the anonymized answers to the users
-with the four user questions on its first attempt; one wrong match fails, and with fewer than two answers left there
-is no result. (b) does not apply to a 1:1 trial: there the different question of each user carries the difference of
-view. The mark holds for the retrospective and vote modes, which the trials covered (a replan runs in the
+one finding that (b) decides); (b) for 2:1+1 and 1:3+1 trials, one fresh agent matches the anonymized answers to the users
+with the five user questions on its first attempt; one wrong match fails, and with fewer than two answers left there
+is no result; (c) for a 1:1+1 trial, a fresh agent finds the answer of the dispatcher among the anonymized ones on its
+first attempt. For a vote, run (c) before the ballots are dropped. (c) and the fifth question came with the third customer (#1936). The mark holds for the retrospective and vote modes, which the trials covered (a replan runs in the
 retrospective mode); a trial of the feature mode has no pass mark yet, and its first run sets one. If two reports in
 a row change nothing in a plan or a goal, ask the owner what
 to cut. If a customer invents a finding, look at the sheet first, then at the agent file. Changes are proposed by the
