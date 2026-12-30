@@ -63,8 +63,12 @@ and reports hold the verdict of others. Start no run. You judge the decisions as
    - `observedAt` is the control step that the dispatcher saw, `drainedAt` the step that took the command. Time =
      (step - 1) x `controlStepSimSeconds`.
    - "Train #11" in a command is "T11" in an event.
-   - The number of a capture file is the `tick` of `denials`, not the `cycleId` of a command. Join a command to its
-     file by time: the message says "Dispatch cycle at simTime=".
+   - The number of a capture file is the `tick` of `denials`, not the `cycleId` of a command. This `tick` is a cycle
+     number and no control step: never calculate a time from it. Take the time from the message of that file ("Dispatch
+     cycle at simTime="), or from `d` if it is set. Without both, write "time not known". Join a command to its file by
+     the time of `observedAt`.
+   - The events give sections, signals, switches, entries and exits, but no speed and no stop. That a train braked or
+     stood is your conclusion, unless the message says it: mark it "concluded".
 3. Per finding: time, train, decision, and what a dispatcher does instead and why. Sort it as sensible, too early,
    too late, needless, wrong order, or waiting without a reason. Name good decisions too.
 4. Mark each finding "seen in the capture" or "not visible". Per cycle, `message` is what the dispatcher read,

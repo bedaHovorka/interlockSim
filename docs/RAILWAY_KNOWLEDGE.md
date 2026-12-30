@@ -101,7 +101,8 @@ how early shunting must stop. For our layouts there are none, so such a value is
   text lists the two conditions; reading them as "one or the other" is our interpretation.
 - **K23** *documented* (Z1 8.1.9.2), for relay interlocking: with a full route lock the release takes 3 minutes for a train route and 1
   minute for a shunting route; before the full lock it takes 5 seconds. Limitation B1 cites 180, 202 and 60 seconds from another document.
-  The simulator has no such timer (#1503).
+  The simulator has no such timer (#1503). It keeps sections that a train may still enter, with a booking window of 1 second, and
+  completes a deferred cancel by itself (#1664).
 - **K24** *assumption*: the simulator has no distant signals as objects. "The train is approaching" (#1939) therefore needs a distance of
   our own, best the braking distance plus a reserve. The real counterpart is the approach section in front of the signal, which also
   decides how a route is cancelled (*documented*, ZTP 2.1.10).
@@ -183,7 +184,10 @@ JOP (*jednotné obslužné pracoviště*) is the uniform computer workplace of a
 - **K51** *documented* (D1 art. 31, 32): the driver belongs to the train operator. A signaller sets routes at a signal box for the
   dispatcher.
 - **K52** *practice*: the interlocking prevents a dangerous route but does not plan. The dispatcher plans but cannot overrule it in normal
-  work. In interlockSim the LLM has the seat of the dispatcher, so a refusal by the kernel is the interlocking at work.
+  work. In interlockSim the LLM has the seat of the dispatcher. A refusal because of an occupied section, a locked switch or a conflicting
+  route is the interlocking at work; a stale or malformed command is refused by the program. The simulator does not prevent every
+  dangerous pair: on Červený Újezd it can grant both crossing diagonals of a scissors crossover (limitation B6). Report such a pair to the
+  `railway-civil-engineer`.
 
 ## A good and a poor shift
 
