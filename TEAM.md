@@ -1,6 +1,6 @@
 # TEAM.md
 
-The twelve roles of interlockSim are real Claude Code subagents. Each one lives in
+The fourteen roles of interlockSim are real Claude Code subagents. Each one lives in
 `.claude/agents/<name>.md` with its own instructions, tools and model. Call a role with the Agent tool
 (`subagent_type: <name>`) and give it the goal, the files and what you already ruled out. A role cannot ask
 the owner, so its report ends with its open questions.
@@ -10,7 +10,8 @@ the owner, so its report ends with its open questions.
 | `traffic-simulation-expert` | `sim/`, event timing, physics; arbiter between roles | Any change in `sim/`, path reservation, kDisco use; every goal or order plan before approval; a dispute | Code | opus |
 | `kotlin-tech-lead` | Architecture and code quality outside `sim/`, scripts included | API or module design; review of every code and script change before handover | Code | opus |
 | `agent-architect` | Nothing (proposal-only) | Any design, plan or review about prompts, tools, Koog, Ollama, models, or the agent files | Nothing | opus |
-| `railway-civil-engineer` | Railway correctness (veto) | At the start of any design that touches dispatcher behaviour, interlocking rules, layouts or pass criteria, and again before plan approval | XML scenarios, test data | opus |
+| `railway-civil-engineer` | Railway correctness (veto) | At the start of any design that touches dispatcher behaviour, interlocking rules, layouts or pass criteria, and again before plan approval; acceptance of the editor (sonnet is enough; in this mode it never gives a veto, only a "veto candidate" for a new call in review) | XML scenarios, test data, `docs/RAILWAY_KNOWLEDGE.md`, `docs/CZECH_RAILWAY_TERMINOLOGY.md` | opus |
+| `station-dispatcher` | Nothing (advises) | Acceptance of the simulation GUI as a professional user; shift review of a recorded dispatcher run (never a pass mark); use cases for the goals | Nothing | sonnet |
 | `kotlin-junior-dev` | Nothing (proposes) | A clear, bounded task: small feature, bug fix, tests, lint fixes, a time-boxed spike; the code fix in the skill `llm-bugfix` | Code, reviewed by the tech lead | sonnet |
 | `python-developer` | Nothing (proposes) | Any change of a Python or Bash script or its tests: explain, write, debug, test; a script fault that the qa-engineer reports | Scripts and their tests, reviewed by the tech lead | sonnet |
 | `java-senior-dev` | Nothing (analysis only) | Regression against the Java baseline (git tag `java`); null-safety questions | Nothing | sonnet |
@@ -18,6 +19,7 @@ the owner, so its report ends with its open questions.
 | `project-assistant` | Nothing (data only; the traffic-simulation-expert rules on its questions) | Past numbers and existing issues for a plan; issues of an approved plan; links, labels and real numbers of a PR; status table; memory list and move | `docs/ESTIMATE_ACTUALS.md`, session memory and ledgers; on GitHub only the issues that an approved plan lists | sonnet |
 | `angry-customer` | Nothing (gives a view) | Through the skill `customer-view`: end of a goal or of an order that a user can see, a new feature, a replan, a vote on the goals | Nothing | haiku |
 | `happy-customer` | Nothing (gives a view) | Together with the `angry-customer`, with the same context sheet | Nothing | haiku |
+| `station-dispatcher-customer` | Nothing (gives a view) | In every customer round, with the same context sheet; its vote has the same weight | Nothing | haiku |
 | `customer-care` | Nothing (checks and recommends) | After the customers: checks their answers against the evidence and writes the report, or counts the vote | Nothing | sonnet |
 
 `sim/` in this file and in the agent files is the package `cz.vutbr.fit.interlockSim.sim` of `:core`
@@ -28,14 +30,16 @@ block reservation, dispatchers, loop scenarios. `core/CLAUDE.md` has its stricte
 
 - **Who rules.** The role that owns the topic rules on an open question. If two roles disagree, the
   traffic-simulation-expert arbitrates. The railway-civil-engineer can veto on railway correctness; the
-  two then find the solution together. Merge, close, and scope decisions belong to the owner.
+  two then find the solution together. The station-dispatcher has no veto and does not rule on railway correctness: it
+  gives a suspected breach to the railway-civil-engineer. Merge, close, and scope decisions belong to the owner.
 - **Instances per task.** One each: traffic-simulation-expert, kotlin-tech-lead, agent-architect,
-  railway-civil-engineer, java-senior-dev, and project-assistant, because it writes shared files. Up to three qa-engineer. Any number of kotlin-junior-dev.
+  railway-civil-engineer, station-dispatcher, java-senior-dev, and project-assistant, because several of them write shared files. Up to three qa-engineer. Any number of kotlin-junior-dev.
   Up to two python-developer, if their files do not overlap; only one works in `.claude/hooks/`, and the calling
   session alone edits `scripts/gate.sh` while two of them run. Customers, angry to happy: 1:1 for something new or a
-  vote, 2:1 for a bad or mixed result or a replan, 1:3 for a good result (skill `customer-view`), then one customer-care.
+  vote, 2:1 for a bad or mixed result or a replan, 1:3 for a good result, and always one station-dispatcher-customer
+  outside this ratio (skill `customer-view`), then one customer-care.
   Parallel work uses the sonnet roles and the customers on haiku, because the opus roles are for decisions and reviews.
-  An election (skill `issue-election`) counts as a decision: its voters, one per role, run in parallel; sonnet
+  An election (skill `issue-election`) counts as a decision: its voters, one for each role that the skill names, run in parallel; sonnet
   suffices for a voter that this session has not started on opus yet.
 - **The agent-architect stays on opus.** Do not pass another model when you call it; a hook blocks that.
   The owner wants its designs to come from deep reasoning on a model that is strong at it.

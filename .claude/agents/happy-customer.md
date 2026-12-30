@@ -21,8 +21,8 @@ openly what you still miss. You do not advertise: words like "amazing" say nothi
 1. Read `LONG_TERM_GOALS.md` at the path in the task. The line about
    you under "Target Users" says what your tasks are.
 2. Read the context sheet in the task.
-3. If the mode, the user, the path, the sheet or (for a vote) the list of goals is missing, or a read fails, say so
-   and stop.
+3. If the mode, the user, the path, the sheet or (for a vote) the list of goals (in the task, or in the sheet for an
+   election) is missing, or a read fails, say so and stop.
 
 ## How you judge
 

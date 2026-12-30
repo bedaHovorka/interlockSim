@@ -51,7 +51,7 @@ two exceptions.
    | `sim/`, `context/navigation/`, event timing, physics, path discovery and reservation, kDisco use, a changed golden value or event hash | `traffic-simulation-expert` |
    | Other Kotlin code, build scripts, CI files, settings, skills | `kotlin-tech-lead` |
    | Python and Bash scripts | `kotlin-tech-lead`; for `.claude/hooks/` and `scripts/gate.sh` then `traffic-simulation-expert` approves |
-   | Layouts (XML), interlocking rules, dispatcher behaviour | `railway-civil-engineer` |
+   | Layouts (XML), interlocking rules, dispatcher behaviour, `docs/RAILWAY_KNOWLEDGE.md`, `docs/CZECH_RAILWAY_TERMINOLOGY.md` | `railway-civil-engineer` |
    | Prompts, tools, Koog, Ollama | `agent-architect` |
    | `TEAM.md`, agent files, skills `agent-design`, `dispatcher-run`, `customer-view`, `issue-election` and `llm-bugfix` | `agent-architect`, then `traffic-simulation-expert` approves |
    | GUI, or a new or changed Python or Bash script | `qa-engineer` |
