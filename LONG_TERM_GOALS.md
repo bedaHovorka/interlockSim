@@ -650,9 +650,9 @@ the 20-train stress case livelocks. The plan must cover:
 - During the work, write the realistic demands on Goal 9B into an extra `.md` file as part of each
   task — at least a revision, as a retrospective
 
-kDisco prerequisites known today: the package rename (kdisco#53) is consumed. kdisco#42/#43/#44 block
-Goal 5, not this goal. kdisco#83 (filed from #1112: unhandled process exceptions are absorbed instead of
-reaching the embedder) was classified by SP9 (#1156); see section 4 of
+kDisco prerequisites known today: the package rename (kdisco#53) is consumed. kdisco#42/#43/#44 are Goal 5's
+kDisco work now (ruling of 2026-12-29), not this goal's. kdisco#83 (filed from #1112: unhandled process
+exceptions are absorbed instead of reaching the embedder) was classified by SP9 (#1156); see section 4 of
 [SP9-kdisco-review.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP9-kdisco-review.md).
 
 **Exit condition:** #591's failing tests are green at the end of the whole plan. That issue is

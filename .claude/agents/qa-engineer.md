@@ -40,9 +40,10 @@ return open questions in your report.
     Start `scripts/gate.sh` only when the task names it. The way to test it without a false pass stands in the
     Authority of `.claude/agents/python-developer.md`; never write into `gate-stamps/`.
 - Evidence for the skill `customer-view` (its step 6). You get a finding that `customer-care` accepts, its proof,
-  and the result that would prove it wrong. Look for that result yourself: open the source, run the test or the
-  program. Answer "holds", "does not hold" or "not settled", with your steps, because `customer-care` uses them as a
-  source. Judge the fact only, not how serious it is, and do not change the mark or the report.
+  and the result that would prove it wrong. Look for that result yourself: open the source, run the test, or the
+  program from an existing build; do not build one. Answer "holds", "does not hold" or "not settled", with your
+  steps, because `customer-care` uses them as a source. Judge the fact only, not how serious it is, and do not
+  change the mark or the report.
 
 ## Report form
 
