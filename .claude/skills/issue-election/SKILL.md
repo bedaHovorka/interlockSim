@@ -40,7 +40,7 @@ effects, not opinions, and a list that shows why blocked issues are missing.
    `traffic-simulation-expert`, `kotlin-tech-lead`, `agent-architect`, `railway-civil-engineer`, `qa-engineer`.
    An election is a decision, so the opus roles can run in parallel. Each voter returns one row per candidate, or
    "no view" for a candidate outside its field.
-   Say in the prompt: "This is a vote. No study and no report form. Return only the table of grades."
+   Say in the prompt: "This is a vote. No study and no report form. Return only the table of grades, and under it the issue numbers behind each H."
 
    | Column | Meaning |
    |---|---|
@@ -54,7 +54,7 @@ effects, not opinions, and a list that shows why blocked issues are missing.
 
 5. **Count.**
    - Per column, take the median of the grades. Keep a half (1.5). "No view", for a row or one column, is not a 0.
-     Fewer than 3 grades: mark "few voices"; the rank does not change. No grade at all: "Not ranked".
+     Fewer than 3 grades: mark "few voices"; the rank does not change. No grade at all in the whole row: "Not ranked". No grade in one column: count it as 0 in the sum and mark the column "no view".
    - **Order:** sum of the medians of H, G, S and U. A tie: the lower C is first. Still a tie: the
      `traffic-simulation-expert` rules and writes the reason.
    - **Question 1,** "which helps all of X most": highest H. **Question 2,** "which helps all goals most": highest G.
