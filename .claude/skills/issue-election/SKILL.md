@@ -74,7 +74,7 @@ effects, not opinions, and a list that shows why blocked issues are missing.
    these goals last.
 
 7. **Customers, only when a list is about goals or the owner asks:** skill `customer-view`, mode "vote", which also
-   calls `customer-care`. The election table goes in where the goals list goes in, and "issue" stands for "goal" in
+   calls `customer-care`. The candidates (number and title, sorted by number, without rank and grades) go in where the goals list goes in, and "issue" stands for "goal" in
    every output rule of that mode. The data sheet of the election is the context sheet of the call. Its
    secrecy rules hold here too: sums and neutral reasons, never who voted for what. It is advice and changes no order.
 

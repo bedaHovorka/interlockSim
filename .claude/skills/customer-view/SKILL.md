@@ -9,8 +9,7 @@ description: Use when a goal, or an order with a result that a user can see, end
 
 The team judges its own work, and nobody speaks for the user. Three kinds of customers look at the same facts: two
 newcomers (`angry-customer`, `happy-customer`) and one experienced dispatcher (`station-dispatcher-customer`).
-`customer-care` checks what they say. Newcomers see what an expert no longer notices, and the expert sees what a newcomer
-cannot know, so all have the same weight. The customers run on a small model: they are as good as the sheet that they get.
+`customer-care` checks what they say. All have the same weight. The customers run on a small model: they are as good as the sheet that they get.
 
 ## When
 
@@ -99,7 +98,7 @@ An order that is only a bug fix, a refactoring, a setup or a document needs no c
    The sheet always goes into the prompt as text, because in plan mode nobody can write it to a file. If an answer
    does not keep the form of its mode, call a new agent once with the same text. Never correct an answer.
 
-5. **Call `customer-care`** with the mode, the case and its fact, the sheet, the path of the goals, the text of the last
+5. **Call `customer-care`.** Retrospective and feature: with the mode, the case and its fact, the sheet, the path of the goals, the text of the last
    report (or "none") and all answers unchanged, each with its kind and user.
 
    **Vote: the ballots are secret.** Give `customer-care` only the votes with their reasons, in a mixed order and named
@@ -123,20 +122,25 @@ An order that is only a bug fix, a refactoring, a setup or a document needs no c
      and not heard, never who voted for what. A vote is advice and changes no goal and no order.
    - **What the secrecy does not cover:** this session starts the customers, so it and its transcript hold the ballots. With
      three voters a reader can also guess. Do not promise more than that.
-   - Railway correctness is never voted on: the `railway-civil-engineer` rules on it. A vote says what customers want.
 
 ## Keep this skill current
 
-The evidence is #1892, with its trials. Its final pass mark: (a) no two customers of one trial have the same set of
-main findings, values or votes (exemptions: "none, little changed", the "Please continue" part, and an equal set of
-one finding that (b) decides); (b) for 2:1+1 and 1:3+1 trials, one fresh agent matches the anonymized answers to the users
-with the five user questions on its first attempt; one wrong match fails, and with fewer than two answers left there
-is no result; (c) for a 1:1+1 trial, a fresh agent finds the answer of the dispatcher among the anonymized ones on its
-first attempt. For a vote, run (c) before the ballots are dropped. (c) and the fifth question came with the third customer (#1936). The mark holds for the retrospective and vote modes, which the trials covered (a replan runs in the
-retrospective mode); a trial of the feature mode has no pass mark yet, and its first run sets one. If two reports in
-a row change nothing in a plan or a goal, ask the owner what
-to cut. If a customer invents a finding, look at the sheet first, then at the agent file. Changes are proposed by the
-`agent-architect`, approved by the `traffic-simulation-expert`, and go through a pull request.
+The evidence is #1892 (angry and happy) and #1936 (the dispatcher). The pass mark of a trial:
+
+- (a) No two customers have the same set of main findings, values or votes. Exempt: "none, little changed", the "Please
+  continue" part, and an equal set of one finding that (b) decides.
+- (b) For 2 : 1 + 1 and 1 : 3 + 1: a fresh agent matches the answers to the users with the five questions on its first
+  attempt. One wrong match fails. Fewer than two answers left is no result.
+- (c) For 1 : 1 + 1: a fresh agent finds the answer of the dispatcher on its first attempt.
+
+For (b) and (c), replace the names of users and their typical words with [...]. In a vote, do (c) only in a trial, never
+in a real round, because it uncovers a voter. With the dispatcher, a 1 : 1 + 1 vote and the
+2 : 1 + 1 round of Order 15 passed (#1936). The case 1 : 3 + 1 and the mode "feature" are not tried yet: their first real round
+checks the marks.
+
+If two reports in a row change nothing in a plan or a goal, ask the owner what to cut. If a customer invents a finding,
+look at the sheet first, then at the agent file. Changes are proposed by the `agent-architect`, approved by the
+`traffic-simulation-expert`, and go through a pull request.
 
 ## Red flags
 
@@ -144,6 +148,7 @@ to cut. If a customer invents a finding, look at the sheet first, then at the ag
 |---|---|
 | "It is nearly finished, so it is positive" | Mixed is negative. Name the fact. |
 | "I tell the customers which goal it is, it saves time" | Then they repeat you, and you learn nothing. |
-| "Two of three customers complain, so it is serious" | You chose two angry ones. Only the evidence counts. |
+| "Three of four customers complain, so it is serious" | You chose two angry ones. Only the evidence counts. |
+| "The dispatcher is a professional, so this view counts more" | All have the same weight. Railway rules go to the `railway-civil-engineer`. |
 | "The report is unfair, I make it softer" | Pass it on as it is. The role that owns the topic answers it. |
 | "The customer named a line, so it is true" | Open the source. |
