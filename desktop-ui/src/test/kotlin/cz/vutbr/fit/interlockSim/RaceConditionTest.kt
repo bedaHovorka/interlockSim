@@ -16,6 +16,7 @@ import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.context.EditingContext
 import cz.vutbr.fit.interlockSim.context.EditingContextFactory
 import cz.vutbr.fit.interlockSim.exceptions.TrackOperationException
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
@@ -640,12 +641,7 @@ class RaceConditionTest : KoinTestBase() {
 				}
 
 				// Assert
-				val grid = context.getRailWayNetGrid()
-				val names =
-					allCells().map { (worker, iteration) ->
-						val point = cellPoint(worker, iteration)
-						(grid.getCellAt(point.x, point.y) as? InOut)?.getName()
-					}
+				val names = gridInoutNames(context)
 				assertThat(names).isEqualTo(allCells().map { (worker, iteration) -> cellName(worker, iteration) })
 			}
 		}
@@ -675,15 +671,11 @@ class RaceConditionTest : KoinTestBase() {
 						.filter { (_, iteration) -> iteration % 2 == 0 }
 						.map { (worker, iteration) -> cellName(worker, iteration) }
 						.toSet()
-				val inGrid =
-					allCells()
-						.mapNotNull { (worker, iteration) ->
-							val point = cellPoint(worker, iteration)
-							(context.getRailWayNetGrid().getCellAt(point.x, point.y) as? InOut)?.getName()
-						}.toSet()
+				val inGrid = gridInoutNames(context).filterNotNull().toSet()
 				assertThat(inGrid).isEqualTo(expected)
-				assertThat(context.getInOuts()).hasSize(expected.size)
-				assertThat(context.getInOuts().map { it.getName() }.toSet()).isEqualTo(expected)
+				val inouts = context.getInOuts()
+				assertThat(inouts).hasSize(expected.size)
+				assertThat(inouts.map { it.getName() }.toSet()).isEqualTo(expected)
 			}
 		}
 
@@ -814,6 +806,13 @@ class RaceConditionTest : KoinTestBase() {
 			worker: Int,
 			iteration: Int
 		): InOut = InOut(cellName(worker, iteration), false, SpatialType.HORIZONTAL)
+
+		/** The name of the cell at every point of [allCells], as the grid holds it; a removed cell gives null. */
+		private fun gridInoutNames(context: EditingContext): List<String?> =
+			allCells().map { (worker, iteration) ->
+				val point = cellPoint(worker, iteration)
+				(context.getRailWayNetGrid().getCellAt(point.x, point.y) as? InOut)?.getName()
+			}
 	}
 
 	/**

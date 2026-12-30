@@ -160,7 +160,7 @@ class TrackDynamicMappingTest : KoinTestBase() {
 		@DisplayName("run() keeps the DynamicTrack of every graph block")
 		fun run_keepsTrackMappings() {
 			// Arrange - the shortest shunting loop run passes the initialization of run()
-			val context = loadVyhybnaStream().use { factory.createContext(it) } as DefaultSimulationContext
+			val context = loadVyhybnaStream().use { factory.createContext(it).tracked() } as DefaultSimulationContext
 			prepareShuntingLoop(context, 1L)
 			val trackBlocks = context.getGraph().values().toList()
 			assertThat(trackBlocks.size)
