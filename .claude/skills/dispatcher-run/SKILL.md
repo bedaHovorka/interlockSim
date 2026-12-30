@@ -107,24 +107,29 @@ It is for runs that exist. How to design a prompt, choose an option, set a bar o
 
 5. **While it runs, the GPU belongs to it.** No gate, no other Gradle build, no other Ollama use, so no `gemma4`
    question either. Tell the other sessions (`ListAgents`). `ollama ps` and `nvidia-smi` are fine. The output is in
-   `<out>/logs/<run id>.log`. For a run longer than a smoke run, log the machine once a minute to a file outside
-   `--out`: time, `enforced.power.limit`, `ollama ps`, the HTTP code of `/api/version`. After the run, do the
-   checks of step 3 again. A bad line is: the HTTP code of `/api/version` not 200, `ollama ps` not exactly one
-   model at 100 % GPU with the profile's `num_ctx`, or `enforced.power.limit` `[N/A]` or below 95 W (90 W in a
-   campaign under the Praha protocol, section 11). A run with a bad line in its time window has an
-   infrastructure signal (step 6): its
-   numbers are not valid. Without a log, a failed check afterwards makes every run since the last good check
-   invalid.
+   `<out>/logs/<run id>.log`. For a run longer than a smoke run, log the machine every 20 s to a file outside
+   `--out`: time, `enforced.power.limit`, `ollama ps`, the HTTP code of `/api/version`, running Gradle and Docker
+   builds. After the run, do the checks of step 3 again, and read the builds in the run's time window from
+   `~/.gradle/daemon/*/daemon-*.out.log` (`Received command: Build`, `Finishing executing command: Build`): a build
+   can be shorter than the log interval (8 s in #1804). That log does not show Docker builds: read them from
+   `journalctl` (`buildkit`). A bad line is: a Gradle or Docker build of any session, the HTTP code of
+   `/api/version` not 200, `ollama ps` not exactly one model at 100 % GPU with the profile's `num_ctx`, or
+   `enforced.power.limit` `[N/A]`, below 85 W once, or below 95 W in two samples in a row or in more than 10 % of the
+   samples of the run (a campaign under the Praha protocol keeps its own limit: below 90 W, section 11). A run with a
+   bad line in its time window has an infrastructure signal (step 6): its numbers are not valid. Decide this from the
+   logs before you read the result of the run. Without a log, a failed check afterwards makes every run since the last
+   good check invalid.
 
 6. **Resume with the same command and the same jar.** Do not do step 2 again: compare the `sha256sum` with your notes.
    - `aiSweep` skips a run when its id is on a JSON file anywhere below `--out`. The id holds the axis values and
      the repeat number only. **A new jar, commit, model build, profile value, end time or timeout needs a new
      `--out` folder**, or old and new runs mix in one report.
    - A run that ended as `TIMEOUT_ABORT` or `CRASH` is on disk too, so it is not run again. Run one again only for
-     a recorded infrastructure signal: Ollama not reachable, power below the limit, not 100% GPU, a truncated
-     generation in the Ollama server log. A timeout alone is a failed run. Move its JSON and its log to a folder
-     outside `--out`, keep them, and report the rerun. Use the same jar. The set is void above 1 rerun (3 or 6
-     runs), 2 (10 runs) or 3 (20 runs), unless the plan is stricter.
+     a recorded infrastructure signal: Ollama not reachable, a bad power line as in step 5, not 100% GPU, a
+     Gradle or Docker build in the run's time window, a truncated generation in the Ollama server log. A timeout
+     alone is a failed run. Move its JSON and its log to a folder outside `--out`, keep them, and report the rerun.
+     Use the same jar. The set is void above 1 rerun (3 or 6 runs), 2 (10 runs) or 3 (20 runs), unless the plan is
+     stricter.
    - A run that you or a reboot stopped leaves no JSON, and resume starts it again: move its log away first and report
      it as a rerun. Never stop a run because its result looks bad.
    - `modelAcceptance` refuses to resume with another run file, commit, jar, profile or model. It does the

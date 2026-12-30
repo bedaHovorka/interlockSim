@@ -64,9 +64,11 @@ This skill repairs existing behaviour. A new tool, mode, model or acceptance bar
    1. Look for ideas with `superpowers:brainstorming`. The `agent-architect` proposes, the `traffic-simulation-expert`
       approves, and the `railway-civil-engineer` checks the candidate before its first run. They answer in place of
       the owner, because the owner approved the plan. Marks and scope stay with the owner.
-   2. Change one thing. Check the freeze in `dispatcher-agent/CLAUDE.md` first: while it holds, the V2 cycle message
+   2. Change one thing. A candidate of several edits is allowed only if the plan names it, and then no single edit
+      gets the credit. Check the freeze in `dispatcher-agent/CLAUDE.md` first: while it holds, the V2 cycle message
       and the trial corpora stay byte-equal, and a candidate is a new variant. Replay recorded messages first, then do
-      short wired runs with the skill `dispatcher-run`.
+      short wired runs with the skill `dispatcher-run`. Run a candidate from a throwaway patch, kept beside the ledger
+      with its sha256. Only a candidate that holds all marks becomes real code, with a test that pins its message.
    3. Read end cause, exits, wrong exits and conflicts first, then the model rates. A better rate with fewer exits is
       no improvement.
    4. Add unit tests. An `ollama-test` test checks the mechanics (a call arrives, a reply is read), never the quality
@@ -83,8 +85,8 @@ This skill repairs existing behaviour. A new tool, mode, model or acceptance bar
 
 6. **Retest a candidate that holds all marks,** with fresh runs on the final build. A fresh `qa-engineer` gets the
    issue, the reproduction, the requirements, the marks and the run files. It does not get the diff, the explanation
-   of the fix or your verdict. It reports each run, never only a pool. "Not settled" counts as "does not hold", and
-   that ends the round.
+   of the fix or your verdict. It reports each run, never only a pool, and each rate with its counts. "Not settled"
+   counts as "does not hold", and that ends the round.
 
 7. **Stop** at the first of these:
    - all marks hold in the retest
@@ -102,9 +104,10 @@ This skill repairs existing behaviour. A new tool, mode, model or acceptance bar
 **A round** starts with alpha, also when alpha has nothing to do. It ends when beta goes back to alpha, when the last
 allowed candidate missed a mark, or when the retest does not hold. The next alpha pass opens the next round.
 
-**Live hours** count every use of the real model for this issue: baselines, candidates, replays and retests. A
-campaign or an acceptance run of a model is a run issue of its own, except when the approved plan names it here
-(owner, 2026-12-30: an issue under this skill can build and run).
+**Live hours** count every use of the real model for this issue: baselines, candidates, replays, retests and void
+runs. A gate and a live run never overlap: plan each full gate between two run sets. A set may pause between two runs,
+never inside one and never because of its numbers. A campaign or an acceptance run of a model is a run issue of its
+own, except when the approved plan names it here (owner, 2026-12-30: an issue under this skill can build and run).
 
 ## Second opinion
 
