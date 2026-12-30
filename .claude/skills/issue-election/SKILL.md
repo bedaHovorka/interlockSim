@@ -78,7 +78,9 @@ effects, not opinions, and a list that shows why blocked issues are missing.
    every output rule of that mode. The data sheet of the election is the context sheet of the call.
    Say in it that the list holds issues, and that a customer reads the lines of an issue there instead of a section of
    the goals file. Its
-   secrecy rules hold here too: sums and neutral reasons, never who voted for what. It is advice and changes no order.
+   secrecy rules hold here too: sums and neutral reasons, never who voted for what. The self-vote rule of `customer-view`
+   (step 5) holds here, with "issue" for "goal": the caller cuts from the ballot of the `station-dispatcher-customer`
+   every vote for an issue that a report of the `station-dispatcher` proposed in this chain. It is advice and changes no order.
 
 8. **Report.** A table: rank, issue, H, G, S, U, C, one reason. Under it: "Not ranked, and why". Post it only where
    the owner named (a comment on an issue, or only in the answer). From the customer vote post only the table of

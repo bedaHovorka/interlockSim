@@ -46,3 +46,4 @@ work that had no pull request (`agent-design`, step 9).
   hardware state it was measured on. Measure again after a change of any of them.
 - When no similar row exists, the estimate says so, and the first step of the plan is a small measurement
   that creates the row.
+- "open" in a real column of a row means that the row is not finished: the real numbers are written when it ends.

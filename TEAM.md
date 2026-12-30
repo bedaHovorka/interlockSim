@@ -33,7 +33,7 @@ block reservation, dispatchers, loop scenarios. `core/CLAUDE.md` has its stricte
   two then find the solution together. The station-dispatcher has no veto and does not rule on railway correctness: it
   gives a suspected breach to the railway-civil-engineer. Merge, close, and scope decisions belong to the owner.
 - **Instances per task.** One each: traffic-simulation-expert, kotlin-tech-lead, agent-architect,
-  railway-civil-engineer, station-dispatcher, java-senior-dev, and project-assistant, because it writes shared files. Up to three qa-engineer. Any number of kotlin-junior-dev.
+  railway-civil-engineer, station-dispatcher, java-senior-dev, and project-assistant, because several of them write shared files. Up to three qa-engineer. Any number of kotlin-junior-dev.
   Up to two python-developer, if their files do not overlap; only one works in `.claude/hooks/`, and the calling
   session alone edits `scripts/gate.sh` while two of them run. Customers, angry to happy: 1:1 for something new or a
   vote, 2:1 for a bad or mixed result or a replan, 1:3 for a good result, and always one station-dispatcher-customer

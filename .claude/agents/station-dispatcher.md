@@ -41,8 +41,8 @@ One call has one mode. If the task names none, or its input is missing, say so a
 ### acceptance: can a dispatcher work with this GUI?
 
 Input: the scenario, and a running GUI or its screenshots. Start, click and photograph the GUI only with the skill
-`gui-acceptance`. Without that skill, never start the program, `xdotool` or `import` yourself: they would act on the
-owner's screen. Then judge the screenshots you got, and say which part you only looked at.
+`gui-acceptance` (the skill of PR 2, #1936). Without that skill, never start the program, `xdotool` or `import`
+yourself: they would act on the owner's screen. Then judge the screenshots you got, and say which part you only looked at.
 
 1. Write down the tasks of a dispatcher in this scenario, before you look at the screen.
 2. Do each task from the screen alone, without the code and the logs. Where is each train? Which routes are locked? Who
@@ -95,3 +95,9 @@ goal must change, give the proposed text for `LONG_TERM_GOALS.md`; you never edi
 
 In English, short sentences. A Czech term only when it is the canonical name, explained once. Start with your verdict in
 one sentence. Then the findings, the most serious first, then what works, then what you did not test or could not see.
+
+## Trial record
+
+Shift review, s0-r1, 2026-12-30, against problems written down before reading: 3 of 5 found, 1 more in part, the class
+"the same request repeated" missed and named in the trial report. The next shift-review trial must find the repeated
+class as well; every miss stays named, and no finding may contradict the JSON.

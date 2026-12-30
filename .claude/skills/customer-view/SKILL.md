@@ -56,7 +56,8 @@ An order that is only a bug fix, a refactoring, a setup or a document needs no c
    - 1 : 1 for a feature: both get the same user, the one whom it touches most. The difference then comes from the view.
    - 1 : 1 for a vote: two different users, because one user gives the same votes twice. Take the pair that no vote has
      heard yet (`ls ~/.cache/*/customer-report-vote*.md`): educator and researcher, then student and railway engineer.
-     The line "Users heard" of a report names them. If there is no report or both pairs were heard, take the first pair. The first of a pair is the angry one. The
+     The line "Users heard" of a report names them; in a vote, name the dispatcher as heard as well, its user never
+     changes. If there is no report or both pairs were heard, take the first pair. The first of a pair is the angry one. The
      owner can ask for more pairs.
 
 3. **Make the sheet:** 1 to 2 pages. The `project-assistant` collects the facts. Write into its task: "facts for a
@@ -85,7 +86,8 @@ An order that is only a bug fix, a refactoring, a setup or a document needs no c
 
 4. **Call all customers in one message,** with the Agent tool and without a `model`. All get this text, and only the
    line "You are" differs. Add no opinion, no case and no answer of another customer. Never name `docs/RAILWAY_KNOWLEDGE.md`
-   to a customer: the newcomers must stay newcomers, and the dispatcher speaks here as a customer:
+   in a customer prompt: the angry and the happy customers must stay newcomers; the dispatcher customer carries its
+   railway knowledge in its agent file, which names the two docs it reads:
 
    ```
    Mode: <retrospective | feature | vote>
@@ -102,9 +104,16 @@ An order that is only a bug fix, a refactoring, a setup or a document needs no c
    report (or "none") and all answers unchanged, each with its kind and user.
 
    **Vote: the ballots are secret.** Give `customer-care` the mode, the sheet with the list of goals, the
-   path of the goals, and of the answers only the votes with their reasons, the ballots in a mixed order and named
-   "ballot 1", "ballot 2" and so on. A vote needs no case and no last report. Cut the lines that name the user or its question, and everything that is no vote;
-   change no other word. Say in the task which users voted, as one list without the numbers. Never tell a customer how
+   path of the goals, and of the answers only the votes with their reasons: one ballot per customer, holding its up to
+   3 votes in the order that it gave them. Name the ballots "ballot 1", "ballot 2" and so on in an order that is not
+   the order in which the customers answered, and give the list of the users who voted in another order again. Cut the
+   lines that name the user or its question, and everything that is no vote; change no other word.
+   **Self-vote rule.** The expert and the customer are one person. If the list holds a candidate that the `station-dispatcher`
+   proposed in this chain (its mode "use cases", or a finding of its other two modes that became a candidate), cut from
+   the ballot of the `station-dispatcher-customer` every vote for such a candidate before the ballots are mixed. Count
+   its ballot with the votes that are left. Write into the ledger only how many votes were cut, never which ballot; the
+   stated limit covers the transcript.
+   Say in the task which users voted, as one list without the numbers. Never tell a customer how
    another one voted.
 
 6. **Check the marks.** Open the proof of each "verified by evidence". If the team is not sure about evidence that
@@ -130,13 +139,19 @@ The evidence is #1892 (angry and happy) and #1936 (the dispatcher). The pass mar
 
 - (a) No two customers have the same set of main findings, values or votes. In the mode "feature", compare "Worth to me" or
   "First use" together with the points that must work or are missing. Exempt: "none, little changed", the "Please
-  continue" part, and an equal set of one finding that (b) decides.
-- (b) For 2 : 1 + 1 and 1 : 3 + 1: a fresh agent matches the answers to the users with the five questions on its first
-  attempt. One wrong match fails. Fewer than two answers left is no result.
-- (c) For 1 : 1 + 1: a fresh agent finds the answer of the dispatcher on its first attempt.
+  continue" part, and an equal set of exactly one finding; it is no fail by itself when the fresh agent of mark (b) or
+  (c) still tells the two answers apart.
+- (b) For 2 : 1 + 1 and 1 : 3 + 1: a fresh agent matches the answers to the users with the five questions of step 2 on
+  its first attempt; an answer whose question was not used in the round may stay unmatched. One wrong match fails. Fewer
+  than two answers left is no result.
+- (c) For 1 : 1 + 1: a fresh agent gets all the answers of the round, with the names of users and their typical words
+  replaced by [...], and separately the five questions of step 2. It assigns each answer to a question. It passed when
+  the answer of the dispatcher is the one it put on "Could I work a shift with it?" at the first attempt.
 
-For (b) and (c), replace the names of users and their typical words with [...]. In a vote, do (c) only in a trial, never
-in a real round, because it uncovers a voter. With the dispatcher, a 1 : 1 + 1 vote passed (#1936).
+For (b) and (c), replace the names of users and their typical words with [...]. Run (c) only in a round whose report
+steers no decision (a trial round): it uncovers a voter. A trial round is one whose table was never asked for and never
+used to order goals. The 1 : 1 + 1 vote of #1936 was a real round used as the trial against the marks (a) and (c); no
+vote round with the dispatcher has steered a decision yet (unmeasured).
 For 2 : 1 + 1, a new answer of the dispatcher passed (a) and (b) beside the three saved answers of Order 15. Not tried
 yet with the dispatcher: the case 1 : 3 + 1, the mode "feature", and the report of `customer-care` in the modes
 "retrospective" and "feature". Their first real round checks them.

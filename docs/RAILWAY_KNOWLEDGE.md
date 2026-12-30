@@ -1,11 +1,14 @@
 # Railway knowledge
 
-Shared memory of the agents `railway-civil-engineer` and `station-dispatcher`: what both need to judge a run, a GUI or a layout. State:
-2026-12-30.
+Shared memory of the agents `railway-civil-engineer`, `station-dispatcher` and `station-dispatcher-customer`: what they
+need to judge a run, a GUI or a layout. State:
+2026-12-30; corrections to facts are dated in the line.
 
 ## How to use it
 
-- Cite a fact by its number ("K12"). A number is never used again for another fact.
+- Cite a fact by its number ("K12"). Facts are corrected or replaced **in place, same number**, and a correction is
+  dated in the line. A number is never used again for another fact; a withdrawn fact keeps its number listed with the
+  word *withdrawn* and its replacement. New facts take the next free number.
 - **Each fact has a mark.**
 
 | Mark | Meaning |
@@ -15,9 +18,16 @@ Shared memory of the agents `railway-civil-engineer` and `station-dispatcher`: w
 | *assumption* | Our own choice, for example a number or a weight. It can be wrong |
 | *historical* | True for old equipment or an old edition. Never a rule of today |
 
+- **Mixed marks.** When one line mixes marks, the inner part carries its own mark in the text; the leading mark covers
+  the rest.
+- **No silent citations.** A *practice* or *assumption* line must not gain a citation silently: when a written article
+  is found, that clause is re-marked *documented* (an inner mark, as above).
 - **Who changes it.** The `railway-civil-engineer` owns the facts. Everybody else proposes a change in a report.
 - **Two worlds.** What the simulator does is described in [INTERLOCKING_SCOPE_LIMITATIONS.md](INTERLOCKING_SCOPE_LIMITATIONS.md), and this
   file never overrides it: a deliberate simplification is no fault. The other way round, the simulator never proves a real rule.
+- **App names are not translations.** The example `vyhybna.xml` runs in the app under its established name
+  `shuntingLoop` (class `ShuntingLoop`). Where a fact says passing loop (*výhybna*, K1), it means this example.
+  A terminology correction never renames app elements.
 - **Own summaries only.** SŽ (Správa železnic, the Czech infrastructure manager) forbids passing its regulations on. Write links, article
   numbers and own words here, never copied text.
 - This file serves a simulator. Never run a real railway by it.
@@ -28,13 +38,14 @@ Shared memory of the agents `railway-civil-engineer` and `station-dispatcher`: w
 
 | Source | Valid | Read on 2026-12-30 |
 |---|---|---|
-| **D1**: [SŽ D1, traffic and signalling regulation, with changes 1 and 2](https://provoz.spravazeleznic.cz/Portal/Show.aspx?oid=2365411) ([page](https://provoz.spravazeleznic.cz/Portal/ViewDirective.aspx?oid=2255429)) | From 2025-12-14, change 2 from 2026-12-13 | Contents, articles read |
-| **Z1**: [SŽ Z1, operation of interlocking and block equipment, with change 1](https://provoz.spravazeleznic.cz/Portal/Show.aspx?oid=2303679) ([page](https://provoz.spravazeleznic.cz/Portal/ViewDirective.aspx?oid=2186332)) | From 2024-07-01, change 1 from 2025-12-14 | Contents, articles read |
+| **D1**: [SŽ D1, traffic and signalling regulation, with changes 1 and 2](https://provoz.spravazeleznic.cz/Portal/Show.aspx?oid=2365411) ([page](https://provoz.spravazeleznic.cz/Portal/ViewDirective.aspx?oid=2255429)) | From 2025-12-14, change 2 from 2026-12-13 | Contents and cited articles only |
+| **Z1**: [SŽ Z1, operation of interlocking and block equipment, with change 1](https://provoz.spravazeleznic.cz/Portal/Show.aspx?oid=2303679) ([page](https://provoz.spravazeleznic.cz/Portal/ViewDirective.aspx?oid=2186332)) | From 2024-07-01, change 1 from 2025-12-14 | Contents and cited articles only |
 | **D7**: [SŽ D7, operational traffic control](https://provoz.spravazeleznic.cz/Portal/Show.aspx?oid=2304485) | From 2025-12-14 | Article 10 only |
 | **ZTP**: ZTP 5/2000 "JOP IV", basic technical requirements for the JOP ([copy](https://vrtky.cz/documents/50004227/50157646/ZTP+5_2000+JOP/710f52ed-e077-426b-ba55-d59ebea964ce)) | Update of 2006-10-26 | Articles read, from this copy. The [address at SŽ](https://www.spravazeleznic.cz/documents/50004227/50157646/ZTP+5_2000+JOP/710f52ed-e077-426b-ba55-d59ebea964ce) did not open (certificate error). A newer edition or a supplement can exist |
 | [SŽ D3, simplified traffic control](https://provoz.spravazeleznic.cz/Portal/ViewDirective.aspx?oid=1959774) | From 2022-07-01 | Not read |
 | SŽ čj. 51861/2024-SŽ-GŘ-O14, release times | As cited in INTERLOCKING_SCOPE_LIMITATIONS.md, B1 | Not read |
 | [SŽDC D1 with changes 1 to 4](https://profesis.ckait.cz/wp-content/uploads/2020/07/szdc-d1.pdf) | *historical*: from 2013-07-01, change 4 from 2018-06-10 | Article 38 only; replaced by D1 above |
+| [Hradlo repository](https://github.com/hradlo-app/hradlo) (a similar app, not a regulation) | - | Licence file, README, docs/guide/automatic-operation, docs/guide/start-screen, src/deadlock.rs, read 2026-12-30 |
 | Manuals of ESA 11 and other makes | - | None found in the open |
 
 Local station rules (ZDD, "basic traffic documentation") complete D1 for each station: which routes exclude each other, who checks what,
@@ -76,7 +87,7 @@ how early shunting must stop. For our layouts there are none, so such a value is
   trains, (3) stop disturbing shunting, (4) set the entry route before the train has to brake, (5) see that the train is in complete and
   the switch area is free, (6) only then use the switches for the next route.
 - **K15** *documented* (D1 art. 307): staff report "train in complete" only when its end is known and it has cleared the rear fouling
-  point by about 20 m. A train that hangs over the fouling point blocks the neighbour track.
+  point by at least about 20 m (estimated). A train that hangs over the fouling point blocks the neighbour track.
 - **K16** *documented* (D1 art. 372): the track of an arriving train may not be changed while its signal shows proceed. The signal goes
   back to stop first, under the conditions of K22.
 - **K17** Crossing in a passing loop, *practice*: decide early where to cross. Let the train that stops enter first, on the side track.
@@ -99,13 +110,14 @@ how early shunting must stop. For our layouts there are none, so such a value is
 - **K22** *documented* (D1 art. 82): a proceed signal may go to stop, or to a lower speed, only if the train stands and its driver knows
   and has confirmed, or if the driver can still obey the change. In danger it may change at any time, and the driver is told at once. The
   text lists the two conditions; reading them as "one or the other" is our interpretation.
-- **K23** *documented* (Z1 8.1.9.2), for relay interlocking: with a full route lock the release takes 3 minutes for a train route and 1
-  minute for a shunting route; before the full lock it takes 5 seconds. Limitation B1 cites 180, 202 and 60 seconds from another document.
-  The simulator has no such timer (#1503). It keeps sections that a train may still enter, with a booking window of 1 second, and
-  completes a deferred cancel by itself (#1664).
+- **K23** *documented* (Z1 8.1.9.2), for relay interlocking: the release takes 5 seconds before the full route lock
+  (*úplný závěr*) has closed, then 1 minute for a shunting route and 3 minutes for a train route. Limitation B1 cites
+  180, 202 and 60 seconds from another document, the current time-release rule, not the relay one. The simulator has no
+  such timer (#1503). It keeps approach-locked sections (*přibližovací závěr*) that a train may still enter, with a
+  booking window of 1 second, and completes a deferred cancel by itself (#1664).
 - **K24** *assumption*: the simulator has no distant signals as objects. "The train is approaching" (#1939) therefore needs a distance of
-  our own, best the braking distance plus a reserve. The real counterpart is the approach section in front of the signal, which also
-  decides how a route is cancelled (*documented*, ZTP 2.1.10).
+  our own, best the braking distance plus a reserve. The real counterpart is the approach section in front of the signal (*documented*
+  per the JOP read of ZTP 2.1.10); on approach the route is held by the approach lock (*přibližovací závěr*, limitation B1).
 
 ## What an operator sees on a JOP
 
@@ -115,8 +127,9 @@ JOP (*jednotné obslužné pracoviště*) is the uniform computer workplace of a
   a train route, **white** free and locked for a shunting route, **red** occupied. Also light turquoise: locked, kind unclear after a
   short failure of the detection; blue: handed over to local operation; dark violet: no communication. A brown background marks a track
   closure. Flashing means that an emergency release is running.
-- **K26** *documented* (ZTP 3.2.7), main signal: grey stop, green proceed, white shunting permitted, flashing white call-on, red blocked
-  at stop. So red on a JOP signal is a block by the operator, not the normal stop.
+- **K26** *documented* (ZTP 3.2.7), main signal: grey stop, green proceed, white shunting permitted on a combined train-and-shunting
+  signal (*hlavní-posunové návěstidlo*), flashing white call-on, red blocked at stop. So red on a JOP signal is a block by the operator,
+  not the normal stop.
 - **K27** *documented* (ZTP 2.1.7, 2.12): route commands go through a queue of 10 to 15 places in the order of their entry. A command that
   cannot run waits at the front and holds the ones behind it. A new command can be put in front.
 - **K28** *documented* (ZTP 2.1.7, 2.12.1): the name of the blocking condition stands beside the waiting command. Grey text: it clears by
@@ -172,7 +185,8 @@ JOP (*jednotné obslužné pracoviště*) is the uniform computer workplace of a
 - **K47** *documented* (D1 art. 60, Z1 2.2.3): if a switch does not move, first find out why (wrong operation, an obstacle, a fault). It
   is reported to the traffic controller when trains get delayed.
 - **K48** *documented* (D1 art. 138, 139): call-on (*přivolávací návěst*) lets a train pass a signal that cannot be cleared, on sight (at
-  most 40 km/h, D1 art. 23). Using it while the signal could be cleared normally counts as misuse. It is no tool against delay.
+  most 40 km/h, D1 art. 23). Using it while the signal could be cleared normally counts as misuse. It is no tool against delay. The
+  manual call-on signal (*ruční přivolávací návěst*) was abolished by change 2 of 2026-12-13 (*historical*).
 - **K49** *practice*: a train that fails on its route (#1492): keep the others out of its sections, release what it does not need, take
   the others around it, tell the neighbour, then plan its removal.
 
@@ -186,8 +200,9 @@ JOP (*jednotné obslužné pracoviště*) is the uniform computer workplace of a
 - **K52** *practice*: the interlocking prevents a dangerous route but does not plan. The dispatcher plans but cannot overrule it in normal
   work. In interlockSim the LLM has the seat of the dispatcher. A refusal because of an occupied section, a locked switch or a conflicting
   route is the interlocking at work; a stale or malformed command is refused by the program. The simulator does not prevent every
-  dangerous pair: in our drawing of Červený Újezd it can grant both crossing diagonals of a scissors crossover (limitation B6). The real
-  station has no such crossing, and #1540 will correct the drawing and add the missing rule. Report such a pair to the
+  dangerous pair: in our drawing of Červený Újezd it can grant both crossing diagonals of a scissors crossover (limitation B6). A real
+  interlocking never grants such a crossing of the diagonals; #1540 will correct the drawing of the model and add the missing rule.
+  Report such a pair to the
   `railway-civil-engineer`.
 
 ## A good and a poor shift
@@ -212,31 +227,36 @@ For the mode "shift review". All lines are *practice* unless marked. A finding i
 - **K61** *assumption*, penalty sheet (#1940): a safety breach voids the sheet, and good points never pay for it. Weights are our own.
   Inherited delay stands apart (K43). It is never a pass mark.
 
-## Historical equipment
+## Earlier equipment
 
-All *historical* as technology, although some still works today.
+Equipment classes of the past and of today; the mark on each line says which.
 
-- **K62** Mechanical and electromechanical (Z1 chapter 6, only its contents read): levers and wires move switches and signals, and block
-  instruments lock a route between the office and the signal boxes. Several people prepare one route, so it takes longer.
-- **K63** Relay interlocking (Z1 chapter 8, only 8.1.9.2 read): a desk with buttons and lamps. On the relay look of Hradlo a free track is
-  unlit, a route white and an occupied track red; not checked with Z1.
-- **K64** Electronic interlocking with JOP: today's reference for interlockSim. Automatic setting of routes exists too.
-- **K65** The simulator copies none of the old types. Such a scenario needs its own operating times and people, not only another look.
+- **K62** *historical* (Z1 chapter 6, only its contents read): mechanical and electromechanical interlocking — levers and wires move
+  switches and signals, and block instruments lock a route between the office and the signal boxes. Several people prepare one route, so
+  it takes longer.
+- **K63** *documented* (Z1 chapter 8, only 8.1.9.2 read): relay interlocking, a desk with buttons and lamps. On the relay look of Hradlo
+  a free track is unlit, a route white and an occupied track red (*practice*); not checked with Z1.
+- **K64** *practice*: electronic interlocking with JOP is today's reference for interlockSim. Automatic setting of routes exists too.
+- **K65** *practice*: the simulator copies none of the old types. Such a scenario needs its own operating times and people, not only
+  another look.
 
 ## Similar apps
 
-Read on 2026-12-30: web pages, guides and a few source files. No program was run.
+Read on 2026-12-30: web pages, guides and a few source files. No program was run. All lines are *practice* unless marked: what a page
+shows was read on that page, and the Hradlo claims were checked against its repository, with the sources named in the row.
 
 | App | What it is | What we learn |
 |---|---|---|
-| [Hradlo](https://github.com/hradlo-app/hradlo) | Model railway control with simulator, GPL-3.0, new in December 2026 | Preview of a train's way before it goes; check of a drawn plan; deadlock guard that allows a move only if a way home still exists; looks of four panel types; browser demo |
-| [Hradec Králové](https://paja.hkfree.org/vypravci/) | Browser game, real passenger timetable, no licence stated | Queue entry says what it waits for; closure, failed engine and slow running as events with a decision; penalties for late cancels and wrong routes |
-| [Staničář](https://stanicar.wz.cz/) | JOP simulator, development suspended, no licence stated | Its community builds graphical timetables and wants train details on hover |
-| [Gordikon](https://www.vypravci.com/gordikon.html) | Bohumín station, freeware | Density, faults and influence of neighbours can be set at the start |
+| [Hradlo](https://github.com/hradlo-app/hradlo) | Model railway control with simulator, GPL-3.0, new in December 2026 | Preview of a train's way before it goes (docs/guide/automatic-operation.md); check of a drawn plan; deadlock guard — a move is allowed only if a witness still exists after it (src/deadlock.rs); looks of four panel types, JOP, Relay desk, ESTW, IECC (docs/guide/start-screen.md, "Look of the plan"); browser demo (README) |
+| [Hradec Králové](https://paja.hkfree.org/vypravci/) | Browser game, real passenger timetable, no licence stated | Queue entry says what it waits for ("co ji drží"); closure and failed engine as events with a decision (slow running takes no decision, only a longer running time); penalties for cancels and wrong routes (cancel −25, shorten −12, restore −8, wrong route −8) |
+| [Staničář](https://stanicar.wz.cz/) | JOP simulator, development suspended, no licence stated | A user-made add-on draws a graphical timetable; users in a forum asked for train details on hover |
+| [Gordikon](https://www.vypravci.com/gordikon.html) | Bohumín station; freeware according to a download site (slunecnice.cz, version 2.13, 2003-03-30), the maker's page states no licence | Density, faults and influence of neighbours can be set at the start |
 
-- **K66** "White track means free" is the look of Hradlo, **not** of the JOP. On a JOP free is grey, and white is a shunting route (K25).
-- **K67** Hradlo is GPL-3.0: we take ideas only, no code, texts or pictures. The others show no licence that lets us reuse anything;
-  freeware is no permission to copy.
+- **K66** "White track means free" is a model-railway look, **not** the JOP. Hradlo names four looks (JOP, Relay desk, ESTW, IECC): the
+  reading "white is free" belongs to its model-railway manner, and its Relay desk look keeps the old panel reading, a free track unlit
+  (K63). On a JOP free is grey, and white is a shunting route (K25).
+- **K67** *documented* (Hradlo repository), for Hradlo: GPL-3.0 means we take ideas only, no code, texts or pictures. *Practice* for the
+  rest: the others show no licence that lets us reuse anything; freeware is no permission to copy.
 - **K68** None of the four describes an LLM dispatcher, runs that can be replayed exactly, or series of runs with figures. This is where
   interlockSim differs. More manual clicking does not serve this purpose.
 
