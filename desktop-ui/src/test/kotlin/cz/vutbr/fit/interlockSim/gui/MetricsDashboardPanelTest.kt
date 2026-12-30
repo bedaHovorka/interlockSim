@@ -311,8 +311,9 @@ class MetricsDashboardPanelTest {
 			// The gate holds the first final poll after it read the record: the worker reads the record before
 			// it parks on the gate, so the record is set here while that poll is still in flight and no retry
 			// timer starts meanwhile (Issue #1928). The hold is bounded: the fake opens the gate itself after
-			// FakeMetricsCollectionService.GATE_TIMEOUT_SECONDS = 10 s, and an in-flight periodic poll can
-			// consume the gate instead — the then-deferred final poll reads the record that is already set.
+			// FakeMetricsCollectionService.GATE_TIMEOUT_SECONDS = 10 s. An in-flight periodic poll can hold on
+			// the gate instead; the final poll then starts only after the gate self-opens (10 s later), reads
+			// no record and parks on it in turn.
 			onEdt {
 				fake.latestSnapshotGate = gate
 				p.stop(manual = true)
