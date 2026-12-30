@@ -43,8 +43,11 @@ $G stop  $D
    paths. Save layouts only into your own folder. Start no "AI" example that the task does not name.
 3. Work in a loop: take a picture, read it, do one action, take the next picture. The table below saves
    time, but check each position in a picture of this session before you click it.
-4. Wait 0.5 s after a click, and 1.5 s after a dialog or a file. "Step Time" runs at the chosen speed: 20 s at 1x take 20 s. The simulation runs on while you read: pause it
-   before you study a picture. Your own slowness is no finding.
+4. Wait 0.5 s after a click, and 1.5 s after a dialog or a file. "Step Time" runs at the chosen speed: 20 s at 1x take
+   20 s. The simulation runs on while you read: pause it before you study a picture. Your own slowness is no finding.
+   Until #1954 is fixed, the dispatcher does not work during "Step Event" and "Step Time": trains wait at signals and
+   queued trains are not admitted. Use the steps only to look at movement. To judge the dispatcher, use Play, then Pause.
+   "Stop" in Pause takes about 10 s (#1954). A layout from a file has no dispatcher (#1955).
 5. If a command fails, read its message. "has ended" or "app ended" is a finding if you did not end the program:
    read `app.log` in the session folder. This is the only log that an acceptance test reads. "not found", "cannot
    write" or "wrong arguments" is a mistake in the call and no finding.

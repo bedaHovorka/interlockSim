@@ -27,10 +27,24 @@ REAL_TOOLS = ("Xvfb", "openbox", "xdotool", "import", "magick")
 SYSTEM_TOOLS = ("bash", "uname", "sed", "dirname", "mkdir", "rm", "mv", "tail", "sleep", "setsid", "flock",
                 "timeout", "readlink", "tr", "cp")
 
+# The lock of the server that wins the race against the fake Xvfb.
+TAKEN_LOCK = f"{1:>10}\n"
 LOOP = "while :; do sleep 0.05; done\n"
 FAKE_XVFB = """
 import os, signal, socket, sys, time
-path = f"/tmp/.X11-unix/X{sys.argv[1].removeprefix(':')}"
+number = sys.argv[1].removeprefix(":")
+path = f"/tmp/.X11-unix/X{number}"
+with open(os.environ["FAKE_LOG"] + ".numbers", "a+", encoding="utf-8") as log:
+    log.write(number + "\\n")
+    log.seek(0)
+    attempts = len(log.readlines())
+# Another start took the number first: its lock is there, and this server ends as Xvfb does.
+if attempts <= int(os.environ.get("TAKEN_TIMES", "0")):
+    with open(f"/tmp/.X{number}-lock", "x", encoding="utf-8") as lock:
+        lock.write(f"{1:>10}\\n")
+    sys.exit(f"Server is already active for display {number}")
+if os.environ.get("XVFB_FAILS"):
+    sys.exit("boom from Xvfb")
 with open(os.environ["FAKE_LOG"] + ".xvfb", "w", encoding="utf-8") as log:
     log.write(f"{os.environ.get('DISPLAY')} {os.environ.get('WAYLAND_DISPLAY')}")
 server = socket.socket(socket.AF_UNIX)
@@ -142,10 +156,19 @@ class FakeProgramsTest(ScriptTest):
         deadline = time.monotonic() + 5
         while any(map(is_running, killed)) and time.monotonic() < deadline:
             time.sleep(0.01)
+        for number in self.tried_numbers():
+            lock = Path(f"/tmp/.X{number}-lock")
+            if lock.is_file() and lock.read_text(encoding="utf-8") == TAKEN_LOCK:
+                lock.unlink()
         for number in self.numbers:
             # A real session can have the number by now.
             if not is_served(number):
                 Path(f"/tmp/.X11-unix/X{number}").unlink(missing_ok=True)
+
+    def tried_numbers(self):
+        """The display numbers that the fake Xvfb was started with, in order."""
+        log = Path(f"{self.log}.numbers")
+        return [int(line) for line in log.read_text(encoding="utf-8").split()] if log.exists() else []
 
     def started_here(self):
         """The processes that name the folder of this test on their command line."""
@@ -523,6 +546,26 @@ exec {real} "$@"
         self.assertEqual([], list((self.session / "work").iterdir()))
         self.assert_exit(0, self.start_with(file))
         self.assert_exit(0, self.gui("stop", self.session))
+
+    def test_a_display_that_is_taken_meanwhile_gives_the_next_number(self):
+        pids = self.started(TAKEN_TIMES="2")
+        tried = self.tried_numbers()
+        self.assertEqual(3, len(set(tried)), tried)
+        self.assertEqual(tried[-1], self.numbers[0])
+        for number in tried[:2]:
+            self.assertEqual(TAKEN_LOCK, Path(f"/tmp/.X{number}-lock").read_text(encoding="utf-8"))
+        self.assert_exit(0, self.gui("stop", self.session))
+        self.assert_all_ended(pids)
+
+    def test_the_search_for_a_display_has_a_limit(self):
+        self.assert_exit(1, self.start(TAKEN_TIMES="1000"), "Server is already active")
+        self.assertEqual(20, len(self.tried_numbers()))
+        self.assert_all_ended({})
+
+    def test_an_xvfb_that_fails_for_another_reason_is_not_tried_again(self):
+        self.assert_exit(1, self.start(XVFB_FAILS="1"), "boom from Xvfb")
+        self.assertEqual(1, len(self.tried_numbers()))
+        self.assert_all_ended({})
 
     def test_two_sessions_run_side_by_side(self):
         first = self.started()

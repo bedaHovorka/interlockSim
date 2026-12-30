@@ -27,6 +27,8 @@ readonly WINDOW_NAME='^InterlockSim|\.xml$'
 readonly SERVER_SECONDS=10 WINDOW_SECONDS=60 TOOL_SECONDS=20
 # 50 waits of 0.1 s before TERM is followed by KILL.
 readonly END_POLLS=50
+# Other calls of `start` can take a number between the search and the start of Xvfb.
+readonly DISPLAY_ATTEMPTS=20
 # Marks a folder whose files `start` may overwrite.
 readonly MARKER=.gui_session
 
@@ -149,11 +151,11 @@ holds_display() { # <pid> <display number>
 	return 1
 }
 
-# The first display that neither a file nor a server claims. Xvfb would delete the socket of a
+# The first display, from the given one on, that neither a file nor a server claims. Xvfb would delete the socket of a
 # server that has no lock file.
-free_display() {
+free_display() { # <first number>
 	local number
-	for ((number = 100; number <= 999; number++)); do
+	for ((number = $1; number <= 999; number++)); do
 		if [[ ! -e "/tmp/.X11-unix/X$number" && ! -e "/tmp/.X$number-lock" && -z "$(display_sockets "$number")" ]]; then
 			echo "$number"
 			return 0
@@ -225,6 +227,34 @@ use_running_program() {
 serves_display() { # <display number>
 	local pid started
 	read_record xvfb && holds_display "$pid" "$1"
+}
+
+serves_or_ended() { # <display number>
+	serves_display "$1" || ! is_alive xvfb
+}
+
+# Whether the lock file of the display names another process than the recorded Xvfb.
+is_locked_by_another() { # <display number>
+	local pid started owner
+	read_record xvfb && [[ -r "/tmp/.X$1-lock" ]] && read -r owner <"/tmp/.X$1-lock" && [[ "$owner" != "$pid" ]]
+}
+
+# Starts Xvfb and sets `number` to a display that this very process holds the socket of.
+start_xvfb() {
+	local attempt
+	number=99
+	for ((attempt = 1; ; attempt++)); do
+		number=$(free_display $((number + 1))) || die 1 "no free display up to 999"
+		# The record of the last attempt would pass for the one of this Xvfb.
+		rm -f "${dir:?}/xvfb.proc"
+		spawn xvfb Xvfb ":$number" -screen 0 "${WIDTH}x${HEIGHT}x24" -nolisten tcp
+		wait_for xvfb "$SERVER_SECONDS" serves_or_ended "$number"
+		! serves_display "$number" || return 0
+		# Only a number that another server took is worth a new try.
+		if ! is_locked_by_another "$number" || ((attempt == DISPLAY_ATTEMPTS)); then
+			fail_start xvfb "xvfb ended"
+		fi
+	done
 }
 
 # openbox answers this only when it manages the screen.
@@ -315,10 +345,7 @@ start() { # [--jar <path>] [--file <path>]... -- <program arguments>
 		# The program must be able to save it, also if the original is read-only.
 		cp --no-preserve=mode -- "$file" "${copied[-1]}" || die 1 "cannot copy $file"
 	done
-	number=$(free_display) || die 1 "no free display from 100 to 999"
-	# If another start takes the number first, the lock file makes this Xvfb end.
-	spawn xvfb Xvfb ":$number" -screen 0 "${WIDTH}x${HEIGHT}x24" -nolisten tcp
-	wait_for xvfb "$SERVER_SECONDS" serves_display "$number"
+	start_xvfb
 	echo "$number" >"$dir/display"
 	use_session_display
 	spawn openbox openbox --sm-disable
