@@ -48,7 +48,8 @@ block reservation, dispatchers, loop scenarios. `core/CLAUDE.md` has its stricte
   `scripts/gate.sh` also needs the approval of the traffic-simulation-expert. The linters and the test by the
   qa-engineer belong to a change of a script: an agent that only runs a script needs neither.
 - **Changes to this file, the agent files and the skills `agent-design`, `dispatcher-run`, `customer-view`,
-  `issue-election` and `llm-bugfix`** are proposed by the agent-architect and approved by the traffic-simulation-expert.
+  `issue-election`, `llm-bugfix` and `gui-acceptance` (without its script, its test, and the positions in its
+  section "Where things are")** are proposed by the agent-architect and approved by the traffic-simulation-expert.
 - **Dispatcher and agent design** follows the `agent-design` skill: railway requirements first, at least
   three options, a spike per option, then a ladder of levels with pass marks, and an estimate that a
   second agent checks blind.

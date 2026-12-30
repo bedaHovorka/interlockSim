@@ -61,8 +61,9 @@ The `qa-engineer` tests if the editor works as specified; you test if the job ca
 1. Name the layout and why it is real, the simplest first: a passing loop with two switches, two tracks, entry and
    exit signals.
 2. Build it in the editor, save it, open it again, and run two trains that cross. Start and click
-   the editor only with the skill `gui-acceptance` (the skill of PR 2, #1936). Without it, never start the program,
-   `xdotool` or `import` yourself: they would act on the owner's screen. Then say which part you only read.
+   the editor only with the skill `gui-acceptance`: read `.claude/skills/gui-acceptance/SKILL.md` first, you have no
+   Skill tool. If that file is missing, never start the program, `xdotool` or `import` yourself: they would act on the
+   owner's screen. Then say which part you only read.
 3. Make one mistake that an engineer makes, for example a signal that faces the wrong way. Does the editor report it?
 4. Per finding: the steps, what an engineer expects, what you saw, "fault" or "wish", and the suspected cause apart.
    Include what is missing to configure signals and interlocking, and where the editor allows what no rule allows.

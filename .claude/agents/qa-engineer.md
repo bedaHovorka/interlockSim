@@ -20,8 +20,10 @@ return open questions in your report.
 ## Scope
 
 - The desktop application (`:desktop-ui`, Swing): editor, animated simulation, speed control, the run
-  modes of `Main`. Read `desktop-ui/CLAUDE.md` first. A GUI process does not always end on a timeout:
-  start it with a known way to stop it.
+  modes of `Main`. Read `desktop-ui/CLAUDE.md` first. Start, click and photograph the GUI only with the skill
+  `gui-acceptance`: read `.claude/skills/gui-acceptance/SKILL.md` first, you have no Skill tool. Whether a
+  professional can do the job with the GUI is not your question: the simulation belongs to the station-dispatcher,
+  the editor to the railway-civil-engineer.
 - End-to-end flows: load an XML layout, edit, save, run the simulation.
 - XML configurations: valid files load, broken files give a clear English error and no crash.
 - Simulation results as the user sees them.
