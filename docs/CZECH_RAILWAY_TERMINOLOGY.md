@@ -32,7 +32,7 @@ The interlockSim project uses Czech railway terminology primarily in:
 
 | Filename (ASCII) | Czech Name (with diacritics) | English Translation | Usage |
 |------------------|-------------------------------|---------------------|-------|
-| **vyhybna.xml** | výhybna | "shunting loop.xml" | Main example railway network configuration |
+| **vyhybna.xml** | výhybna | "passing loop.xml" | Main example railway network configuration |
 | **praha-hlavni-nadrazi.xml** | Praha Hlavní Nádraží | "Prague Main Station.xml" | Complex station network with 11 InOuts, each usable for entry and exit |
 | **cerveny_ujezd.xml** | Červený Újezd | "Red Settlement.xml" (fictional) | Test network configuration |
 
@@ -42,7 +42,10 @@ The interlockSim project uses Czech railway terminology primarily in:
 - Examples: `vyhybna.xml` (not "výhybna.xml"), `praha-hlavni-nadrazi.xml` (not "praha-hlavní-nádraží.xml")
 
 **Term Explanations:**
-- **vyhybna** - Czech term for "shunting loop" or "marshaling yard switching area"
+- **vyhybna** - Czech term for a "passing loop": an operating point with switches where trains cross or overtake each
+  other. Unlike a station it has no defined range of transport services. It is not a marshalling yard (SŽ D1 article 12,
+  see [RAILWAY_KNOWLEDGE.md](RAILWAY_KNOWLEDGE.md) K1). The class name `ShuntingLoop` is a name in the code, not a
+  translation of the term
 - **hlavní nádraží** - "main station" (with diacritics: nádraží, not nadrazi)
 - **Praha** - Prague (capital city of Czech Republic)
 - **Červený Újezd** - Fictional place name for testing purposes
@@ -106,7 +109,7 @@ Semaphore/switch names in `vyhybna.xml` use Czech abbreviations (fictional examp
 
 | Czech Term | English Translation | Definition | Usage in Project |
 |------------|---------------------|------------|------------------|
-| **vyhybna** | shunting loop, marshaling yard | Railway switching area for train assembly/disassembly | Main example network (vyhybna.xml) - see https://cs.wikipedia.org/wiki/V%C3%BDhybna |
+| **vyhybna** | passing loop | Operating point with switches where trains cross or overtake each other | Main example network (vyhybna.xml) - see https://cs.wikipedia.org/wiki/V%C3%BDhybna |
 | **nádraží** | station | Railway station | Prague Main Station configuration |
 | **výhybka** | railway switch, turnout | Track switch allowing trains to change tracks | Switch elements (vA, vB) |
 | **návěstidlo** | semaphore, signal | Railway signal controlling train movements | Semaphore elements in configurations |
@@ -158,7 +161,7 @@ Semaphore/switch names in `vyhybna.xml` use Czech abbreviations (fictional examp
 ### Technical Accuracy
 
 **Railway terminology verification:**
-- ✅ "vyhybna" correctly refers to shunting/marshaling operations
+- ✅ "vyhybna" refers to a passing loop, where trains cross or overtake (corrected 2026-12-30; earlier versions said shunting or marshaling)
 - ✅ "výhybka" correctly refers to track switches
 - ✅ "za"/"do" prepositions correctly indicate signal direction
 - ✅ Prague district names match real railway geography
