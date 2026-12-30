@@ -25,7 +25,7 @@ JAR = os.environ.get("GUI_SESSION_TEST_JAR")
 CALLER_DISPLAY = os.environ.get("DISPLAY", "").split(".")[0]
 REAL_TOOLS = ("Xvfb", "openbox", "xdotool", "import", "magick")
 SYSTEM_TOOLS = ("bash", "uname", "sed", "dirname", "mkdir", "rm", "mv", "tail", "sleep", "setsid", "flock",
-                "timeout", "readlink", "tr")
+                "timeout", "readlink", "tr", "cp")
 
 LOOP = "while :; do sleep 0.05; done\n"
 FAKE_XVFB = """
@@ -185,7 +185,7 @@ class FakeProgramsTest(ScriptTest):
         s = self.session
         for args in (
             (), ("start",), ("stop", ""), ("nothing", s), ("start", s), ("start", s, "exampleGui"),
-            ("start", s, "--jar"), ("stop", s, "extra"), ("shot", s), ("shot", s, "picture.jpg"),
+            ("start", s, "--jar"), ("start", s, "--file"), ("start", s, "--file", self.jar), ("stop", s, "extra"), ("shot", s), ("shot", s, "picture.jpg"),
             ("click", s, 1), ("click", s, 1600, 1), ("click", s, 1, 1000), ("click", s, -1, 1),
             ("click", s, "08", 1), ("click", s, "a[0]", 1), ("click", s, 1, 1, 9), ("key", s, "a b"),
             ("key", s, "--window"), ("type", s, ""), ("drag", s, 1, 1, 1), ("drag", s, 1, 1, 1, 5000),
@@ -468,7 +468,8 @@ exec {real} "$@"
     def test_help_exits_zero_and_tells_what_a_caller_must_know(self):
         result = self.gui("--help")
         self.assert_exit(0, result)
-        for text in ("start <session-dir>", "1600x1000", "ctrl+s", "must be absolute", "JAVA_TOOL_OPTIONS"):
+        for text in ("start <session-dir>", "[--file <path>]...", "1600x1000", "ctrl+s", "must be absolute",
+                     "JAVA_TOOL_OPTIONS"):
             self.assertIn(text, result.stdout)
 
     def test_without_a_session_the_next_step_is_named(self):
@@ -481,6 +482,47 @@ exec {real} "$@"
         result = self.gui("shot", self.session, self.tmp / "none/p.png")
         self.assert_exit(2, result, f"cannot write into the folder: {self.tmp}/none")
         self.assertEqual(1, len(result.stderr.splitlines()), result.stderr)
+
+    def source(self, name, text):
+        path = self.tmp / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def start_with(self, *files, **env):
+        options = [argument for file in files for argument in ("--file", file)]
+        result = self.gui("start", self.session, "--jar", self.jar, *options, "--", "simgui", "loop.xml", **env)
+        if (self.session / "display").is_file():
+            self.numbers.append(int((self.session / "display").read_text(encoding="utf-8")))
+        return result
+
+    def test_files_are_copied_into_the_folder_of_the_program(self):
+        self.source("in/loop.xml", "relative").chmod(0o444)
+        other = self.source("in/a name ř.xml", "absolute")
+        self.assert_exit(0, self.start_with("in/loop.xml", other))
+        work = self.session / "work"
+        self.assertEqual("relative", (work / "loop.xml").read_text(encoding="utf-8"))
+        self.assertEqual("absolute", (work / other.name).read_text(encoding="utf-8"))
+        self.assertTrue(os.access(work / "loop.xml", os.W_OK), "the program cannot save it")
+        self.assert_exit(0, self.gui("stop", self.session))
+        (work / "loop.xml").write_text("saved by the program", encoding="utf-8")
+        self.assert_exit(64, self.start_with("in/loop.xml"), "file exists")
+        self.assertEqual("saved by the program", (work / "loop.xml").read_text(encoding="utf-8"))
+        self.assertEqual({}, recorded_pids(self.session))
+
+    def test_a_missing_file_or_a_name_twice_starts_nothing(self):
+        first = self.source("a/loop.xml", "a")
+        second = self.source("b/loop.xml", "b")
+        self.assert_exit(2, self.start_with(first, "none.xml"), "no readable file: none.xml")
+        self.assert_exit(64, self.start_with(first, second), "two files with the name loop.xml")
+        self.assertFalse(self.session.exists())
+
+    def test_a_failed_start_takes_its_copies_away(self):
+        file = self.source("loop.xml", "x")
+        self.assert_exit(1, self.start_with(file, JAVA_FAILS="1"))
+        self.assertEqual([], list((self.session / "work").iterdir()))
+        self.assert_exit(0, self.start_with(file))
+        self.assert_exit(0, self.gui("stop", self.session))
 
     def test_two_sessions_run_side_by_side(self):
         first = self.started()

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Use the Swing GUI like a person, on a virtual display. Linux only.
 #
-#   gui_session.sh start <session-dir> [--jar <path>] -- <program arguments>
+#   gui_session.sh start <session-dir> [--jar <path>] [--file <path>]... -- <program arguments>
 #   gui_session.sh shot  <session-dir> <file.png>
 #   gui_session.sh click <session-dir> <x> <y> [button]
 #   gui_session.sh key   <session-dir> <key>
@@ -10,8 +10,10 @@
 #   gui_session.sh stop  <session-dir>
 #
 # The screen is 1600x1000. A key has the name that xdotool knows: Return, Escape, F1, ctrl+s, alt+F4.
-# The program runs in <session-dir>/work, so file arguments of the program must be absolute. The path
-# of --jar can be relative. JVM options go through the variable JAVA_TOOL_OPTIONS.
+# The program runs in <session-dir>/work, so file arguments of the program must be absolute. --file
+# copies a file into that folder, and the program then takes its name alone: --file a/loop.xml --
+# simgui loop.xml. The paths of --jar and --file can be relative. JVM options go through the variable
+# JAVA_TOOL_OPTIONS.
 #
 # Exit codes: 0 done, 1 a step failed, 2 no result (no session, program or file), 64 wrong arguments.
 # Nothing names a display from outside: the only display used is the one of the session's own Xvfb.
@@ -242,6 +244,11 @@ abort_start() {
 		sleep 0.1
 	done
 	end_session || true
+	# So that the same start can be tried again.
+	local copy
+	for copy in "${copied[@]}"; do
+		rm -f -- "${copy:?}"
+	done
 	exit "$status"
 }
 
@@ -251,21 +258,34 @@ is_empty() ( # <folder>
 	((${#entries[@]} == 0))
 )
 
-start() { # [--jar <path>] -- <program arguments>
-	local root jar java number window name
+start() { # [--jar <path>] [--file <path>]... -- <program arguments>
+	local root jar java number window name file files=()
+	local -A names=()
 	root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd -P)
 	jar="$root/desktop-ui/build/libs/interlockSim.jar"
-	if [[ "${1:-}" == --jar ]]; then
-		(($# >= 2)) || usage "--jar needs a path"
-		jar=$2
+	while [[ "${1:-}" != -- ]]; do
+		case "${1:-}" in
+			--jar | --file) (($# >= 2)) || usage "$1 needs a path" ;;
+			*) usage "the program arguments stand after --" ;;
+		esac
+		if [[ "$1" == --jar ]]; then
+			jar=$2
+		else
+			files+=("$2")
+		fi
 		shift 2
-	fi
-	[[ "${1:-}" == -- ]] || usage "the program arguments stand after --"
+	done
 	shift
 	java="${JAVA_HOME:-/usr/lib/jvm/java-25-openjdk}/bin/java"
-	require Xvfb openbox xdotool import setsid flock timeout readlink tr
+	require Xvfb openbox xdotool import setsid flock timeout readlink tr cp
 	[[ -x "$java" ]] || die 2 "Java 25 not found: $java (set JAVA_HOME)"
 	[[ -f "$jar" ]] || die 2 "jar not found: $jar (build it with ./gradlew :desktop-ui:shadowJar)"
+	for file in "${files[@]}"; do
+		[[ -f "$file" && -r "$file" ]] || die 2 "no readable file: $file"
+		name=${file##*/}
+		[[ -z "${names[$name]:-}" ]] || die 64 "two files with the name $name"
+		names[$name]=1
+	done
 	# The program starts in another folder.
 	[[ "$jar" == /* ]] || jar="$PWD/$jar"
 	[[ "$java" == /* ]] || java="$PWD/$java"
@@ -280,11 +300,21 @@ start() { # [--jar <path>] -- <program arguments>
 		! is_alive "$name" || die 1 "$dir has a live session: run stop first"
 	done
 	remove_records app openbox xvfb
+	for name in "${!names[@]}"; do
+		[[ ! -e "$dir/work/$name" && ! -L "$dir/work/$name" ]] || die 64 "file exists: $dir/work/$name"
+	done
 
 	spawning=""
+	copied=()
 	trap abort_start EXIT
 	trap 'exit 1' HUP INT TERM
 	export -f process_stat
+	mkdir -p "$dir/work"
+	for file in "${files[@]}"; do
+		copied+=("$dir/work/${file##*/}")
+		# The program must be able to save it, also if the original is read-only.
+		cp --no-preserve=mode -- "$file" "${copied[-1]}" || die 1 "cannot copy $file"
+	done
 	number=$(free_display) || die 1 "no free display from 100 to 999"
 	# If another start takes the number first, the lock file makes this Xvfb end.
 	spawn xvfb Xvfb ":$number" -screen 0 "${WIDTH}x${HEIGHT}x24" -nolisten tcp
@@ -294,7 +324,6 @@ start() { # [--jar <path>] -- <program arguments>
 	spawn openbox openbox --sm-disable
 	wait_for openbox "$SERVER_SECONDS" has_window_manager
 	# Logs, reports and file dialogs of the program stay in the session.
-	mkdir -p "$dir/work"
 	cd "$dir/work"
 	spawn app "$java" -ea "-Djava.util.prefs.userRoot=$dir/prefs" -jar "$jar" "$@"
 	wait_for app "$WINDOW_SECONDS" has_window
