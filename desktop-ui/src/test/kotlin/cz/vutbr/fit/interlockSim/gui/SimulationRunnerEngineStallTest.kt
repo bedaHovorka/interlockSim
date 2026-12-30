@@ -51,6 +51,7 @@ import org.koin.test.get
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
@@ -242,12 +243,15 @@ class SimulationRunnerEngineStallTest : KoinTestBase() {
 		}
 		context.setMainProcess(StallStartingMainProcess(spin))
 		val fakeNanos = AtomicLong(0L)
+		// The fake clock runs only after the user stop. From the start of the spin it would let the watchdog abandon
+		// the run within milliseconds, before a test thread on a loaded machine reaches the stop.
+		val userStopped = AtomicBoolean(false)
 		context.runHarnessSettings =
 			RunHarnessSettings(
 				clock = { fakeNanos.get() },
 				ticker = {
 					delay(1L)
-					if (spin.stalled) fakeNanos.addAndGet(STEP_NANOS)
+					if (userStopped.get()) fakeNanos.addAndGet(STEP_NANOS)
 				}
 			)
 		val stopped = CountDownLatch(1)
@@ -259,6 +263,7 @@ class SimulationRunnerEngineStallTest : KoinTestBase() {
 			controller.start(context)
 			assertThat(spinning.await(WAIT_SECONDS, TimeUnit.SECONDS), name = "the run spins").isTrue()
 			controller.stop()
+			userStopped.set(true)
 			assertThat(stopped.await(WAIT_SECONDS, TimeUnit.SECONDS), name = "the run ended").isTrue()
 
 			val end = checkNotNull(controller.lastRunEnd) { "the run end" }

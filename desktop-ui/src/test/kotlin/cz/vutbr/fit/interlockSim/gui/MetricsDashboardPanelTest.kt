@@ -43,6 +43,17 @@ import javax.swing.SwingUtilities
 private const val NARROWER_THAN_A_FIGURE_WIDTH = 60
 private const val PANEL_HEIGHT_GIVING_ONE_FIGURE_PER_LINE = 400
 
+/**
+ * How long one wait of a polling test may take (Issue #1928). It only guards against a hang and is no
+ * expectation about speed: a wait returns as soon as its condition holds. The final poll alone needs a
+ * timer, an EDT hop and a worker for each of its retries, so on a loaded machine it takes many times its
+ * idle second or two.
+ */
+private const val AWAIT_BUDGET_SECONDS = 30L
+
+/** The test timeout, above the sum of the waits of any one polling test. */
+private const val POLLING_TEST_TIMEOUT_SECONDS = 120L
+
 @DisplayName("MetricsDashboardPanel")
 class MetricsDashboardPanelTest {
 	private val snapshot =
@@ -94,7 +105,7 @@ class MetricsDashboardPanelTest {
 		label: String,
 		expected: String
 	) {
-		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(AWAIT_BUDGET_SECONDS)
 		var text = ""
 		while (System.nanoTime() < deadline) {
 			flushEDT()
@@ -110,7 +121,7 @@ class MetricsDashboardPanelTest {
 		fake: FakeMetricsCollectionService,
 		reads: Int
 	) {
-		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(AWAIT_BUDGET_SECONDS)
 		while (fake.runRecordReads.get() < reads && System.nanoTime() < deadline) Thread.sleep(5)
 		assertThat(fake.runRecordReads.get()).isGreaterThanOrEqualTo(reads)
 	}
@@ -186,7 +197,7 @@ class MetricsDashboardPanelTest {
 	@DisplayName("polling")
 	inner class Polling {
 		@Test
-		@Timeout(value = 15, unit = TimeUnit.SECONDS)
+		@Timeout(value = POLLING_TEST_TIMEOUT_SECONDS, unit = TimeUnit.SECONDS)
 		@DisplayName("shows the published snapshot, read off the EDT")
 		fun showsPublishedSnapshotOffEdt() {
 			val fake = FakeMetricsCollectionService()
@@ -202,7 +213,7 @@ class MetricsDashboardPanelTest {
 		}
 
 		@Test
-		@Timeout(value = 15, unit = TimeUnit.SECONDS)
+		@Timeout(value = POLLING_TEST_TIMEOUT_SECONDS, unit = TimeUnit.SECONDS)
 		@DisplayName("follows the service while it runs and lists the open contentions")
 		fun followsService() {
 			val fake = FakeMetricsCollectionService()
@@ -219,7 +230,7 @@ class MetricsDashboardPanelTest {
 		}
 
 		@Test
-		@Timeout(value = 15, unit = TimeUnit.SECONDS)
+		@Timeout(value = POLLING_TEST_TIMEOUT_SECONDS, unit = TimeUnit.SECONDS)
 		@DisplayName("a natural stop makes a last poll with the run record and ends the polling")
 		fun naturalStopReadsRunEndAndStopsPolling() {
 			val fake = FakeMetricsCollectionService()
@@ -244,7 +255,7 @@ class MetricsDashboardPanelTest {
 		}
 
 		@Test
-		@Timeout(value = 15, unit = TimeUnit.SECONDS)
+		@Timeout(value = POLLING_TEST_TIMEOUT_SECONDS, unit = TimeUnit.SECONDS)
 		@DisplayName("a natural stop without a record shows a dash for the end cause, never stopped manually")
 		fun naturalStopWithoutRecordShowsDash() {
 			val fake = FakeMetricsCollectionService()
@@ -266,7 +277,7 @@ class MetricsDashboardPanelTest {
 		}
 
 		@Test
-		@Timeout(value = 15, unit = TimeUnit.SECONDS)
+		@Timeout(value = POLLING_TEST_TIMEOUT_SECONDS, unit = TimeUnit.SECONDS)
 		@DisplayName("a manual stop after RunEnded shows the record's end cause and stall")
 		fun manualStopAfterRunEndedShowsRecord() {
 			val fake = FakeMetricsCollectionService()
@@ -286,7 +297,7 @@ class MetricsDashboardPanelTest {
 		}
 
 		@Test
-		@Timeout(value = 15, unit = TimeUnit.SECONDS)
+		@Timeout(value = POLLING_TEST_TIMEOUT_SECONDS, unit = TimeUnit.SECONDS)
 		@DisplayName("a record that arrives just after a manual stop is shown, not stopped manually")
 		fun recordArrivingAfterManualStopIsShown() {
 			val fake = FakeMetricsCollectionService()
@@ -295,10 +306,21 @@ class MetricsDashboardPanelTest {
 			onEdt { p.start(fake) }
 			awaitText(p, MetricsDashboardPanel.CONFLICTS_NAME, "Conflicts: 7")
 			val readsBefore = fake.runRecordReads.get()
+			val gate = CountDownLatch(1)
 
-			onEdt { p.stop(manual = true) }
+			// The gate holds the first final poll after it read the record: the worker reads the record before
+			// it parks on the gate, so the record is set here while that poll is still in flight and no retry
+			// timer starts meanwhile (Issue #1928). The hold is bounded: the fake opens the gate itself after
+			// FakeMetricsCollectionService.GATE_TIMEOUT_SECONDS = 10 s. An in-flight periodic poll can hold on
+			// the gate instead; the final poll then starts only after the gate self-opens (10 s later), reads
+			// no record and parks on it in turn.
+			onEdt {
+				fake.latestSnapshotGate = gate
+				p.stop(manual = true)
+			}
 			awaitReads(fake, readsBefore + 1) // the final poll found no record yet
 			fake.record = record(RunEndClassification.TERMINATED_EARLY)
+			gate.countDown()
 
 			awaitText(p, MetricsDashboardPanel.END_CAUSE_NAME, "TERMINATED_EARLY")
 			assertThat(p.textOf(MetricsDashboardPanel.END_CAUSE_NAME)).isEqualTo("End: TERMINATED_EARLY")
@@ -306,7 +328,7 @@ class MetricsDashboardPanelTest {
 		}
 
 		@Test
-		@Timeout(value = 15, unit = TimeUnit.SECONDS)
+		@Timeout(value = POLLING_TEST_TIMEOUT_SECONDS, unit = TimeUnit.SECONDS)
 		@DisplayName("a manual stop whose record never comes says stopped manually after the bounded retries")
 		fun manualStopWithoutRecordAfterRetries() {
 			val fake = FakeMetricsCollectionService()
@@ -325,7 +347,7 @@ class MetricsDashboardPanelTest {
 		}
 
 		@Test
-		@Timeout(value = 15, unit = TimeUnit.SECONDS)
+		@Timeout(value = POLLING_TEST_TIMEOUT_SECONDS, unit = TimeUnit.SECONDS)
 		@DisplayName("detach stops the timer and clears the figures")
 		fun detachClears() {
 			val fake = FakeMetricsCollectionService()
@@ -343,7 +365,7 @@ class MetricsDashboardPanelTest {
 		}
 
 		@Test
-		@Timeout(value = 15, unit = TimeUnit.SECONDS)
+		@Timeout(value = POLLING_TEST_TIMEOUT_SECONDS, unit = TimeUnit.SECONDS)
 		@DisplayName("a run started with the train-wait group off shows dashes for the capacity pressure")
 		fun trainWaitOffRun() {
 			val fake = FakeMetricsCollectionService()
@@ -358,7 +380,7 @@ class MetricsDashboardPanelTest {
 		}
 
 		@Test
-		@Timeout(value = 20, unit = TimeUnit.SECONDS)
+		@Timeout(value = POLLING_TEST_TIMEOUT_SECONDS, unit = TimeUnit.SECONDS)
 		@DisplayName("an obsolete final poll of the same service does not freeze the restarted run")
 		fun restartWithSameServiceIgnoresObsoleteFinalPoll() {
 			val fake = FakeMetricsCollectionService()
@@ -381,7 +403,7 @@ class MetricsDashboardPanelTest {
 		}
 
 		@Test
-		@Timeout(value = 20, unit = TimeUnit.SECONDS)
+		@Timeout(value = POLLING_TEST_TIMEOUT_SECONDS, unit = TimeUnit.SECONDS)
 		@DisplayName("an obsolete poll of another service does not swallow the new run's final poll")
 		fun restartWithOtherServiceKeepsFinalPoll() {
 			val old = FakeMetricsCollectionService()

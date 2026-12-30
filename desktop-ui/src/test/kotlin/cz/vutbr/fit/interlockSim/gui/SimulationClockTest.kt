@@ -22,6 +22,9 @@ import java.util.concurrent.TimeUnit
 import javax.swing.SwingUtilities
 import kotlin.test.assertFailsWith
 
+/** The wait budget for one timer tick's shown value: a hang guard, no speed expectation. */
+private const val TICK_BUDGET_SECONDS = 30L
+
 /**
  * The headless unit tests of [SimulationClock] (PR #1430 coverage): the shown-time ratchet, the
  * per-run tracker attach, the final-paced-time merge and the 10 Hz update timer. The real
@@ -129,15 +132,17 @@ class SimulationClockTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
-	@DisplayName("startUpdates shows the paced time at 10 Hz; stopUpdates ends the ticking")
+	@Timeout(value = 60, unit = TimeUnit.SECONDS)
+	@DisplayName("startUpdates shows the paced time; stopUpdates ends the ticking")
 	fun timerFollowsThePace() {
 		val paced = TestablePaced()
 		val clock = newClock(paced)
 
 		SwingUtilities.invokeAndWait { clock.startUpdates() }
 		SwingUtilities.invokeAndWait { paced.value = 1.5 }
-		Thread.sleep(300) // let at least one 100 ms tick fire
+		// Wait for a tick: a loaded machine delivers the 100 ms tick late. The deadline only guards a hang.
+		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TICK_BUDGET_SECONDS)
+		while (shownTime() != "Time: 00:00:01.500" && System.nanoTime() < deadline) Thread.sleep(20)
 
 		assertThat(shownTime()).isEqualTo("Time: 00:00:01.500")
 

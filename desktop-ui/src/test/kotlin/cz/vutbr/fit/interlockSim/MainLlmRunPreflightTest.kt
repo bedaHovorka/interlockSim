@@ -35,6 +35,7 @@ import org.koin.core.module.Module
 import org.koin.dsl.module
 import org.koin.test.get
 import java.nio.file.Path
+import java.time.Duration
 import java.util.concurrent.TimeUnit
 
 /**
@@ -63,7 +64,7 @@ class MainLlmRunPreflightTest : KoinTestBase() {
 			listOf(
 				module {
 					single<OllamaExecutorConfig> { OllamaExecutorConfig(ollamaEndpoint = endpoint) }
-					single<ModelfileHashSource> { OllamaModelfileHashSource(endpoint) }
+					single<ModelfileHashSource> { OllamaModelfileHashSource(endpoint, SHOW_TIMEOUT) }
 				}
 			),
 			allowOverride = true
@@ -169,6 +170,11 @@ class MainLlmRunPreflightTest : KoinTestBase() {
 
 	private companion object {
 		const val END_TIME = 60.0
+
+		/** Above the 5 s production bound of `OllamaModelfileHashSource.DEFAULT_TIMEOUT`. The holder caps the
+		 * whole read at `ModelProfileHolder.DEFAULT_AWAIT_BOUND` = 10 s, so the real relief is 5 s to 10 s.
+		 */
+		val SHOW_TIMEOUT: Duration = Duration.ofSeconds(30)
 
 		/** A model tag with no shipped profile: resolving its profile throws. */
 		const val UNSHIPPED_MODEL = "no-such-model:1b"
