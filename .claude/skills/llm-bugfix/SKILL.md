@@ -91,9 +91,21 @@ This skill repairs existing behaviour. A new tool, mode, model or acceptance bar
    of the fix or your verdict. It reports each run, never only a pool, and each rate with its counts. "Not settled"
    counts as "does not hold", and that ends the round.
 
+   **A change after the retest,** by a review, a Sonar fix or a rebase, keeps the retest valid only if both hold.
+   Compare the trees: `git diff <retested commit> <new head>`.
+   - The tests that pin messages and request bodies are green, with unchanged expected texts, goldens and hashes.
+   - The `agent-architect` reads the diff and finds no change, on the path of the retested variant, in what the model
+     reads, its settings or versions, what happens to its calls, the cycle timing or the count of a mark. For a diff in
+     `:core` or of the kDisco version, the `traffic-simulation-expert` finds none in the simulation.
+
+   Write the result into the ledger and the PR. Otherwise the retest expires. So a finding that does not block the merge
+   becomes an issue, and the code stays as it is. For one that does, a new text for the model is a new candidate (step
+   4, then a retest); any other change, also from a rebase, repeats the whole retest. If no round or hours are left, ask
+   the owner. Without a valid retest the prompt change leaves the pull request.
+
 7. **Stop** at the first of these:
    - all marks hold in the retest
-   - 3 rounds are done, or fewer if the plan says so, also when hours are left and one more idea is ready
+   - 3 rounds are done, or fewer if the plan says so — the limit holds also when hours are left and one more idea is ready
    - the hours that are left do not cover the next part: before a round a baseline, one candidate and its retest;
      inside a round one candidate and its retest; after a candidate that holds, the retest
    - the cut line of the plan is reached, also in phase alpha

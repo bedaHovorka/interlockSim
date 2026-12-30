@@ -133,6 +133,20 @@ class TextAndToolCallReplyTest {
 	}
 
 	@Test
+	fun `the text of a first V2 reply beside a call is not sent back`() {
+		script(reply(content = TEXT, calls = listOf("S1")), reply(content = "Done."))
+
+		runCycle(ToolSurface.V2)
+
+		assertThat(executed).containsExactly("S1")
+		assertThat(requests.size, name = "requests").isEqualTo(2)
+		assertThat(
+			assistantMessages(requests.last()).single().text("content"),
+			name = "the next request carries the first reply without its text"
+		).isEqualTo("")
+	}
+
+	@Test
 	fun `the observer and the capture see the V2 reply as Ollama sent it`(
 		@TempDir dir: Path
 	) {

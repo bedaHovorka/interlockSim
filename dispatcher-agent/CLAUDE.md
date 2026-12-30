@@ -110,8 +110,9 @@ of each number). Precedence: `-D` > profile > code.
 **Prompt variant `V2_REAL_CALLS` (#1804).** `V2` with the same system prompt and an edited cycle message
 (`CycleMessageRenderer`). No profile and no default selects it: name it (`promptVariant`). It does not load with
 `JSON_PLAN`. It held its marks on `qwen2.5` at Červený Újezd: a better call rate, but not more
-exits than `V2` (#1804). Keep it out of every profile and default until #1948 is fixed and the exits are measured again:
-the V2 gate tells a train that waits at its entry to cancel its valid route.
+exits than `V2` (#1804). Keep it out of every profile and default until #1948 is fixed and the variant is retested
+with the full bar recorded on #1948: per-seed exits not below the old text and 0 emergency cancels without a danger.
+The V2 gate tells a train that waits at its entry to cancel its valid route.
 
 **JSON-plan mode (#1632).** `toolMode=JSON_PLAN` makes one `/api/chat` call per cycle with `format` and a sampling seed,
 and never `tools` (`JsonPlanDispatchAgent`). It needs the V2 prompt variant: a shipped V1 profile with it does not load,

@@ -416,6 +416,9 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 		run.start()
 
 		val (train, target) = checkNotNull(asked.get()) { "no set_route was asked" }
+		// The second command's commit result is not pinned: an idempotent re-commit and a refusal at the drain are
+		// both correct today, and #1949 plans to refuse exactly this repeat. What is pinned: both commands reach
+		// one drain, and the kernel state that the first commit set still stands after the second.
 		val stamps =
 			run
 				.stampsOf(HighLevelCommand.SetRoute::class.java)
@@ -808,7 +811,11 @@ class V2ToolsWiredRunCiTest : DispatcherKoinTestBase() {
 		val context: DefaultSimulationContext,
 		private val runSimulation: () -> Unit
 	) {
-		/** The kernel's state of [train]'s holding now; only on the simulation thread. */
+		/**
+		 * The kernel's state of [train]'s holding now; only on the simulation thread. The cast instead of
+		 * `RoutingServices.getExpiryDeadlineQuery()` is deliberate: the dedicated getter would fall back to
+		 * `ExpiryDeadlineQuery.NONE` and read null deadlines quietly; this test must fail instead.
+		 */
 		fun heldState(train: String): Held {
 			val registry = context.scope.get<PathReservationRegistry>()
 			val expiry = context.getRoutingServices().getPathReservationService() as ExpiryDeadlineQuery

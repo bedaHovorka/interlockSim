@@ -66,10 +66,10 @@ enum class PromptVariant {
 	/**
 	 * The V2 prompt, the minimum (Issue #1588; agent-architect, 2026-12-08): [REVISED]'s framing with the V2 tool
 	 * procedure. It names no `request_route` and no `from` argument; the NEXT SECTION of an active train is
-	 * offered as a `set_route` target. Its surface is [ToolSurface.V2], the ADR's eight tools (Issue #1639). The one
-	 * V2 variant (agent-architect ruling, 2026-12-13): `-Dinterlocksim.dispatcher.promptVariant=V2` selects it, and
-	 * the provisional ThinkingCap profile ships it; the default profile stays V1 (V2 for `qwen2.5` is Goal 9C).
-	 * A second one, [V2_REAL_CALLS], came with #1804.
+	 * offered as a `set_route` target. Its surface is [ToolSurface.V2], the ADR's eight tools (Issue #1639). The first
+	 * V2 variant (agent-architect ruling, 2026-12-13, amended by #1804): `-Dinterlocksim.dispatcher.promptVariant=V2`
+	 * selects it, and the provisional ThinkingCap profile ships it; the default profile stays V1 (V2 for `qwen2.5` is
+	 * Goal 9C). A second one, [V2_REAL_CALLS], came with #1804.
 	 */
 	V2,
 

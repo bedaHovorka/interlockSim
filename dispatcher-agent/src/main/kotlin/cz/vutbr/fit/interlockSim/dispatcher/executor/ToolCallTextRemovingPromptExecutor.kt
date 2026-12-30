@@ -41,6 +41,10 @@ import ai.koog.prompt.message.MessagePart
  * their results stay. Koog 1.5.0 sends a reasoning part back as a line break (#1831), so the thinking does not replace
  * the text. `OllamaReplyObserver` and the prompt capture read the HTTP response below this class, as Ollama sent it.
  *
+ * From `PromptExecutorAPI` this class inherits `close()`, which closes the [delegate] — the shared executor that
+ * `OllamaSimpleExecutor` builds for many agents. No code closes a wrapper today; a future caller must not destroy
+ * the shared executor for the other agents.
+ *
  * Both overloads of `execute` and of `executeMultipleChoices` are covered. Streaming goes to [delegate] as it is: the
  * stock strategy never streams, and an agent that streams would need its own answer.
  *
