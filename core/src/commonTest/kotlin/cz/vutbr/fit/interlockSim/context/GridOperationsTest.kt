@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.context
 
 import assertk.assertThat
+import assertk.assertions.containsExactly
 import assertk.assertions.hasSize
 import assertk.assertions.isEqualTo
 import assertk.assertions.isGreaterThan
@@ -319,18 +320,22 @@ class GridOperationsTest : CommonKoinTestBase() {
 	}
 
 	@Test
-	fun joinCells_adjacentCells_succeeds() {
-		// Arrange
+	fun joinCells_adjacentCells_isRefusedAndKeepsTheEdgeOfPutCell() {
+		// Arrange - putCell already connects neighbours whose segments face each other
 		val context = editingContextFactory.createEmptyContext()
 		context.putCell(Point(5, 5), inA)
 		context.putCell(Point(6, 5), outB)
+		assertThat(context.getGraph().size()).isEqualTo(1)
+		val received = mutableListOf<String>()
+		context.addPropertyChangeListener { event -> received.add(event.propertyName) }
 
 		// Act - Join adjacent cells
 		val trackBlock = SimpleTrackBlock(inA, outB, 100.0, 80.0)
 		context.joinCells(Point(5, 5), Point(6, 5), trackBlock)
 
-		// Assert - Graph contains the connection
-		assertThat(context.getGraph().size()).isGreaterThan(0)
+		// Assert - there is no room for a track cell, and the edge stays
+		assertThat(received).containsExactly(ContextChangeListener.JOIN_FAILED)
+		assertThat(context.getGraph().size()).isEqualTo(1)
 	}
 
 	@Test
@@ -360,26 +365,29 @@ class GridOperationsTest : CommonKoinTestBase() {
 				.asSequence()
 				.count()
 
-		// Assert - Intermediate cells created (if join succeeded)
-		// Note: Join might fail if cells are too distant or incompatible
-		// This test verifies the attempt doesn't crash
+		// Assert - the join created one graph edge and intermediate cells
+		assertThat(context.getGraph().size()).isEqualTo(1)
+		assertThat(cellCountAfter).isGreaterThan(cellCountBefore)
 	}
 
 	@Test
 	fun joinCells_conflictingSegments_fails() {
-		// Arrange
+		// Arrange - far enough apart for a track, but both cells connect on the same side
 		val context = editingContextFactory.createEmptyContext()
-		// Place cells with incompatible orientations
-		val verticalInOut = InOut("V", false, SpatialType.VERTICAL)
-		val horizontalInOut = InOut("H", false, SpatialType.HORIZONTAL)
-		context.putCell(Point(5, 5), verticalInOut)
-		context.putCell(Point(6, 5), horizontalInOut)
+		val first = InOut("First", false, SpatialType.HORIZONTAL)
+		val second = InOut("Second", false, SpatialType.HORIZONTAL)
+		context.putCell(Point(1, 5), first)
+		context.putCell(Point(10, 5), second)
 
-		// Act - Try to join incompatible cells
-		val trackBlock = SimpleTrackBlock(verticalInOut, horizontalInOut, 100.0, 80.0)
-		context.joinCells(Point(5, 5), Point(6, 5), trackBlock)
+		val received = mutableListOf<String>()
+		context.addPropertyChangeListener { event -> received.add(event.propertyName) }
 
-		// Assert - Join should fail (implementation might emit JOIN_FAILED event)
+		// Act
+		context.joinCells(Point(1, 5), Point(10, 5), SimpleTrackBlock(first, second, 100.0, 80.0))
+
+		// Assert - the join is refused and no edge is added
+		assertThat(received).containsExactly(ContextChangeListener.JOIN_FAILED)
+		assertThat(context.getGraph().size()).isEqualTo(0)
 	}
 
 	// --- removeLine Operations ---

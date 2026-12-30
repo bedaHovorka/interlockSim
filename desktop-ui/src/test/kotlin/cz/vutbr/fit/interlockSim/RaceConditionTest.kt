@@ -11,27 +11,31 @@
 package cz.vutbr.fit.interlockSim
 
 import assertk.assertThat
+import assertk.assertions.hasSize
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.context.EditingContextFactory
 import cz.vutbr.fit.interlockSim.exceptions.TrackOperationException
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
+import cz.vutbr.fit.interlockSim.objects.cells.InOut
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
+import cz.vutbr.fit.interlockSim.objects.core.Cell.SpatialType
 import cz.vutbr.fit.interlockSim.objects.core.ContextPropertyChangeListener
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrack
 import cz.vutbr.fit.interlockSim.objects.tracks.SimpleTrackBlock
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
-import cz.vutbr.fit.interlockSim.testutil.buildLinearTrack
 import cz.vutbr.fit.interlockSim.testutil.buildMinimalSimulation
 import cz.vutbr.fit.interlockSim.testutil.createMockNodeCell
 import cz.vutbr.fit.interlockSim.testutil.createMockTrackOccupant
 import cz.vutbr.fit.interlockSim.testutil.withMessage
-import org.junit.jupiter.api.Disabled
+import cz.vutbr.fit.interlockSim.util.Point
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.koin.test.inject
 import java.util.ArrayList
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -42,14 +46,11 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * Concurrent access tests for railway simulation components.
  *
- * Most tests (11) are **enabled** and validate that individual thread-safe components
- * (SimpleTrackBlock, DynamicRailSwitch, PropertyChangeSupport) handle concurrent access
- * correctly without exceptions or data corruption.
+ * Most tests validate that individual components (SimpleTrackBlock, DynamicRailSwitch, listener
+ * registration) handle concurrent access without unexpected exceptions.
  *
- * Three tests remain individually `@Disabled` because they require `EditingContext`
- * grid modification (`putCell()`), which is no longer available on `SimulationContext`
- * after Issue #153.5. These tests also document the design decision that Context itself
- * is intentionally NOT thread-safe (Issue #28).
+ * Context itself is intentionally NOT thread-safe (Issue #28). The `externallySynchronized` tests check the
+ * documented rule for that case: threads that share an `EditingContext` lock around each call.
  *
  * @see cz.vutbr.fit.interlockSim.context.Context
  * @see cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
@@ -64,6 +65,8 @@ class RaceConditionTest : KoinTestBase() {
 		private const val THREAD_COUNT = 5
 		private const val STRESS_TEST_ITERATIONS = 10
 	}
+
+	private val editingContextFactory: EditingContextFactory by inject()
 
 	private val end1 = createMockNodeCell(name = "End1")
 	private val end2 = createMockNodeCell(name = "End2")
@@ -622,168 +625,77 @@ class RaceConditionTest : KoinTestBase() {
 	@DisplayName("Concurrent Context Modifications")
 	inner class ConcurrentContextModifications {
 		/**
-		 * Test concurrent cell placement and retrieval from the context grid.
-		 *
-		 * **DISABLED: Context is not thread-safe by design.**
-		 *
-		 * This test demonstrates ArrayIndexOutOfBoundsException that occurs when
-		 * multiple threads concurrently access the Context grid. This is expected
-		 * behavior as Context is intentionally not thread-safe.
-		 *
-		 * See Context documentation for rationale and usage guidelines.
+		 * The documented rule of `Context` (Issue #28): it is not thread-safe, so threads that share one must
+		 * synchronize outside it. With such a lock no placed cell is lost.
 		 *
 		 * @see <a href="https://github.com/bedaHovorka/interlockSim/issues/28">Issue #28</a>
 		 */
 		@Test
-		@Disabled("Context is not thread-safe by design (Issue #28). Do not use from multiple threads.")
-		@DisplayName("Concurrent cell operations on context grid are thread-safe")
-		fun concurrentCellOperations_contextGrid_threadSafe() {
-			// Arrange
-			val context = buildMinimalSimulation()
-			val startLatch = CountDownLatch(1)
-			val doneLatch = CountDownLatch(THREAD_COUNT)
-			val exceptions = CopyOnWriteArrayList<Exception>()
-			val successCount = AtomicInteger(0)
+		@DisplayName("Cells placed by several threads under an external lock are all in the grid")
+		fun externallySynchronizedPutCell_keepsEveryCell() {
+			editingContextFactory.createEmptyContext().use { context ->
+				// Act
+				runWorkers { worker, iteration ->
+					synchronized(context) { context.putCell(cellPoint(worker, iteration), inOut(worker, iteration)) }
+				}
 
-			// Act - Multiple threads place and retrieve cells
-			val threads = ArrayList<Thread>()
-			for (i in 0 until THREAD_COUNT) {
-				val thread =
-					Thread {
-						try {
-							startLatch.await()
-
-							val cell = createMockNodeCell(name = "Cell$i")
-							val x = 10 + i
-							val y = 10 + i
-
-							// NOTE: After Issue #153.5, SimulationContext no longer supports editing.
-							// This test would need to use EditingContext instead.
-							// Commented out since test is already @Disabled
-
-							/*
-							context.putCell(
-								cz.vutbr.fit.interlockSim.util
-									.Point(x, y),
-								cell
-							)
-							 */
-
-							// Retrieve cell
-							val retrieved = context.getRailWayNetGrid().getCellAt(x, y)
-							if (retrieved != null) {
-								successCount.incrementAndGet()
-							}
-						} catch (e: Exception) {
-							exceptions.add(e)
-						} finally {
-							doneLatch.countDown()
-						}
+				// Assert
+				val grid = context.getRailWayNetGrid()
+				val names =
+					allCells().map { (worker, iteration) ->
+						val point = cellPoint(worker, iteration)
+						(grid.getCellAt(point.x, point.y) as? InOut)?.getName()
 					}
-				threads.add(thread)
-				thread.start()
+				assertThat(names).isEqualTo(allCells().map { (worker, iteration) -> cellName(worker, iteration) })
 			}
-
-			startLatch.countDown()
-			val completed =
-				doneLatch.await(DEFAULT_TIMEOUT_SECONDS.toLong(), TimeUnit.SECONDS)
-
-			// Assert
-			assertThat(completed)
-				.withMessage("All cell operation threads should complete")
-				.isTrue()
-			assertThat(exceptions)
-				.withMessage("No unexpected exceptions during concurrent cell ops")
-				.isEmpty()
 		}
 
 		/**
-		 * Test concurrent context modifications maintain grid consistency.
-		 *
-		 * **DISABLED: Context is not thread-safe by design.**
-		 *
-		 * This test demonstrates NullPointerException that occurs when multiple
-		 * threads concurrently modify the Context grid. This is expected behavior
-		 * as Context is intentionally not thread-safe.
-		 *
-		 * See Context documentation for rationale and usage guidelines.
+		 * The same rule for operations that change the grid and the InOut list together: after placing and
+		 * removing cells under one external lock, both hold the same cells (Issue #28).
 		 *
 		 * @see <a href="https://github.com/bedaHovorka/interlockSim/issues/28">Issue #28</a>
 		 */
 		@Test
-		@Disabled("Context is not thread-safe by design (Issue #28). Do not use from multiple threads.")
-		@DisplayName("Concurrent context modifications maintain grid consistency")
-		fun concurrentContextMod_maintainsGridConsistency() {
-			// Arrange
-			val context = buildLinearTrack()
-			val grid = context.getRailWayNetGrid()
-
-			val threadCount = 3
-			val iterations = 10
-			val startLatch = CountDownLatch(1)
-			val doneLatch = CountDownLatch(threadCount)
-			val exceptions = CopyOnWriteArrayList<Exception>()
-			val totalOperations = AtomicInteger(0)
-
-			// Act - Multiple threads perform various grid operations
-			for (threadId in 0 until threadCount) {
-				Thread {
-					try {
-						startLatch.await()
-						for (iter in 0 until iterations) {
-							val x = 20 + threadId * 10 + iter
-							val y = 20 + threadId * 10 + iter
-
-							// NOTE: After Issue #153.5, SimulationContext no longer supports editing.
-							// This test would need to use EditingContext instead.
-							// Commented out since test is already @Disabled
-
-							/*
-							context.putCell(
-								cz.vutbr.fit.interlockSim.util
-									.Point(x, y),
-								cell
-							)
-							 */
-
-							// Try to retrieve it
-							val retrieved = grid.getCellAt(x, y)
-							if (retrieved != null) {
-								totalOperations.incrementAndGet()
-							}
-						}
-					} catch (e: Exception) {
-						exceptions.add(e)
-					} finally {
-						doneLatch.countDown()
+		@DisplayName("Modifications under an external lock keep the grid and the InOut list consistent")
+		fun externallySynchronizedModifications_keepGridAndInOutsConsistent() {
+			editingContextFactory.createEmptyContext().use { context ->
+				// Act - every cell is placed, then the odd ones are removed
+				runWorkers { worker, iteration ->
+					val point = cellPoint(worker, iteration)
+					synchronized(context) { context.putCell(point, inOut(worker, iteration)) }
+					if (iteration % 2 == 1) {
+						synchronized(context) { context.removeCell(point) }
 					}
-				}.start()
+				}
+
+				// Assert
+				val expected =
+					allCells()
+						.filter { (_, iteration) -> iteration % 2 == 0 }
+						.map { (worker, iteration) -> cellName(worker, iteration) }
+						.toSet()
+				val inGrid =
+					allCells()
+						.mapNotNull { (worker, iteration) ->
+							val point = cellPoint(worker, iteration)
+							(context.getRailWayNetGrid().getCellAt(point.x, point.y) as? InOut)?.getName()
+						}.toSet()
+				assertThat(inGrid).isEqualTo(expected)
+				assertThat(context.getInOuts()).hasSize(expected.size)
+				assertThat(context.getInOuts().map { it.getName() }.toSet()).isEqualTo(expected)
 			}
-
-			startLatch.countDown()
-			val completed =
-				doneLatch.await(DEFAULT_TIMEOUT_SECONDS.toLong(), TimeUnit.SECONDS)
-
-			// Assert
-			assertThat(completed)
-				.withMessage("All context modification threads should complete")
-				.isTrue()
-			assertThat(exceptions)
-				.withMessage("No unexpected exceptions during grid modifications")
-				.isEmpty()
-			assertThat(totalOperations.get())
-				.withMessage("Grid operations should complete successfully")
-				.isEqualTo(threadCount * iterations)
 		}
 
 		/**
-		 * Test that concurrent listener registration is thread-safe.
-		 * Validates that PropertyChangeListener registration and removal
-		 * work correctly under concurrent access.
+		 * Registering and removing listeners from several threads without a lock throws no exception.
+		 *
+		 * This is not thread safety: Context makes no such promise (Issue #28), and a concurrent registration can be
+		 * lost. The test therefore checks nothing about which listeners are registered at the end.
 		 */
 		@Test
-		@DisplayName("Concurrent listener registration/removal is thread-safe")
-		fun concurrentListenerOps_threadSafe() {
+		@DisplayName("Concurrent listener registration and removal throw no exception")
+		fun concurrentListenerOps_throwNoException() {
 			// Arrange
 			val context = buildMinimalSimulation()
 			val threadCount = 4
@@ -830,6 +742,78 @@ class RaceConditionTest : KoinTestBase() {
 				.withMessage("No unexpected exceptions during concurrent listener ops")
 				.isEmpty()
 		}
+
+		/**
+		 * The same rule for change notifications (Issue #28): while other threads register and remove listeners under
+		 * the external lock, a listener that stays registered gets one event for each placed cell.
+		 *
+		 * @see <a href="https://github.com/bedaHovorka/interlockSim/issues/28">Issue #28</a>
+		 */
+		@Test
+		@DisplayName("A registered listener gets every change while others come and go under an external lock")
+		fun externallySynchronizedListenersAndGridMods_deliverEveryEvent() {
+			editingContextFactory.createEmptyContext().use { context ->
+				// Arrange
+				val changedPoints = ArrayList<Any?>()
+				context.addPropertyChangeListener { event -> changedPoints.add(event.newValue) }
+
+				// Act
+				runWorkers { worker, iteration ->
+					val passing = ContextPropertyChangeListener { _ -> }
+					synchronized(context) { context.addPropertyChangeListener(passing) }
+					synchronized(context) { context.putCell(cellPoint(worker, iteration), inOut(worker, iteration)) }
+					synchronized(context) { context.removePropertyChangeListener(passing) }
+				}
+
+				// Assert
+				val expected = allCells().map { (worker, iteration) -> cellPoint(worker, iteration) }
+				assertThat(changedPoints).hasSize(expected.size)
+				assertThat(changedPoints.toSet()).isEqualTo(expected.toSet<Any?>())
+			}
+		}
+
+		/** Runs [action] for every iteration on [THREAD_COUNT] threads that start together; fails on any throwable. */
+		private fun runWorkers(action: (worker: Int, iteration: Int) -> Unit) {
+			val startLatch = CountDownLatch(1)
+			val doneLatch = CountDownLatch(THREAD_COUNT)
+			val failures = CopyOnWriteArrayList<Throwable>()
+			repeat(THREAD_COUNT) { worker ->
+				Thread {
+					try {
+						startLatch.await()
+						repeat(STRESS_TEST_ITERATIONS) { iteration -> action(worker, iteration) }
+					} catch (e: Throwable) {
+						failures.add(e)
+					} finally {
+						doneLatch.countDown()
+					}
+				}.start()
+			}
+			startLatch.countDown()
+			assertThat(doneLatch.await(DEFAULT_TIMEOUT_SECONDS.toLong(), TimeUnit.SECONDS))
+				.withMessage("All worker threads should complete")
+				.isTrue()
+			assertThat(failures).isEmpty()
+		}
+
+		private fun allCells(): List<Pair<Int, Int>> =
+			(0 until THREAD_COUNT).flatMap { worker -> (0 until STRESS_TEST_ITERATIONS).map { worker to it } }
+
+		/** Two apart in each direction, so that no two cells are neighbours and no edge is created. */
+		private fun cellPoint(
+			worker: Int,
+			iteration: Int
+		): Point = Point(2 + 2 * iteration, 2 + 2 * worker)
+
+		private fun cellName(
+			worker: Int,
+			iteration: Int
+		): String = "W${worker}I$iteration"
+
+		private fun inOut(
+			worker: Int,
+			iteration: Int
+		): InOut = InOut(cellName(worker, iteration), false, SpatialType.HORIZONTAL)
 	}
 
 	/**
@@ -966,94 +950,6 @@ class RaceConditionTest : KoinTestBase() {
 				.isTrue()
 			assertThat(exceptions)
 				.withMessage("No unexpected exceptions during rapid state changes")
-				.isEmpty()
-		}
-
-		/**
-		 * Test that multiple listener registrations and removals work correctly
-		 * under concurrent grid modifications.
-		 *
-		 * **DISABLED: Context is not thread-safe by design.**
-		 *
-		 * This test demonstrates ConcurrentModificationException that occurs when
-		 * listener notifications happen concurrently with grid modifications. This
-		 * is expected behavior as Context is intentionally not thread-safe.
-		 *
-		 * See Context documentation for rationale and usage guidelines.
-		 *
-		 * @see <a href="https://github.com/bedaHovorka/interlockSim/issues/28">Issue #28</a>
-		 */
-		@Test
-		@Disabled("Context is not thread-safe by design (Issue #28). Do not use from multiple threads.")
-		@DisplayName("Listeners and grid modifications work correctly concurrently")
-		fun listenersAndGridMods_workConcurrently() {
-			// Arrange
-			val context = buildMinimalSimulation()
-			val threadCount = 3
-			val listenerOps = ArrayList<ContextPropertyChangeListener>()
-			val startLatch = CountDownLatch(1)
-			val doneLatch = CountDownLatch(threadCount)
-			val exceptions = CopyOnWriteArrayList<Exception>()
-
-			// Act - One thread adds listeners, others perform grid operations
-			// Thread 1: Add/Remove listeners
-			Thread {
-				try {
-					startLatch.await()
-					for (i in 0 until 10) {
-						val listener =
-							ContextPropertyChangeListener { _ ->
-								// Listener receives events
-							}
-						listenerOps.add(listener)
-						context.addPropertyChangeListener(listener)
-						Thread.sleep(1)
-						context.removePropertyChangeListener(listener)
-					}
-				} catch (e: Exception) {
-					exceptions.add(e)
-				} finally {
-					doneLatch.countDown()
-				}
-			}.start()
-
-			// Thread 2 & 3: Modify grid
-			for (threadId in 1 until threadCount) {
-				Thread {
-					try {
-						startLatch.await()
-						for (i in 0 until 10) {
-							// NOTE: After Issue #153.5, SimulationContext no longer supports editing.
-							// This test would need to use EditingContext instead.
-							// Commented out since test is already @Disabled
-
-							/*
-							context.putCell(
-								cz.vutbr.fit.interlockSim.util
-									.Point(x, y),
-								cell
-							)
-							 */
-							Thread.sleep(1)
-						}
-					} catch (e: Exception) {
-						exceptions.add(e)
-					} finally {
-						doneLatch.countDown()
-					}
-				}.start()
-			}
-
-			startLatch.countDown()
-			val completed =
-				doneLatch.await(DEFAULT_TIMEOUT_SECONDS.toLong(), TimeUnit.SECONDS)
-
-			// Assert
-			assertThat(completed)
-				.withMessage("All listener and grid modification threads should complete")
-				.isTrue()
-			assertThat(exceptions)
-				.withMessage("No unexpected exceptions during concurrent operations")
 				.isEmpty()
 		}
 	}

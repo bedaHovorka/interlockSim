@@ -36,7 +36,6 @@ import cz.vutbr.fit.interlockSim.gui.animation.EventTimelinePanel
 import cz.vutbr.fit.interlockSim.gui.conflict.ConflictResolutionPanel
 import cz.vutbr.fit.interlockSim.objects.cells.AbstractCell
 import cz.vutbr.fit.interlockSim.objects.core.ContextChangeEvent
-import cz.vutbr.fit.interlockSim.objects.core.ContextPropertyChangeListener
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.objects.tracks.TrackBlock
 import cz.vutbr.fit.interlockSim.sim.collision.CollisionWarning
@@ -372,19 +371,13 @@ class FrameTest : AbstractFrameTestBase() {
 		runOnEDT {
 			// Create a context
 			editingContextFactory.createEmptyContext().use { context ->
-				// Create a test listener to verify registration works
-				val testListener =
-					ContextPropertyChangeListener { _ -> }
-
-				// Add test listener to verify the mechanism works
-				context.addPropertyChangeListener(testListener)
-
 				// Set context on frame (should register status bar as listener)
 				frame.setContext(context)
 
-				// Verify the context accepts property change listeners
-				// (The actual registration is internal to Frame, we just verify no exception)
-				context.removePropertyChangeListener(testListener)
+				// A change of the context now reaches the status bar
+				context.currentNameString = "status-bar-marker"
+
+				assertThat(frame.statusBar.text).isEqualTo("status-bar-marker")
 			}
 		}
 	}

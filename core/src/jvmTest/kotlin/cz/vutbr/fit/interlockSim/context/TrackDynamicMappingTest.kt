@@ -20,6 +20,7 @@ import assertk.assertions.isSameInstanceAs
 import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
+import cz.vutbr.fit.interlockSim.testutil.prepareShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.withMessage
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
@@ -152,30 +153,30 @@ class TrackDynamicMappingTest : KoinTestBase() {
 		}
 
 		/**
-		 * Manual verification test: Documents expected behavior after run()
-		 *
-		 * This test documents the expected behavior but doesn't execute run()
-		 * due to simulation blocking. Manual testing confirms:
-		 * 1. run() calls initializeDynamicMapping()
-		 * 2. initializeDynamicMapping() iterates graph.values()
-		 * 3. Each TrackBlock gets a DynamicTrack wrapper
-		 * 4. toDynamic() returns the wrapper after run()
+		 * The factory maps the tracks eagerly and run() maps again: run() must keep the wrappers that a caller
+		 * may already hold, one per track block. A second wrapper would split the state of one block.
 		 */
 		@Test
-		@DisplayName("DOCUMENTED: run() populates track mappings (manual test required)")
-		fun documentedBehavior_runPopulatesTrackMappings() {
-			// This test documents expected behavior that must be verified manually:
-			//
-			// val context = factory.createContext(xmlFile) as DefaultSimulationContext
-			// context.run()  // Would block in test - manual verification needed
-			//
-			// After run(), for each track in graph.values():
-			// - context.toDynamic(track) should return non-null DynamicTrack
-			// - DynamicTrack.static should equal the original track
-			// - Multiple calls to toDynamic(track) should return same instance
+		@DisplayName("run() keeps the DynamicTrack of every graph block")
+		fun run_keepsTrackMappings() {
+			// Arrange - the shortest shunting loop run passes the initialization of run()
+			val context = loadVyhybnaStream().use { factory.createContext(it) } as DefaultSimulationContext
+			prepareShuntingLoop(context, 1L)
+			val trackBlocks = context.getGraph().values().toList()
+			assertThat(trackBlocks.size)
+				.withMessage("vyhybna.xml should have track blocks")
+				.isGreaterThan(0)
+			val wrappersBefore = trackBlocks.map { context.toDynamic(it as TrackFacility) }
 
-			// Test passes to document this requirement
-			assertThat(true).isEqualTo(true)
+			// Act
+			context.run()
+
+			// Assert
+			trackBlocks.zip(wrappersBefore).forEach { (trackBlock, wrapperBefore) ->
+				val wrapperAfter = context.toDynamic(trackBlock as TrackFacility)
+				assertThat(wrapperAfter).isSameInstanceAs(wrapperBefore)
+				assertThat(wrapperAfter.staticRef).isSameInstanceAs(trackBlock.staticRef)
+			}
 		}
 	}
 }
