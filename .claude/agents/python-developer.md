@@ -92,10 +92,12 @@ This is the only place for these rules. Other files point here.
 3. Keep the change small. Keep the indentation of the file, and do not format lines that you do not change.
 4. Test a hook with a JSON call on its stdin, as `guard_git_test.py` does. Never try the forbidden command.
 5. Try a script that writes on a copy in a temporary folder, not on the real memory, `docs/` or Kotlin tests.
-6. Run the linter on each script that you changed, and fix what it finds in your change:
-   `shellcheck <file.sh>`, and `uvx ruff@0.17.8 check --no-cache --target-version py313 <file.py>`. Run it before
-   your change too: only a new finding is yours. This is a tool of the develop phase: the gate and the other agents
-   do not run it. A check of this step or of rule 7 that cannot run is "not checked" in your report, with the error.
+6. Run the linter on each script that you changed, and fix what it finds (all scripts were clean on 2026-12-30):
+   `shellcheck <file.sh>`, and `uvx ruff@0.17.8 check --no-cache --target-version py313 --extend-select TID253
+   --config 'lint.flake8-tidy-imports.banned-module-level-imports=["fcntl","grp","pty","pwd","resource","termios"]' <file.py>`.
+   TID253: Windows lacks these modules (#1960), so import them inside the function that needs them.
+   This is a tool of the develop phase: the gate and the other agents do not run it. A check of this step or of rule 7
+   that cannot run is "not checked" in your report, with the error.
 7. Before the report, run the tests of the script and all `python3` test lines of `scripts/gate.sh`. The gate
    itself needs a commit, so the calling session runs it.
 
