@@ -10,7 +10,9 @@
 package cz.vutbr.fit.interlockSim
 
 import assertk.assertThat
-import assertk.assertions.isNotEmpty
+import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
+import cz.vutbr.fit.interlockSim.context.SimulationController
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.createExampleContext
@@ -37,9 +39,11 @@ import java.util.concurrent.TimeUnit
  * [ExampleRegistryCollisionWiringTest]), then proves the Koin-resolved [NetworkPerceptionPort] —
  * not a hand-rolled equivalent — reports live train positions during a real run.
  *
- * Polls [NetworkPerceptionPort.snapshot] rather than `allTrainPositions()`: the live port's
- * single-query methods are kDisco-thread-only, while `snapshot()` is `@Volatile`-backed and safe
- * to poll from the test thread while the simulation runs concurrently on its own thread.
+ * The run is on the test thread and the snapshot is read from the run's own
+ * [SimulationController.throttle], which the run calls on the simulation thread before each kernel event
+ * (Issue #1929). The loop publishes at most one snapshot per event, so none can fall between two reads;
+ * the verdict does not depend on how fast the machine is, and a failure of the run reaches the test. The
+ * first train seen stops the run.
  *
  * @since Goal 10 dispatcher-cannot-approve-trains fix
  */
@@ -48,7 +52,7 @@ class ExampleRegistryPerceptionPortWiringTest : KoinTestBase() {
 	override fun getTestModule(): Module = testModuleFull
 
 	@Test
-	@Timeout(value = 30, unit = TimeUnit.SECONDS)
+	@Timeout(value = 120, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 	@DisplayName(
 		"createShuntingLoopExample's Koin-scoped NetworkPerceptionPort reports live train " +
 			"positions during a real run, not a permanently-empty snapshot"
@@ -61,20 +65,19 @@ class ExampleRegistryPerceptionPortWiringTest : KoinTestBase() {
 		// fix these were two different instances; only this call proves they're unified now.
 		val perceptionPort = context.scope.get<NetworkPerceptionPort>()
 
-		val simThread = Thread({ context.runWithItsDispatcher() }, "perception-port-wiring-test-sim")
-		simThread.isDaemon = true
-		simThread.start()
-		try {
-			val deadlineMillis = System.currentTimeMillis() + 10_000
-			var positions = perceptionPort.snapshot().trainPositions
-			while (positions.isEmpty() && System.currentTimeMillis() < deadlineMillis) {
-				Thread.sleep(20)
-				positions = perceptionPort.snapshot().trainPositions
+		var sawTrain = false
+		val watching =
+			object : SimulationController by NoOpSimulationController {
+				override fun throttle(simDeltaSeconds: Double) {
+					if (!sawTrain && perceptionPort.snapshot().trainPositions.isNotEmpty()) {
+						sawTrain = true
+						context.stop()
+					}
+				}
 			}
-			assertThat(positions).isNotEmpty()
-		} finally {
-			context.stop()
-			simThread.join(TimeUnit.SECONDS.toMillis(10))
-		}
+
+		context.runWithItsDispatcher(watching)
+
+		assertThat(sawTrain, "a snapshot with train positions during the run").isTrue()
 	}
 }
