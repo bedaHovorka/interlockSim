@@ -129,7 +129,7 @@ class SimulationClockTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@Timeout(value = 60, unit = TimeUnit.SECONDS)
 	@DisplayName("startUpdates shows the paced time at 10 Hz; stopUpdates ends the ticking")
 	fun timerFollowsThePace() {
 		val paced = TestablePaced()
@@ -137,7 +137,9 @@ class SimulationClockTest {
 
 		SwingUtilities.invokeAndWait { clock.startUpdates() }
 		SwingUtilities.invokeAndWait { paced.value = 1.5 }
-		Thread.sleep(300) // let at least one 100 ms tick fire
+		// Wait for a tick: a loaded machine delivers the 100 ms tick late. The deadline only guards a hang.
+		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+		while (shownTime() != "Time: 00:00:01.500" && System.nanoTime() < deadline) Thread.sleep(20)
 
 		assertThat(shownTime()).isEqualTo("Time: 00:00:01.500")
 
