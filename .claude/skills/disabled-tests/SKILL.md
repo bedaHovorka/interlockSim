@@ -1,0 +1,69 @@
+---
+name: disabled-tests
+description: Use when the owner asks to solve, review or list disabled tests, commented out asserts, skipped tests or tests that check nothing in interlockSim
+---
+
+# Disabled tests
+
+## Why
+
+A test that does not run, or that checks nothing, looks green. Nobody sees what it no longer guards. The owner wants
+the small cases fixed at once, and each remaining cause written down once.
+
+## Steps
+
+1. **Find all of them.** Search the tracked files. Use every row; one search does not find the others.
+
+   | What | `git grep -nE` pattern (files `*.kt`, `*.java`, `*.py`, `*.sh`, `*.kts`) |
+   |---|---|
+   | Switched off | `@Disabled\|@Ignore\b\|@DisabledOn\|@DisabledIf\|@EnabledIf\|@EnabledOn` |
+   | Python skips | `skipTest\|unittest\.skip\|skipIf\|skipUnless\|mark\.skip` |
+   | Silent skips | `assumeTrue\|assumeFalse\|assumeThat\|Assumptions\.` |
+   | Commented out | `^\s*//\s*(assert\|fail\|expect\|@Test\|@ParameterizedTest)`, and block comments: `^\s*/\*\s*$`, then read the block |
+   | Checks nothing | `assertThat\(true\)\|assertTrue\(true\)` |
+
+   Also read for empty test bodies, and for tests that only run code and assert nothing. A silent skip on a missing
+   file or program (a jar, a native binary) counts: find out if the gate or CI ever runs that test.
+
+2. **Sort each one into one kind.**
+
+   | Kind | Rule | Action |
+   |---|---|---|
+   | a. Correct skip | It depends on the operating system, or it is an opt-in live model check | It stays. No issue |
+   | b. Fix now | One module, no change of public behaviour or golden value, about 1 hour or less | Fix it |
+   | c. Disabled by design | The test demands what a design decision excludes | The tech lead rules: convert it to a test of the documented behaviour, or keep it with the design issue in the reason |
+   | d. Keep disabled | Everything else | Step 4 |
+
+3. **Fix kind b.** Convert the test, do not delete it. One exception: an empty test may go when another test covers
+   the same thing. Name that test in the pull request. The `kotlin-tech-lead` confirms. `kotlin-junior-dev` can do the
+   work. The `kotlin-tech-lead` reviews it; for `sim/` the `traffic-simulation-expert` reviews it. Check the open issues
+   first: an issue can need the test to stay green.
+
+4. **Write down kind d.** One cause, one issue, in the Backlog milestone, and a source comment with the issue number
+   next to each test of that cause. Do not open an issue if:
+   - the cause needs a refactoring,
+   - the cause belongs to a long-term goal (`LONG_TERM_GOALS.md`),
+   - or an open issue exists. Then only add the source comment with its number.
+
+   Search open and closed issues before you create one. In a plan session, the plan lists how many issues this step
+   can add.
+
+5. **If you are not sure about the kind,** do not guess. Tell the owner the cause or the solution in two or three
+   lines.
+
+6. **Report:** a table with test, kind, what was done, and issue number. Run the changed tests and read the result in
+   `<module>/build/test-logs/<task>.log`. Then `pr-handover`.
+
+## Keep this skill current
+
+Changes go through a pull request. A search row that never finds anything, over two runs, stays only if it is cheap. A case that the search missed gets a
+new row, with the example.
+
+## Red flags
+
+| Thought | What is true |
+|---|---|
+| "It passes now, so I delete the test comment" | Run it. A test that asserts nothing also passes. |
+| "A headless-safe skip fixes the empty test" | It swaps one silent skip for another. |
+| "It is disabled, so it needs an issue" | Not for kinds a and c, and not for the three cases of step 4. |
+| "I delete it, it is old" | Convert it. Only an empty test with named cover may go. |

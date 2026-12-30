@@ -116,7 +116,9 @@ steps 2 to 4 and 6.
      A red run without a test result is a missing
      result, not a pass.
 
-8. **Hand over.** First do step 9, if it applies to this PR. The PR text says what changed, what was checked with its numbers, what is not done, the
+8. **Hand over.** First do step 9, if it applies to this PR. Write the message for the squash merge into
+   `~/Desktop/<PR number>.txt`: the title, what changed and why, `Closes #N`, and the attribution lines of the
+   session. One file per PR, also in a stack. Do not overwrite a file that this work did not create. The PR text says what changed, what was checked with its numbers, what is not done, the
    `heavyTest` result (or "not run") if `CLAUDE.md` asks for it, and "needs a reviewer session before the merge". Role reviews inside the build session do not replace that session. Always
    run `git checkout --detach` in your worktree at the end, so that the reviewer session can take the branch. If
    one runs (`ListAgents`), send it the PR number and the head sha. After that, do not push to the PR. A later finding goes into a PR comment. The owner merges.
