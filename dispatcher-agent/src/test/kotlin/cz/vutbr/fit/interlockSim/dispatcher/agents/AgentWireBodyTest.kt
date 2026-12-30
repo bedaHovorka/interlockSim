@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents
 
 import assertk.assertAll
 import assertk.assertThat
+import assertk.assertions.contains
 import assertk.assertions.isEqualTo
 import assertk.assertions.isGreaterThan
 import assertk.assertions.isTrue
@@ -60,8 +61,10 @@ import okhttp3.mockwebserver.Dispatcher as MockDispatcher
  * must not change what the model reads. The agent comes from [KoogAgentFactory] with the surface's real tools, on
  * `vyhybna.xml` and one fixed observation; the model is a scripted [MockWebServer], so no Ollama is needed.
  *
- * Each profile pins two bodies: the first request of a cycle, and the request that carries the model's
- * `approve_train` call and its result. The V2 model thinks, so its scripted reply carries `thinking`. Koog 1.5.0 sends
+ * Each profile pins the first request of a cycle and the request that carries the model's `approve_train` call and its
+ * result. Further cases pin the request after two results, after a call of an unknown tool and in the JSON-plan mode.
+ * The request after a call that stood beside text (`agent_wire_v2_after_call_beside_text_golden.json`) was recorded on
+ * Koog 1.5.0 for Issue #1830. The V2 model thinks, so its scripted reply carries `thinking`. Koog 1.5.0 sends
  * a line feed back in its place (the known gap #1831), and the golden body pins that: a Koog version that sends the
  * text back changes the tested agent, which is a decision of its own. The golden files were recorded on Koog 1.1.1,
  * Kotlin 2.3.20 and JDK 21, with one line feed added at the end of the file, and re-proven byte-equal on Koog 1.5.0
@@ -264,7 +267,7 @@ class AgentWireBodyTest : DispatcherKoinTestBase() {
 
 	/**
 	 * Two calls in one reply, the second refused, with a boolean and a Czech argument; the next reply has a call beside
-	 * text, which Koog 1.5.0 drops after a tool result (the known gap #1830), so the cycle ends with two requests.
+	 * text, which runs (Issue #1830), so a third request carries its result, and the reply's text is not sent back.
 	 */
 	@Test
 	fun `an accepted and a refused call of one reply reach the V2 model as the golden body`() {
@@ -273,7 +276,47 @@ class AgentWireBodyTest : DispatcherKoinTestBase() {
 
 		val bodies = bodiesOf(profileOf("thinkingcap-qwen-dispatcher", PromptVariant.V2))
 
-		assertGoldens(listOf("agent_wire_v2_first_golden.json", "agent_wire_v2_after_two_results_golden.json"), bodies)
+		assertGoldens(
+			listOf(
+				"agent_wire_v2_first_golden.json",
+				"agent_wire_v2_after_two_results_golden.json",
+				"agent_wire_v2_after_call_beside_text_golden.json"
+			),
+			bodies
+		)
+	}
+
+	/**
+	 * Issue #1804: V2_REAL_CALLS reaches the request body through the factory and the production agent service. Every
+	 * request equals the V2 golden body with the edits of the cycle message, so the system prompt and the tools are
+	 * V2's, and the call beside text runs as on V2 (the third request, Issue #1830).
+	 */
+	@Test
+	fun `the V2_REAL_CALLS requests are the V2 golden bodies with the edited cycle message`() {
+		script += reply(toolCalls = "$APPROVE,$REFUSED_CANCEL", thinking = THINKING_JSON)
+		script += reply(toolCalls = REFUSED_CANCEL, content = "One more call.")
+
+		val bodies = bodiesOf(profileOf("thinkingcap-qwen-dispatcher", PromptVariant.V2_REAL_CALLS))
+
+		val closing = "${CycleMessageRenderer.TOOL_CALLING_CLOSING_LINE}\\n"
+		val expected =
+			listOf(
+				"agent_wire_v2_first_golden.json",
+				"agent_wire_v2_after_two_results_golden.json",
+				"agent_wire_v2_after_call_beside_text_golden.json"
+			).map { name ->
+				val golden = checkNotNull(javaClass.getResource("/$name")).readText().removeSuffix("\n")
+				assertThat(golden, name = name).contains(closing)
+				assertThat(golden, name = name).contains("call approve_train(trainId) for")
+				golden
+					.replace("call approve_train(trainId) for", "use the approve_train tool for")
+					.replace(
+						closing,
+						"${closing}A tool call written in the reply text does nothing. " +
+							"Make every call as a real tool call.\\n"
+					)
+			}
+		assertThat(bodies).isEqualTo(expected)
 	}
 
 	/** The model calls a tool that does not exist: the next request says so, and the cycle goes on. */

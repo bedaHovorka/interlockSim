@@ -41,7 +41,8 @@ If the superpowers plugin is installed, this skill works together with `superpow
    - Plan at most 60% of the time box. Name the cut line: what leaves first if time runs out.
    - An order has at most 8 leaf issues. A stack has at most 8 PRs.
    - A leaf either builds something or runs a live LLM campaign. Never both in one leaf: half-done
-     leaves were closed in the past.
+     leaves were closed in the past. The one exception is an issue under the skill `llm-bugfix`, whose approved plan
+     names its live hours (owner, 2026-12-30).
    - Put a cheap live check early in the order, not at its end, and leave room for the defects it finds.
    - Offer what to cut or to move (a later order, another goal, the backlog) instead of adding orders.
    - A limit per order does not limit the goal. State the planned number of orders at the start. When a

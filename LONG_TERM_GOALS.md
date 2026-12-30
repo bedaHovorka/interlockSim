@@ -705,8 +705,8 @@ routing subproject (#1741–#1744) and the bug #1808 go to **Goal 4** (#660). In
 is **Goal 2B** (#1499).
 
 **Known limits:** no model passed the V2 acceptance test. The shipped `qwen2.5` profile runs on the
-V1 tools. Koog (1.1.1 and 1.5.0) drops a tool call that comes beside text after a tool result (#1830) and drops
-earlier reasoning (#1831). The other limits are in
+V1 tools. Koog (1.1.1 and 1.5.0) drops a tool call that comes beside text after a tool result (#1830, repaired for
+the V2 tools in #1934) and drops earlier reasoning (#1831). The other limits are in
 [docs/GOAL_9C_DEMANDS.md](docs/GOAL_9C_DEMANDS.md).
 
 **Dependencies:** Goal 9 (✅ complete), Goal 10 first stage (✅ complete), Goal 1B (✅ complete)
@@ -753,7 +753,7 @@ earlier reasoning (#1831). The other limits are in
 **Status:** 🆕 NOT PLANNED YET — parent issue #1841
 
 **Scope known today** (#1841 and [docs/GOAL_9C_DEMANDS.md](docs/GOAL_9C_DEMANDS.md)):
-- The Koog gaps #1830 and #1831
+- The Koog gap #1831 (#1830 is repaired for the V2 tools)
 - An accepted model on the V2 tools, and `qwen2.5` on those tools (#1445, #1446)
 - The LLM arm, the late-and-bunched arm and the exit campaign on Praha (#1447, #1756, #1836)
 - Realistic suggestions, the operator panel and a working "Apply" (#1443)

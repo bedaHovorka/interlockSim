@@ -53,7 +53,7 @@ two exceptions.
    | Python and Bash scripts | `kotlin-tech-lead`; for `.claude/hooks/` and `scripts/gate.sh` then `traffic-simulation-expert` approves |
    | Layouts (XML), interlocking rules, dispatcher behaviour | `railway-civil-engineer` |
    | Prompts, tools, Koog, Ollama | `agent-architect` |
-   | `TEAM.md`, agent files, skills `agent-design`, `dispatcher-run`, `customer-view` and `issue-election` | `agent-architect`, then `traffic-simulation-expert` approves |
+   | `TEAM.md`, agent files, skills `agent-design`, `dispatcher-run`, `customer-view`, `issue-election` and `llm-bugfix` | `agent-architect`, then `traffic-simulation-expert` approves |
    | GUI, or a new or changed Python or Bash script | `qa-engineer` |
    | Code that the Java version also had, null safety | `java-senior-dev` |
 
@@ -77,6 +77,9 @@ two exceptions.
    `superpowers:receiving-code-review`.
    - Right: fix it, and add or change a test that fails without the fix. For a Python or Bash script the
      `python-developer` does both.
+   - The PR has a live retest, and a fix (also a Sonar fix of step 5) or a rebase touches the code between the
+     simulation and the model: check it with `llm-bugfix`, end of step 6, before the push. If it would end the retest,
+     do not make it alone: decide with the build session, or with the owner if none runs.
    - Wrong: say why, with the place in the code (symbol name) that shows it.
    - Right, but large or not part of this PR: search for an existing issue, else file one with labels, milestone
      and parent. If the existing issue has an open PR, write a comment and do not edit it. A small thing is fixed

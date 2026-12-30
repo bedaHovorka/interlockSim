@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.agents.jsonplan
 
+import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.contains
 import assertk.assertions.endsWith
@@ -19,6 +20,7 @@ import assertk.assertions.startsWith
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.agents.AgentService
+import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleMessageParts
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptBudget
 import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
@@ -127,5 +129,25 @@ class JsonPlanAgentServiceTest {
 		} finally {
 			server.shutdown()
 		}
+	}
+
+	/** Issue #1804: the profile refuses the combination; a caller that goes around it fails here, not silently. */
+	@Test
+	fun `the JSON-plan service refuses a cycle message that asks for real tool calls`() {
+		val parts = CycleMessageParts(PromptBudget(ToolSurface.V2), asksForRealToolCalls = true)
+
+		assertFailure {
+			runBlocking {
+				JsonPlanAgentService(OllamaExecutorConfig(), seed = 5L, maxActions = 3).createDispatchAgent(
+					modelName = "derived:1",
+					tools = v2Tools,
+					systemPrompt = null,
+					cycleHistory = CycleHistory(capacity = 0),
+					outcomeFeed = null,
+					stationCapacity = 4,
+					messageParts = parts
+				)
+			}
+		}.isInstanceOf(IllegalArgumentException::class)
 	}
 }

@@ -77,8 +77,9 @@ end of the exit campaign (#1756). The V1 cycle message stays byte-equal: YOUR RO
 The open work is Goal 9C (#1841); the state is in [GOAL_9C_DEMANDS.md](../docs/GOAL_9C_DEMANDS.md).
 
 - No model passed the acceptance test on the V2 tools. Order 12 failed item L3; Order 14 has no verdict.
-- Koog (1.1.1 and 1.5.0) drops a tool call that comes beside text after a tool result (#1830), and drops earlier
-  reasoning (#1831).
+- Koog (1.1.1 and 1.5.0) drops a tool call that comes beside text after a tool result. On the V2 tools
+  `ToolCallTextRemovingPromptExecutor` removes that text first, so the call runs (#1830). The V1 tools still lose it.
+- Koog (1.1.1 and 1.5.0) and Ollama drop earlier reasoning (#1831).
 - The default `qwen2.5:7b-instruct` runs on the V1 tools. Its first round on V2 failed.
 - The prompt token factor of ThinkingCap ships as 1.0. Measured values go up to 1.194.
 - `expectedModelfileSha256` is not set in a shipped profile, so `profileMatch` proves no identity.
@@ -105,6 +106,13 @@ of each number). Precedence: `-D` > profile > code.
   names, no timeout. A new model needs a profile, not a code change.
 - The warning lead time must stay below the 60 s route TTL, or a shipped profile does not load.
 - Shipped: `qwen25-7b-instruct` (default, V1 tools) and `thinkingcap-qwen-dispatcher` (V2 tools, provisional).
+
+**Prompt variant `V2_REAL_CALLS` (#1804).** `V2` with the same system prompt and an edited cycle message
+(`CycleMessageRenderer`). No profile and no default selects it: name it (`promptVariant`). It does not load with
+`JSON_PLAN`. It held its marks on `qwen2.5` at Červený Újezd: a better call rate, but not more
+exits than `V2` (#1804). Keep it out of every profile and default until #1948 is fixed and the variant is retested
+with the full bar recorded on #1948: per-seed exits not below the old text and 0 emergency cancels without a danger.
+The V2 gate tells a train that waits at its entry to cancel its valid route.
 
 **JSON-plan mode (#1632).** `toolMode=JSON_PLAN` makes one `/api/chat` call per cycle with `format` and a sampling seed,
 and never `tools` (`JsonPlanDispatchAgent`). It needs the V2 prompt variant: a shipped V1 profile with it does not load,

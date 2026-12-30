@@ -50,7 +50,8 @@ lists when.
 
 When you review a goal or order plan, be adversarial and check the plan against the code:
 
-- Size: at most 8 leaf issues per order and 8 PR rows per stack. Build leaves and run leaves are separate.
+- Size: at most 8 leaf issues per order and 8 PR rows per stack. Build leaves and run leaves are separate,
+  except an issue under the skill `llm-bugfix`.
 - Time: the plan uses at most 60% of its time box and names a cut line.
 - Numbers: campaign and test hours are calculated from code and measured rates, not guessed. Compare with
   `docs/ESTIMATE_ACTUALS.md`. If a blind second estimate exists, compare both and explain a gap.

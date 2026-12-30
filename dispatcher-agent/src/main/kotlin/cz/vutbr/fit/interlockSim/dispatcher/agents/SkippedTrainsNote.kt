@@ -12,7 +12,8 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents
 /**
  * The skipped-trains note of the next cycle message (Issue #1413). Since #1413 the LLM runtime has no rule fallback:
  * in a cycle that gives no command for a train, nothing acts for it and it waits at STOP. The next cycle message then
- * names the trains whose NEXT SECTION was offered and for which no route request was accepted (the trains of
+ * names the trains whose NEXT SECTION was offered and for which no route request was accepted, except with
+ * `PromptVariant.V2_REAL_CALLS`, whose message leaves the note out (Issue #1804). They are the trains of
  * `TickRecord.nextSectionOffers`, `NextSectionOfferCount.skippedTrainIds`). That is the measured fact: a train that got
  * only another accepted command, such as a cancel, is still named.
  *

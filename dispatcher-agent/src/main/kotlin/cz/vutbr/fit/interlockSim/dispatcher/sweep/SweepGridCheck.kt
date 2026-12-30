@@ -81,7 +81,7 @@ object SweepGridCheck {
 
 			cell.toolMode != null && effectiveToolMode(cell, profiles) != cell.toolMode -> {
 				"Cell $id: its profile does not load with tool mode ${cell.toolMode} (it would run " +
-					"${effectiveToolMode(cell, profiles) ?: "no profile"}); ${ToolMode.JSON_PLAN} needs the V2 prompt variant"
+					"${effectiveToolMode(cell, profiles) ?: "no profile"}); ${ToolMode.JSON_PLAN} needs the prompt variant V2"
 			}
 
 			cell.llmSeed != null && effectiveToolMode(cell, profiles) != ToolMode.JSON_PLAN -> {

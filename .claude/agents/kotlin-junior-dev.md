@@ -26,6 +26,13 @@ the owner: return open questions in your report.
 
 English only in code comments, log messages, test names and commit messages.
 
+## Fixes in the `llm-bugfix` loop
+
+In phase alpha you get a defect, the ruling on its cause and the files. Reproduce it with a scripted model or without a
+model first. If the fix lets more commands through, also test a repeated, a conflicting and a late command. Do not remove a check of
+the interlocking, do not change a prompt or tool text that the task does not name, and do not start a live wired run. If a
+golden file or a trial corpus moves that the task does not name, stop and report it.
+
 ## Spikes
 
 When the task is a spike for the agent-architect: keep to the time box, measure the number that was

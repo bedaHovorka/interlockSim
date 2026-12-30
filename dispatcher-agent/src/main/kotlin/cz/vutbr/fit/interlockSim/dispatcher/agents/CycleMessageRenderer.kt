@@ -22,7 +22,8 @@ import cz.vutbr.fit.interlockSim.sim.standingAtSignalName
  * The per-cycle user message of the DISPATCHER (the cycle message), moved out of [KoogDispatchAgentImpl] in Issue #1632
  * so the JSON-plan mode ([JsonPlanDispatchAgent]) renders the same message: the history, the outcome lines, the
  * skipped-trains note, the train lists with their NEXT SECTION facts and, on V2, the YOUR ROUTES block. Only the
- * closing line differs between the modes ([closingLine]).
+ * closing line differs between the modes ([closingLine]). The message of [PromptVariant.V2_REAL_CALLS] is the V2
+ * message with three edits ([asksForRealToolCalls]).
  *
  * @param cycleHistory see [KoogDispatchAgentImpl]
  * @param outcomeFeed see [KoogDispatchAgentImpl]; drained once per [render] call
@@ -44,8 +45,16 @@ class CycleMessageRenderer(
 	 * What the V2 tools pre-check against (ruling D2 on #1639): on [ToolSurface.V2] a NEXT SECTION whose target more
 	 * than one route reaches names the resolver's route as `via` ([V2NextHopVia]); `null` offers no `via`.
 	 */
-	private val v2Inputs: V2ToolInputs? = null
+	private val v2Inputs: V2ToolInputs? = null,
+	/** Whether to render the message of [PromptVariant.V2_REAL_CALLS] (Issue #1804); on [ToolSurface.V2] only. */
+	private val asksForRealToolCalls: Boolean = false
 ) {
+	init {
+		require(!asksForRealToolCalls || toolSurface == ToolSurface.V2) {
+			"A cycle message that asks for real tool calls exists on ${ToolSurface.V2} only, was $toolSurface"
+		}
+	}
+
 	companion object {
 		/**
 		 * The closing line of the tool-calling mode. It replaced the legacy "Then use the tools available to you …
@@ -54,6 +63,10 @@ class CycleMessageRenderer(
 		const val TOOL_CALLING_CLOSING_LINE: String =
 			"When your actions for this tick are done, finish with one short plain-text sentence and no further " +
 				"tool calls."
+
+		/** The last line of the [PromptVariant.V2_REAL_CALLS] message (Issue #1804). */
+		private const val REAL_TOOL_CALLS_LINE: String =
+			"A tool call written in the reply text does nothing. Make every call as a real tool call."
 	}
 
 	/**
@@ -137,7 +150,8 @@ class CycleMessageRenderer(
 			append(renderAppliedOutcomesBlock(outcomes, cuts))
 			// Issue #1413: the trains with no accepted route request in the previous cycle although their NEXT SECTION was
 			// offered; empty when there are none. A fact and a count, never a cause.
-			append(cycleHistory.skippedTrainsNote.renderPromptBlock())
+			// Issue #1804: V2_REAL_CALLS leaves it out; each active train still has its own line below, unless the list is cut.
+			if (!asksForRealToolCalls) append(cycleHistory.skippedTrainsNote.renderPromptBlock())
 			appendLine("Dispatch cycle at simTime=${observation.snapshot.simTime}.")
 			// State the active count/cap directly so the admission precondition can be evaluated
 			// in one shot — this stateless cycle has no memory of the same check from last time.
@@ -175,18 +189,24 @@ class CycleMessageRenderer(
 				"$nameRule Switch and signal aspects change as a side effect of requesting and canceling routes — " +
 					"there is no tool to set them directly."
 			)
-			if (queued.isNotEmpty() && !stationFull) {
-				appendLine(
-					"Reminder: a granted route reservation alone does not move a train — call " +
-						"approve_train(trainId) for each queued train above once you want it to depart."
-				)
-			}
+			if (queued.isNotEmpty() && !stationFull) appendLine(approveReminder())
 			// Issue #1249: the live routes with their expiry clocks, on V2 only (the V1 message stays byte-equal).
 			if (toolSurface == ToolSurface.V2) append(yourRoutes.render(observation, promptBudget, cuts))
 			// Deliberately the LAST line appended -- closest to generation, and unconditional so
 			// it lands after the reminder above too.
 			appendLine(closingLine)
+			if (asksForRealToolCalls) appendLine(REAL_TOOL_CALLS_LINE)
 		}
+
+	/**
+	 * The line that asks for the approval of the queued trains. [PromptVariant.V2_REAL_CALLS] names the tool without the
+	 * call notation, which a model may copy as text (Issue #1804).
+	 */
+	private fun approveReminder(): String {
+		val approve = if (asksForRealToolCalls) "use the approve_train tool" else "call approve_train(trainId)"
+		return "Reminder: a granted route reservation alone does not move a train — " +
+			"$approve for each queued train above once you want it to depart."
+	}
 
 	/**
 	 * The queued trains of [observation] whose approval [outcomes] reports as applied (Issue #1806): the observation

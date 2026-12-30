@@ -50,7 +50,7 @@ An axis is a list. Every axis refuses an empty list and a value that is listed t
 | `historyN` | Every cell. 0 or more: past cycles shown in the prompt. **Always write it.** | **3**, but the shipped value is 0 | `h-` |
 | `maxActionsPerTick` | Every cell. 1 or more. | the profile's value; 3 without `profile`. A value in the grid wins. | `a-` |
 | `inferenceTimeoutSeconds` | LLM examples. 1 or more: the limit of one whole cycle. | the profile's value | `it-`, else `it-default` |
-| `promptVariant` | LLM examples. `BASELINE`, `REVISED`, `REVISED_STRUCTURAL` (V1 tools) or `V2`. Another name is refused. | the profile's value | `pv-`, else `pv-default` |
+| `promptVariant` | LLM examples. `BASELINE`, `REVISED`, `REVISED_STRUCTURAL` (V1 tools), `V2` or `V2_REAL_CALLS` (V2 tools, not with `JSON_PLAN`). Another name is refused. | the profile's value | `pv-`, else `pv-default` |
 | `profile` | LLM examples; a rule-based cell ignores it. An id of `dispatcher-model-profiles.properties`. An unknown id is refused, and so is a profile that does not load with the values of the cell. | the tag picks the profile | `pr-`, only if set |
 | `llmSeed` | Only cells that run in `JSON_PLAN`; another LLM cell is refused, a rule-based cell ignores it. Koog cannot send a seed with tool calls. | 42 in `JSON_PLAN` | `ls-`, only if set |
 | `trafficSeed` | The vyhybna, Cerveny Ujezd and Praha examples (`TRAFFIC_SEED_EXAMPLES`). Refused on the `*Sync` examples, `multiTrainLoop` and `threeTrainLoop`. | the example's seed, 0 | `ts-`, only if set |

@@ -64,7 +64,8 @@ enum class PromptPart(
 	/**
 	 * The fixed lines of the cycle message: the dispatch-cycle time line, the active count line, the queued-count
 	 * line, the name rule with its switch-and-signal sentence, the approve reminder (when a train is queued), the
-	 * closing line, the header of the outcome block and the header and closing line of the history block. The
+	 * closing line (with the line after it on `PromptVariant.V2_REAL_CALLS`), the header of the outcome block and the
+	 * header and closing line of the history block. The
 	 * YOUR ROUTES header is not one of them: it counts in [YOUR_ROUTES].
 	 */
 	CYCLE_FRAME(false);

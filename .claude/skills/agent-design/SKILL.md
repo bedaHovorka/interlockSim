@@ -15,6 +15,9 @@ bar that the interface makes a correct model fail, a campaign planned at 72 h th
 So the rule of this skill is: railway requirements first, several options, a small spike for each, then
 a ladder that starts easy. Nothing big starts before something small has passed.
 
+This skill is for something new or for a changed goal: a tool, a mode, a model, a bar, a campaign. To repair existing
+behaviour of the dispatcher, use `llm-bugfix`; it comes back here when a fix needs one of these.
+
 ## Two approvals, because spikes run code
 
 Plan mode allows reading only, and a spike writes code and runs the model. So the work has two rounds:
@@ -86,7 +89,8 @@ Do the steps in this order. Each arrow is a handover with a written result.
 - **Check the interface before you blame the model.** Read the request body (`AgentWireBodyTest`, the
   wire check in `dispatcher-agent/CLAUDE.md`) before you conclude that a model is too weak.
 - **A Koog gap is not fixed in the goal that finds it.** Record it as a known limit, file an issue, and
-  retest it on each new Koog version before you call it fixed.
+  retest it on each new Koog version before you call it fixed. Exception: under `llm-bugfix`, a gap
+  that touches a mark is repaired around the library in our code.
 - **Calculate campaign hours from code** and from a measured rate. A measured rate is valid only for the
   model, Koog version and hardware state it was measured on.
 - **Run a cheap live check on the first change of what the model reads** (a prompt, a tool schema, a

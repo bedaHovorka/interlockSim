@@ -16,8 +16,9 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents
  *   byte. [PromptVariant.BASELINE], [PromptVariant.REVISED] and [PromptVariant.REVISED_STRUCTURAL] map to it, and
  *   it stays the default surface.
  * - [V2] is the ADR's eight-tool set: `approve_train`, `set_route`, `reroute`, `cancel_route` by route id,
- *   `renew_route`, `hold_train`, `release_hold` and `no_op` (Issues #1588, #1639). Only [PromptVariant.V2] maps to
- *   it. `-Dinterlocksim.dispatcher.promptVariant` or a model profile (ThinkingCap) selects that variant.
+ *   `renew_route`, `hold_train`, `release_hold` and `no_op` (Issues #1588, #1639). Only [PromptVariant.V2] and
+ *   [PromptVariant.V2_REAL_CALLS] map to it. `-Dinterlocksim.dispatcher.promptVariant` selects either; a model
+ *   profile (ThinkingCap) selects [PromptVariant.V2].
  *
  * One source: the surface is derived from the prompt variant ([PromptVariant.toolSurface]); the model profile
  * stores the variant only (#1587). The run JSON records the surface and its tool names (`toolSurface`,

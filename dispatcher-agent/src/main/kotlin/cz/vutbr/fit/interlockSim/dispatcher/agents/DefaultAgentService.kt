@@ -13,11 +13,13 @@ import ai.koog.agents.core.agent.AIAgent
 import ai.koog.agents.core.agent.config.AIAgentConfig
 import ai.koog.agents.core.tools.ToolRegistry
 import ai.koog.prompt.dsl.prompt
+import ai.koog.prompt.executor.model.PromptExecutor
 import ai.koog.prompt.executor.ollama.client.OllamaParams
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeFeed
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaModelFactory
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaSimpleExecutor
+import cz.vutbr.fit.interlockSim.dispatcher.executor.ToolCallTextRemovingPromptExecutor
 import io.github.oshai.kotlinlogging.KotlinLogging
 
 /**
@@ -83,7 +85,7 @@ class DefaultAgentService(
 			)
 		val aiAgent =
 			AIAgent(
-				promptExecutor = ollamaExecutor.getExecutor(),
+				promptExecutor = promptExecutorFor(messageParts.promptBudget.surface),
 				agentConfig = agentConfig,
 				toolRegistry = toolRegistry
 			)
@@ -98,7 +100,22 @@ class DefaultAgentService(
 			messageParts.promptBudget,
 			messageParts.yourRoutes,
 			messageParts.v2Inputs,
-			systemPrompt
+			systemPrompt,
+			messageParts.asksForRealToolCalls
 		)
+	}
+
+	/**
+	 * The shared executor, on [ToolSurface.V2] behind [ToolCallTextRemovingPromptExecutor], so a call that comes beside
+	 * text in a reply to a tool result is run (Issue #1830). The choice is made here because the surface belongs to
+	 * the agent, while the shared executor and its config know only the model. V1 keeps the behaviour it was measured
+	 * with.
+	 */
+	private fun promptExecutorFor(surface: ToolSurface): PromptExecutor {
+		val shared = ollamaExecutor.getExecutor()
+		return when (surface) {
+			ToolSurface.V1 -> shared
+			ToolSurface.V2 -> ToolCallTextRemovingPromptExecutor(shared)
+		}
 	}
 }

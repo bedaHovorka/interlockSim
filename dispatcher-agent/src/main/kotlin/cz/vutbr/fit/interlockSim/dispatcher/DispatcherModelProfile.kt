@@ -123,6 +123,10 @@ data class DispatcherModelProfile(
 			"Profile '$id': tool mode ${ToolMode.JSON_PLAN} exists on the V2 surface only, the prompt variant " +
 				"$promptVariant is ${promptVariant.toolSurface}"
 		}
+		require(toolMode != ToolMode.JSON_PLAN || !promptVariant.asksForRealToolCalls) {
+			"Profile '$id': the prompt variant $promptVariant asks for real tool calls, but tool mode " +
+				"${ToolMode.JSON_PLAN} has no real tool calls"
+		}
 		require(temperature in 0f..1f) { "Profile '$id': temperature must be in [0, 1], was $temperature" }
 		require(inferenceTimeoutSeconds >= 1) { "Profile '$id': inferenceTimeoutSeconds must be >= 1" }
 		require(maxAgentIterations >= 1) { "Profile '$id': maxAgentIterations must be >= 1" }

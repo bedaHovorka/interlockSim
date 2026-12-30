@@ -48,7 +48,8 @@ import kotlin.time.TimeSource
  * Runs the DISPATCHER agent against a local Ollama model (via [KoogAgentFactory]). When the LLM
  * stalls (exceeds [inferenceTimeout]), throws, answers with nothing on a busy station, or is
  * skipped by an open [circuitBreaker], the cycle is **silent**: nothing acts, trains wait at STOP,
- * and the next cycle message names the skipped trains ([SkippedTrainsNote]). Owner rulings R6 and
+ * and the next cycle message names the skipped trains ([SkippedTrainsNote]; not with `PromptVariant.V2_REAL_CALLS`,
+ * Issue #1804). Owner rulings R6 and
  * R7 of Goal 9B: no fallback acts. The rule-based dispatcher is absent from this class by
  * construction (`LlmRuntimeHasNoRuleFallbackArchitectureTest`), and an open breaker is not a second
  * way to end a run: the run watchdog's idle-work trigger ends a run that stays silent (#1485).
@@ -130,7 +131,7 @@ import kotlin.time.TimeSource
  * [SilentCycleCause] in the run JSON. Every ending that showed the model a cycle message (1-6, but
  * not an agent-creation failure) counts the NEXT SECTION offers it left without a command on
  * [TickRecord.nextSectionOffers] (Issue #1302) and hands the skipped trains to the next cycle
- * message through [SkippedTrainsNote].
+ * message through [SkippedTrainsNote] (which `PromptVariant.V2_REAL_CALLS` does not render).
  *
  * ## A generation cut by `num_predict` acts on nothing (Issue #1342)
  *

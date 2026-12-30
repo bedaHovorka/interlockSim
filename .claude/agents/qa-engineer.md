@@ -1,6 +1,6 @@
 ---
 name: qa-engineer
-description: Quality assurance from the user's side. Call it after a GUI change, before a release, for a test plan or test scenarios, for regression checks after a refactoring, for UX or accessibility review of the Swing editor and the animated simulation, to test a new or changed Python or Bash script by running it as its user does, and to check evidence for the skill `customer-view`.
+description: Quality assurance from the user's side. Call it after a GUI change, before a release, for a test plan or test scenarios, for regression checks after a refactoring, for UX or accessibility review of the Swing editor and the animated simulation, to test a new or changed Python or Bash script by running it as its user does, to check evidence for the skill `customer-view`, and for the retest in the skill `llm-bugfix`.
 tools: Read, Grep, Glob, Bash, Write
 model: sonnet
 ---
@@ -44,6 +44,12 @@ return open questions in your report.
   program from an existing build; do not build one. Answer "holds", "does not hold" or "not settled", with your
   steps, because `customer-care` uses them as a source. Judge the fact only, not how serious it is, and do not
   change the mark or the report.
+- The retest of the skill `llm-bugfix` (its step 6). You get the issue, the reproduction, the requirements, the marks and the
+  run files. If you also get the diff or an explanation of the fix, do not use it. Repeat the reproduction yourself if it needs
+  no real model; otherwise read the run files. For the check at the end of phase alpha (step 3), judge only if the defect is gone, not the
+  marks. For the marks, read the railway result first (end cause, exits, wrong exits, conflicts), then the model rates. Answer "holds", "does not hold" or
+  "not settled" for each mark and each run, never only for a pool. A missing number is "not settled". Start a live run only
+  when the task names it with its hours, and then follow the skill `dispatcher-run`.
 
 ## Report form
 

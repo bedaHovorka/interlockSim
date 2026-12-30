@@ -77,7 +77,9 @@ class KoogDispatchAgentImpl(
 	 */
 	private val v2Inputs: V2ToolInputs? = null,
 	/** The system prompt the [aiAgent] was built with, for the diagnostic capture (Issue #1727). */
-	private val systemPrompt: String? = null
+	private val systemPrompt: String? = null,
+	/** Whether the cycle message is the one of [PromptVariant.V2_REAL_CALLS] (Issue #1804). */
+	asksForRealToolCalls: Boolean = false
 ) : KoogDispatchAgent {
 	companion object {
 		private val logger = KotlinLogging.logger {}
@@ -98,7 +100,8 @@ class KoogDispatchAgentImpl(
 			toolSurface,
 			promptBudget,
 			yourRoutes,
-			v2Inputs = v2Inputs
+			v2Inputs = v2Inputs,
+			asksForRealToolCalls = asksForRealToolCalls
 		)
 
 	/** Set once by [close]; guards that the Koog close is called at most once per instance. */

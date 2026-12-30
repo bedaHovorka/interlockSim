@@ -35,7 +35,8 @@ update the tests that assert on it. Do not bypass this with `@Suppress` or a com
 - **Owner-only.** Merge, PR close, issue close, marking a PR ready, and any push to `develop` or `main`.
   A hook blocks these, also when the owner asks in chat: the owner does them by hand.
 - **Size.** An order has at most 8 leaf issues and a stack at most 8 PRs. A leaf either builds or runs a
-  live campaign, never both. Plan at most 60% of the time box and name the cut line. Goal 9B grew from 10
+  live campaign, never both; the one exception is an issue under the skill `llm-bugfix`, whose approved plan names
+  its live hours. Plan at most 60% of the time box and name the cut line. Goal 9B grew from 10
   planned orders to 22, also after it had a limit per order, so a new order needs a cut elsewhere
   (docs/RETROSPECTIVE_2026.md).
 - **Every PR** is a draft, is linked to its issue, and gets a separate reviewer session before the owner
@@ -44,6 +45,7 @@ update the tests that assert on it. Do not bypass this with `@Suppress` or a com
 - **End of an order or goal:** the skill `retrospective`, before the last gate of the last PR.
 - **PR skills.** The session that builds uses `pr-handover` (rebase, gate, push, draft PR, link, CI and
   Sonar). The reviewer session uses `pr-review` for one PR and `stack-review` for a stack.
+- **A bug with an LLM part** (prompt, tools, Koog, Ollama, model) is fixed with the skill `llm-bugfix`.
 - **Live LLM runs** follow the skill `dispatcher-run`. A run starts only if an approved plan names it with its
   hours; a smoke run of up to 15 minutes needs no plan.
 - **Work in your own worktree** under `.worktrees/`. The main checkout belongs to the owner, who can
