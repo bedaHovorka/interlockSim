@@ -189,15 +189,7 @@ class CycleMessageRenderer(
 				"$nameRule Switch and signal aspects change as a side effect of requesting and canceling routes — " +
 					"there is no tool to set them directly."
 			)
-			if (queued.isNotEmpty() && !stationFull) {
-				// Issue #1804: V2_REAL_CALLS names the tool without the call notation, which a model may copy as text.
-				val approve =
-					if (asksForRealToolCalls) "use the approve_train tool" else "call approve_train(trainId)"
-				appendLine(
-					"Reminder: a granted route reservation alone does not move a train — " +
-						"$approve for each queued train above once you want it to depart."
-				)
-			}
+			if (queued.isNotEmpty() && !stationFull) appendLine(approveReminder())
 			// Issue #1249: the live routes with their expiry clocks, on V2 only (the V1 message stays byte-equal).
 			if (toolSurface == ToolSurface.V2) append(yourRoutes.render(observation, promptBudget, cuts))
 			// Deliberately the LAST line appended -- closest to generation, and unconditional so
@@ -205,6 +197,16 @@ class CycleMessageRenderer(
 			appendLine(closingLine)
 			if (asksForRealToolCalls) appendLine(REAL_TOOL_CALLS_LINE)
 		}
+
+	/**
+	 * The line that asks for the approval of the queued trains. [PromptVariant.V2_REAL_CALLS] names the tool without the
+	 * call notation, which a model may copy as text (Issue #1804).
+	 */
+	private fun approveReminder(): String {
+		val approve = if (asksForRealToolCalls) "use the approve_train tool" else "call approve_train(trainId)"
+		return "Reminder: a granted route reservation alone does not move a train — " +
+			"$approve for each queued train above once you want it to depart."
+	}
 
 	/**
 	 * The queued trains of [observation] whose approval [outcomes] reports as applied (Issue #1806): the observation
