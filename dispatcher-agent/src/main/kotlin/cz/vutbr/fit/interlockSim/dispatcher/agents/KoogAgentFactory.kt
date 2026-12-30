@@ -256,7 +256,7 @@ class KoogAgentFactory(
 					buildRevisedSystemPrompt(maxActions, stationCapacity)
 				}
 
-				PromptVariant.V2 -> {
+				PromptVariant.V2, PromptVariant.V2_REAL_CALLS -> {
 					V2SystemPrompt.build(maxActions, stationCapacity)
 				}
 			}
@@ -270,8 +270,13 @@ class KoogAgentFactory(
 		 */
 		internal fun workedExampleSourceOf(variant: PromptVariant): WorkedExampleSource =
 			when (variant) {
-				PromptVariant.BASELINE, PromptVariant.REVISED, PromptVariant.V2 -> WorkedExampleSource.ALPHABETICAL
-				PromptVariant.REVISED_STRUCTURAL -> WorkedExampleSource.STRUCTURAL
+				PromptVariant.BASELINE, PromptVariant.REVISED, PromptVariant.V2, PromptVariant.V2_REAL_CALLS -> {
+					WorkedExampleSource.ALPHABETICAL
+				}
+
+				PromptVariant.REVISED_STRUCTURAL -> {
+					WorkedExampleSource.STRUCTURAL
+				}
 			}
 
 		/**
@@ -737,7 +742,8 @@ class KoogAgentFactory(
 						CycleMessageParts(
 							assembly.promptBudget,
 							YourRoutesBlock(routeWarningLeadSimSeconds, routeDeadlineSourceProvider() ?: { null }),
-							if (assembly.promptBudget.surface == ToolSurface.V2) v2Inputs() else null
+							if (assembly.promptBudget.surface == ToolSurface.V2) v2Inputs() else null,
+							promptVariant.asksForRealToolCalls
 						)
 				)
 

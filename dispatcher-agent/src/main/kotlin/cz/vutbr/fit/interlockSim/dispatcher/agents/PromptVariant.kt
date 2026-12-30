@@ -69,15 +69,35 @@ enum class PromptVariant {
 	 * offered as a `set_route` target. Its surface is [ToolSurface.V2], the ADR's eight tools (Issue #1639). The one
 	 * V2 variant (agent-architect ruling, 2026-12-13): `-Dinterlocksim.dispatcher.promptVariant=V2` selects it, and
 	 * the provisional ThinkingCap profile ships it; the default profile stays V1 (V2 for `qwen2.5` is Goal 9C).
+	 * A second one, [V2_REAL_CALLS], came with #1804.
 	 */
-	V2;
+	V2,
 
-	/** The tool surface this variant's prompt describes (Issue #1588): [ToolSurface.V2] for [V2], else [ToolSurface.V1]. */
+	/**
+	 * [V2] with a cycle message that asks for real tool calls (Issue #1804). The system prompt is byte-equal to [V2].
+	 * The cycle message differs in three points ([CycleMessageRenderer]): a last line that says that a call written in
+	 * the reply text does nothing, no block of the trains with no accepted route request, and an approve reminder
+	 * without the call notation. No default and no profile selects it; a run selects it by name.
+	 *
+	 * Evidence and state: #1804.
+	 *
+	 * Every active train has its own line unless the TRAINS budget cuts active trains, which needs about 20 or more.
+	 */
+	V2_REAL_CALLS;
+
+	/** Whether the cycle message is the one of [V2_REAL_CALLS]. */
+	val asksForRealToolCalls: Boolean
+		get() = this == V2_REAL_CALLS
+
+	/**
+	 * The tool surface this variant's prompt describes (Issue #1588): [ToolSurface.V2] for [V2] and [V2_REAL_CALLS],
+	 * else [ToolSurface.V1].
+	 */
 	val toolSurface: ToolSurface
 		get() =
 			when (this) {
 				BASELINE, REVISED, REVISED_STRUCTURAL -> ToolSurface.V1
-				V2 -> ToolSurface.V2
+				V2, V2_REAL_CALLS -> ToolSurface.V2
 			}
 
 	companion object {

@@ -210,6 +210,9 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 				.profileFile(ModelAcceptanceHarness.RESULT_MD)
 				.readText()
 		assertThat(md).contains("ollama ps")
+		assertThat(md).contains("; prompt variant `V2`; ")
+		val realCalls = result.copy(profile = result.profile.copy(promptVariant = PromptVariant.V2_REAL_CALLS))
+		assertThat(realCalls.markdown()).contains("; prompt variant `V2_REAL_CALLS`; ")
 		assertThat(md).contains("nvidia-smi")
 		assertThat(
 			shared

@@ -107,6 +107,12 @@ of each number). Precedence: `-D` > profile > code.
 - The warning lead time must stay below the 60 s route TTL, or a shipped profile does not load.
 - Shipped: `qwen25-7b-instruct` (default, V1 tools) and `thinkingcap-qwen-dispatcher` (V2 tools, provisional).
 
+**Prompt variant `V2_REAL_CALLS` (#1804).** `V2` with the same system prompt and an edited cycle message
+(`CycleMessageRenderer`). No profile and no default selects it: name it (`promptVariant`). It does not load with
+`JSON_PLAN`. It held its marks on `qwen2.5` at Červený Újezd: a better call rate, but not more
+exits than `V2` (#1804). Keep it out of every profile and default until #1948 is fixed and the exits are measured again:
+the V2 gate tells a train that waits at its entry to cancel its valid route.
+
 **JSON-plan mode (#1632).** `toolMode=JSON_PLAN` makes one `/api/chat` call per cycle with `format` and a sampling seed,
 and never `tools` (`JsonPlanDispatchAgent`). It needs the V2 prompt variant: a shipped V1 profile with it does not load,
 and a `-D` tool mode on V1 is ignored with a WARN.

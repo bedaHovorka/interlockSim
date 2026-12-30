@@ -94,8 +94,11 @@ class JsonPlanAgentService(
 		outcomeFeed: AppliedOutcomeFeed?,
 		stationCapacity: Int,
 		messageParts: CycleMessageParts
-	): KoogDispatchAgent =
-		JsonPlanDispatchAgent(
+	): KoogDispatchAgent {
+		require(!messageParts.asksForRealToolCalls) {
+			"A cycle message that asks for real tool calls has no JSON-plan form"
+		}
+		return JsonPlanDispatchAgent(
 			config = config.copy(modelName = modelName),
 			tools = tools,
 			systemPrompt = listOfNotNull(systemPrompt, answerText(maxActions, tools)).joinToString("\n\n"),
@@ -113,6 +116,7 @@ class JsonPlanAgentService(
 			seed = seed,
 			maxActions = maxActions
 		)
+	}
 }
 
 /**

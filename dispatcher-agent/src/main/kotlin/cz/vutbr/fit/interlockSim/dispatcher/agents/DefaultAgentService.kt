@@ -100,7 +100,8 @@ class DefaultAgentService(
 			messageParts.promptBudget,
 			messageParts.yourRoutes,
 			messageParts.v2Inputs,
-			systemPrompt
+			systemPrompt,
+			messageParts.asksForRealToolCalls
 		)
 	}
 

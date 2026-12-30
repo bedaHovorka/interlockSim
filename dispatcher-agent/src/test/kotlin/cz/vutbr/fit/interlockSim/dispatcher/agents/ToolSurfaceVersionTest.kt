@@ -85,6 +85,7 @@ class ToolSurfaceVersionTest {
 			registry.assembleV2Tools(V2ToolInputs(RouteTable.EMPTY, { DispatchLoopSnapshot.EMPTY }), SinkHolder())
 
 		assertThat(PromptVariant.V2.toolSurface).isEqualTo(ToolSurface.V2)
+		assertThat(PromptVariant.V2_REAL_CALLS.toolSurface).isEqualTo(ToolSurface.V2)
 		assertThat(v2.map { it.name })
 			.containsExactly(
 				"approve_train",

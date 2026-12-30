@@ -1317,7 +1317,7 @@ All tools also share the batch codes `ACTION_LIMIT_EXCEEDED` W and `DUPLICATE_AC
     `approve_train` (the V1 tool), `set_route(train, target, via?)` (also multi-route chains), `reroute(train, target,
     via?)`, `cancel_route(route, emergency?)`, `renew_route(route)`, `hold_train(train, for_train, clear_of)`,
     `release_hold(train)` and `no_op(reason?)`. `-Dinterlocksim.dispatcher.promptVariant=V2` or the ThinkingCap
-    profile (#1639) selects the one V2 variant. The run JSON records `toolSurface` and `toolNames` (schema 45).
+    profile (#1639) selects the one V2 variant (a second one since #1804: Amendment 4 below). The run JSON records `toolSurface` and `toolNames` (schema 45).
     The hand-off carries `HighLevelCommand` (`RoutedDecision.command`; a V1 decision keeps its decision view); a V2
     tool emits through `SinkHolder.tryEmitCommand`, which shares the per-cycle cap: a `renew_route` counts against
     `maxActionsPerTick`. Each V2 call gets one outcome line (`AppliedOutcome.CommandOutcome`), headed by the call
@@ -1342,7 +1342,7 @@ All tools also share the batch codes `ACTION_LIMIT_EXCEEDED` W and `DUPLICATE_AC
   - **Ruled (agent-architect, 2026-12-13, on #1588 PR 2):**
     - *One V2 variant.* Exactly one `PromptVariant.V2`, selected only by `-Dinterlocksim.dispatcher.promptVariant`;
       no second variant until the acceptance test asks for one. #1639 moves the ThinkingCap profile to V2 when the
-      surface is complete.
+      surface is complete. *(Amended by Amendment 4 below.)*
     - *Action cap.* `renew_route` counts against `maxActionsPerTick` (`SinkHolder.tryEmitCommand`); `no_op` does
       not. A per-run total cannot size a per-cycle cap, so #1639 adds two per-cycle run-JSON keys: the most LLM
       renewals in one cycle, and the number of cycles with an `ACTION_LIMIT_EXCEEDED` refusal while a renewal was
@@ -1376,6 +1376,18 @@ All tools also share the batch codes `ACTION_LIMIT_EXCEEDED` W and `DUPLICATE_AC
     the estimate counts every digit and punctuation mark, so the 15 characters of `(60,20)-(61,20)` are 13 tokens
     and 20 characters of a route key about 14; with a 24-to-20-character cut the header measured 43 and the
     refused line 71.
+  - **Amendment 4 (Issue #1804, 2026-12-30; agent-architect): a second V2 variant.** It replaces "no second variant
+    until the acceptance test asks for one" (ruling of 2026-12-13). The `qwen2.5` acceptance run never started, because
+    round 1 missed its start bar and its per-run bars (#1809); the second round is a new variant, so `V2` keeps its text.
+    - *`PromptVariant.V2_REAL_CALLS`:* tools and system prompt of `V2`. The cycle message has three edits: a last line
+      "A tool call written in the reply text does nothing. Make every call as a real tool call.", no skipped-trains
+      note, and an approve reminder without call notation. No profile and no default selects it; not with `JSON_PLAN`.
+    - *Measured:* on the build of 2026-12-23 the spike of this text missed the repeated-action mark (0.054; mark: at
+      most 0.041). Its set of 2026-12-30 is void (two runs with a GPU limit below 95 W). The sets on the final
+      build are posted on #1804, each rate with its counts.
+    - *Not measured:* which of the three edits works, another model or station, `historyN` above 0, the start bar (#1837).
+    - The candidate set and the retest on the final build decide whether the variant is merged; the state is on
+      #1804. A third V2 variant needs its own amendment.
   - **Built (#1639 row (a)):** the key alias (`RouteTable.keyAliases`, `keyOfAlias`; resolved in
     `SetRouteTranslation`), the amended details and caps, and the tools `reroute(train, target, via?)`,
     `hold_train(train, for_train, clear_of)` and `release_hold(train)`; `ToolSurface.V2` lists the eight tool
@@ -1779,7 +1791,7 @@ field.
 > silent cycles that act on nothing, and their trains wait at STOP. (2) The next cycle message carries the
 > skipped-trains note (`SkippedTrainsNote`, on `CycleHistory`): the trains whose NEXT SECTION was offered and that got
 > no command, sorted by id, at most 5 lines then "and n more", and the count of cycles in a row without any command.
-> It states no cause and never names the idle bound. No tool schema, system-prompt or tool-reply text changes.
+> It states no cause and never names the idle bound. `V2_REAL_CALLS` leaves the note out (§2.3, Amendment 4). No tool schema, system-prompt or tool-reply text changes.
 > Measurement round: the SP6 campaign (`cervenyUjezdAI`, #1440). V1 runs before and after #1413 are not comparable on
 > anything the fallback did (`RULE_FALLBACK`, `LLM_SILENT_NONACTIONABLE`, trains admitted or routed by it).
 

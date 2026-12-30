@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.agents
 
 import assertk.assertAll
 import assertk.assertThat
+import assertk.assertions.contains
 import assertk.assertions.isEqualTo
 import assertk.assertions.isGreaterThan
 import assertk.assertions.isTrue
@@ -283,6 +284,39 @@ class AgentWireBodyTest : DispatcherKoinTestBase() {
 			),
 			bodies
 		)
+	}
+
+	/**
+	 * Issue #1804: V2_REAL_CALLS reaches the request body through the factory and the production agent service. Every
+	 * request equals the V2 golden body with the edits of the cycle message, so the system prompt and the tools are
+	 * V2's, and the call beside text runs as on V2 (the third request, Issue #1830).
+	 */
+	@Test
+	fun `the V2_REAL_CALLS requests are the V2 golden bodies with the edited cycle message`() {
+		script += reply(toolCalls = "$APPROVE,$REFUSED_CANCEL", thinking = THINKING_JSON)
+		script += reply(toolCalls = REFUSED_CANCEL, content = "One more call.")
+
+		val bodies = bodiesOf(profileOf("thinkingcap-qwen-dispatcher", PromptVariant.V2_REAL_CALLS))
+
+		val closing = "${CycleMessageRenderer.TOOL_CALLING_CLOSING_LINE}\\n"
+		val expected =
+			listOf(
+				"agent_wire_v2_first_golden.json",
+				"agent_wire_v2_after_two_results_golden.json",
+				"agent_wire_v2_after_call_beside_text_golden.json"
+			).map { name ->
+				val golden = checkNotNull(javaClass.getResource("/$name")).readText().removeSuffix("\n")
+				assertThat(golden, name = name).contains(closing)
+				assertThat(golden, name = name).contains("call approve_train(trainId) for")
+				golden
+					.replace("call approve_train(trainId) for", "use the approve_train tool for")
+					.replace(
+						closing,
+						"${closing}A tool call written in the reply text does nothing. " +
+							"Make every call as a real tool call.\\n"
+					)
+			}
+		assertThat(bodies).isEqualTo(expected)
 	}
 
 	/** The model calls a tool that does not exist: the next request says so, and the cycle goes on. */

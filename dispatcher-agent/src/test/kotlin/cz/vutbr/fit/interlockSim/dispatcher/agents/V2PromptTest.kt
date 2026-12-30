@@ -67,6 +67,13 @@ class V2PromptTest : DispatcherKoinTestBase() {
 	}
 
 	@Test
+	fun `the system prompt of V2_REAL_CALLS is byte-equal to V2's and the variant parses`() {
+		assertThat(KoogAgentFactory.buildSystemPrompt(3, PromptVariant.V2_REAL_CALLS, 2))
+			.isEqualTo(KoogAgentFactory.buildSystemPrompt(3, PromptVariant.V2, 2))
+		assertThat(PromptVariant.parse(" v2_real_calls ")).isEqualTo(PromptVariant.V2_REAL_CALLS)
+	}
+
+	@Test
 	fun `the V2 prompt does not claim a refused reroute changed nothing`() {
 		val prompt = V2SystemPrompt.build(3, 2)
 

@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.acceptance
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
+import cz.vutbr.fit.interlockSim.dispatcher.agents.PromptVariant
 import cz.vutbr.fit.interlockSim.dispatcher.trial.TrialNetwork
 import cz.vutbr.fit.interlockSim.dispatcher.trial.V2TrialCorpus
 import kotlinx.serialization.Serializable
@@ -63,6 +64,8 @@ data class ProfileIdentity(
 	val numCtx: Long,
 	val temperature: Float,
 	val provisional: Boolean,
+	/** The prompt variant the trials ran (Issue #1804); `null` only in a result written before this field. */
+	val promptVariant: PromptVariant? = null,
 	/** The profile keys the run file overrides (`promptVariant`, `numCtx`; Issue #1737), empty for the shipped values. */
 	val profileOverrides: List<String> = emptyList()
 ) {
@@ -79,6 +82,7 @@ data class ProfileIdentity(
 				profile.numCtx,
 				profile.temperature,
 				profile.provisional,
+				profile.promptVariant,
 				profile.overrides
 			)
 	}
@@ -120,7 +124,8 @@ data class AcceptanceResult(
 			appendLine("# Model acceptance result: `${profile.id}` (Issue #1631)")
 			appendLine()
 			appendLine(
-				"Model `${profile.derivedTag}`; commit `${provenance.commit}`; jar sha256 `${provenance.jarSha256}`; " +
+				"Model `${profile.derivedTag}`; prompt variant `${profile.promptVariant ?: "unknown"}`; " +
+					"commit `${provenance.commit}`; jar sha256 `${provenance.jarSha256}`; " +
 					"num_ctx ${profile.numCtx}; think ${profile.think ?: "unset"}; num_predict " +
 					"${profile.expectedNumPredict ?: "unset"}; Modelfile ${profile.expectedModelfileSha256 ?: "not pinned"}."
 			)
