@@ -59,7 +59,7 @@ class ExampleRegistryPerceptionPortWiringTest : KoinTestBase() {
 	)
 	fun shuntingLoopExampleWiresSharedPerceptionPort() {
 		val registry = get<ExampleRegistry>()
-		val context = createExampleContext(registry, get(), "createShuntingLoopExample", "shuntingLoop", "300")
+		val context = createExampleContext(registry, get(), "createShuntingLoopExample", "shuntingLoop", "300").tracked()
 		// Resolve the SAME NetworkPerceptionPort instance the dispatcher agent's tools read
 		// from, via Koin — not the port ExampleRegistry passes to AgentLoopDriver. Before the
 		// fix these were two different instances; only this call proves they're unified now.
@@ -78,6 +78,6 @@ class ExampleRegistryPerceptionPortWiringTest : KoinTestBase() {
 
 		context.runWithItsDispatcher(watching)
 
-		assertThat(sawTrain, "a snapshot with train positions during the run").isTrue()
+		assertThat(sawTrain, name = "a snapshot with train positions during the run").isTrue()
 	}
 }
