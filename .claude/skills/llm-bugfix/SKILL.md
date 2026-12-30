@@ -69,8 +69,8 @@ This skill repairs existing behaviour. A new tool, mode, model or acceptance bar
       and the trial corpora stay byte-equal, and a candidate is a new variant. Replay recorded messages first, then do
       short wired runs with the skill `dispatcher-run`. Run a candidate from a throwaway patch, kept beside the ledger
       with its sha256. Only a candidate that holds all marks becomes real code, with a test that pins its message.
-   3. Read end cause, exits, wrong exits and conflicts first, then the model rates. A better rate with fewer exits is
-      no improvement.
+   3. First write into the ledger whether each run is valid (`dispatcher-run`, step 5). Then read end cause, exits,
+      wrong exits and conflicts, and the model rates last. A better rate with fewer exits is no improvement.
    4. Add unit tests. An `ollama-test` test checks the mechanics (a call arrives, a reply is read), never the quality
       of the model, because the gate runs it.
 
@@ -81,7 +81,10 @@ This skill repairs existing behaviour. A new tool, mode, model or acceptance bar
    Keep them as evidence of the defect and go to step 3. This ends the round. After alpha, beta starts again with a
    new baseline. If that baseline misses a mark, the stopped candidate runs again unchanged and counts as one
    candidate. In the last allowed round, also after its last run set, there is no way back: file the defect as an
-   issue, say that the numbers come from a defective build, and go to step 7.
+   issue, say that the numbers come from a defective build, and count each rate twice, with and without the calls of
+   the defect, for the candidate set and the retest. The owning role first writes down the rule that picks those
+   calls. A rate holds only if the retest holds it both ways. Exits cannot be counted again: report each run beside the
+   baseline run of the same seed. Then go to step 7.
 
 6. **Retest a candidate that holds all marks,** with fresh runs on the final build. A fresh `qa-engineer` gets the
    issue, the reproduction, the requirements, the marks and the run files. It does not get the diff, the explanation
