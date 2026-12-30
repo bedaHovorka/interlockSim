@@ -12,7 +12,7 @@ A live run blocks the GPU for minutes to days, and a run on a bad machine looks 
 their value because the jar, the model or the folder changed on the way. This skill holds the order of the steps.
 
 It is for runs that exist. How to design a prompt, choose an option, set a bar or estimate a campaign is in
-`agent-design`. Axes, grid examples and run-file keys are in [grid-reference.md](grid-reference.md).
+`agent-design`; the loop that fixes a bug with an LLM part is in `llm-bugfix`. Axes, grid examples and run-file keys are in [grid-reference.md](grid-reference.md).
 
 ## Steps
 
@@ -163,7 +163,8 @@ It is for runs that exist. How to design a prompt, choose an option, set a bar o
 
 ## Capture what the model read and said
 
-Only for a diagnostic run, never in a measured one. Set `W` and `JAVA_HOME` again, and source `.env` for Gradle.
+Only for a diagnostic run, never in a measured one. One exception: a comparison under the skill `llm-bugfix` whose marks are
+read from the capture has it on in every arm, the baseline and the retest included. Set `W` and `JAVA_HOME` again, and source `.env` for Gradle.
 The flag `-Dinterlocksim.dispatcher.promptCaptureDir=<dir>` writes one folder per run: `system.txt` and, per cycle,
 message, reply and tool results. A sweep needs it through the environment:
 `JAVA_TOOL_OPTIONS="-Dinterlocksim.dispatcher.promptCaptureDir=<dir>" java -ea -jar ...`.

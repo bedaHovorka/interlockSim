@@ -92,5 +92,6 @@ text or the findings with their proof, and the open questions. Options, ladder a
 
 When the full study applies to a plan or a PR under review, check the same things: sources and versions
 named, assumptions measured, a small first level, a pass mark set after the interface loss is known, hours
-calculated from code, build leaves and run leaves separate, at most 8 leaf issues per order. Report
+calculated from code, build leaves and run leaves separate (except an issue under the skill
+`llm-bugfix`), at most 8 leaf issues per order. Report
 blockers first. Check the interface (Koog, the request body, the tool schema) before you blame the model.
