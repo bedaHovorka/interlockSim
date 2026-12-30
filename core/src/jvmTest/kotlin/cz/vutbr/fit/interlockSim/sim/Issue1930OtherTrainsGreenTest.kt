@@ -40,12 +40,22 @@ import java.util.concurrent.TimeUnit
  * Every route change goes through the real reservation service, and no navigation answer is injected. Without
  * the condition the first train leaves its wait on the other train's green, finds no path of its own and the
  * run ends with a process failure.
+ *
+ * The window between the swaps stays green only because the second train starts late: it is held back behind
+ * the first train until the first train's tail has vacated the entry block, and only then does the entry
+ * worker grant it its first leg (`InOutWorker`). The `signalAllows = true` samples are part of the forced
+ * premise: if a future change lets the second train start inside the window, its semaphore action turns the
+ * entry signal to STOP about one second after its start, and the samples fail for that mechanism change, not
+ * for the guarded condition.
  */
 @Tag("integration-test")
 @DisplayName("Issue #1930: a waiting train does not start on another train's green")
 class Issue1930OtherTrainsGreenTest : KoinTestBase() {
 	private companion object {
-		/** Both trains are approved and the first one waits at its entry signal by this time. */
+		/**
+		 * Both trains are approved and the first one waits at its entry signal by this time. The fixture's
+		 * default inTime (1.0) must stay below it, because the swap holds `REROUTE_TIME - time()`.
+		 */
 		const val REROUTE_TIME = 10.0
 
 		/** The route goes back to the first train at this time. */
