@@ -15,7 +15,9 @@ effects, not opinions, and a list that shows why blocked issues are missing.
 - **X:** all open issues.
 - **B:** the subset that the owner named, for example the Backlog milestone, bugs, issues without an open pull
   request, or improvements for named goals. Ask only if the request names none.
-- A **bug** is behaviour that contradicts its own document, message or issue. A label can be missing.
+- A **bug** is behaviour that contradicts its own document, message or stated purpose. A label can be missing. A test
+  that checks nothing and a document statement that is proven wrong count. A documented known limit, a structure rule,
+  a refactoring and an unchecked claim do not.
 
 ## Steps
 
@@ -25,11 +27,13 @@ effects, not opinions, and a list that shows why blocked issues are missing.
 
 2. **Filter B to non-blocked issues.** Apply, in this order: owner rulings in comments and notes, then native links,
    then the issue text. A newer ruling wins over an older text. Leave out: an open blocker, an open pull request, a
-   waiting owner decision, parent issues, the ranked-list issue itself, and work that is in progress now. Write each
+   waiting owner decision, a wait for an upstream fix or a trigger, parent issues, the ranked-list issue itself, and
+   work in progress (a branch exists, or an approved plan names it). Write each
    left out issue with its reason. For bugs, the `kotlin-tech-lead` sorts which candidates are bugs.
 
 3. **Make the data sheet.** Per candidate: number, title, milestone, labels, what it blocks, and 2 to 4 lines of what is
-   wrong. Sort by issue number. Leave out old priorities and ranks. Voters do not open an issue that ranks the others
+   wrong. Sort by issue number. Add the order of the goals, and the number and title of every open issue (X), so that H and G
+   can be graded. Leave out old priorities and ranks. Voters do not open an issue that ranks the others
    (for example the priority list): it leads their votes.
 
 4. **Vote.** Call all voters in one message, each alone, with the same prompt, the sheet and this table. Voters:
@@ -40,7 +44,7 @@ effects, not opinions, and a list that shows why blocked issues are missing.
 
    | Column | Meaning |
    |---|---|
-   | H, helps other issues | 0 none, 1 one issue, 2 two or three, 3 four or more. Name the numbers, one reason each |
+   | H, helps other issues | Counts all open issues (X): 0 none, 1 one issue, 2 two or three, 3 four or more. Name the numbers after the table |
    | G, helps goals | 0 none, 1 a later goal, 2 one of the next goals, 3 a next goal cannot finish without it |
    | S, safety or wrong result | 0 none, 1 misleading text, 2 wrong result or false green check, 3 unsafe train movement |
    | U, a user sees it | 0 no, 1 in logs or files, 2 in the GUI or output, 3 stops or misleads the user's work |
@@ -49,12 +53,14 @@ effects, not opinions, and a list that shows why blocked issues are missing.
    for `sim/`. 0 under 1 hour, 1 one pull request, 2 several pull requests, 3 an order.
 
 5. **Count.**
-   - Per column, take the median of the grades. "No view" is not a 0. Fewer than 3 grades: mark "few voices".
+   - Per column, take the median of the grades. Keep a half (1.5). "No view", for a row or one column, is not a 0.
+     Fewer than 3 grades: mark "few voices"; the rank does not change. No grade at all: "Not ranked".
    - **Order:** sum of the medians of H, G, S and U. A tie: the lower C is first. Still a tie: the
      `traffic-simulation-expert` rules and writes the reason.
    - **Question 1,** "which helps all of X most": highest H. **Question 2,** "which helps all goals most": highest G.
-     Name the winner of each.
-   - Grades 2 or more apart: open the source. The role that owns the topic rules (`TEAM.md`), and its grade
+     Name the winner of each, all of them on a tie.
+     "Most important" means the order above.
+   - Highest and lowest grade 2 or more apart: open the source. The role that owns the topic rules (`TEAM.md`), and its grade
      replaces the median. Record the ruling with its source. Agreement is no evidence, most voters run on the same
      model. No second round.
    - The `railway-civil-engineer` can raise S, or add a safety condition with its source. It never removes an issue.
