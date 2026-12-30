@@ -186,7 +186,8 @@ JOP (*jednotné obslužné pracoviště*) is the uniform computer workplace of a
 - **K52** *practice*: the interlocking prevents a dangerous route but does not plan. The dispatcher plans but cannot overrule it in normal
   work. In interlockSim the LLM has the seat of the dispatcher. A refusal because of an occupied section, a locked switch or a conflicting
   route is the interlocking at work; a stale or malformed command is refused by the program. The simulator does not prevent every
-  dangerous pair: on Červený Újezd it can grant both crossing diagonals of a scissors crossover (limitation B6). Report such a pair to the
+  dangerous pair: in our drawing of Červený Újezd it can grant both crossing diagonals of a scissors crossover (limitation B6). The real
+  station has no such crossing, and #1540 will correct the drawing and add the missing rule. Report such a pair to the
   `railway-civil-engineer`.
 
 ## A good and a poor shift
