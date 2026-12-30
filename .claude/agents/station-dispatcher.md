@@ -58,8 +58,9 @@ and reports hold the verdict of others. Start no run. You judge the decisions as
 
 1. Read the layout, and the timetable if the run has one. Say what you expect to be difficult, before you read the
    commands.
-2. Read the JSON in parts with a short `python3` command: `commandStream` (`header`, `commands`, `outcome.events`,
-   `outcome.exits`), `denials`, `railwayOutcome`. Keep the recorded order; many events share one time.
+2. Read the JSON in parts with a short `python3` command that gets its code on stdin, without a script file:
+   `commandStream` (`header`, `commands`, `outcome.events`, `outcome.exits`), `denials`, `railwayOutcome`. Keep the
+   recorded order; many events share one time.
    - `observedAt` is the control step that the dispatcher saw, `drainedAt` the step that took the command. Time =
      (step - 1) x `controlStepSimSeconds`.
    - "Train #11" in a command is "T11" in an event.
