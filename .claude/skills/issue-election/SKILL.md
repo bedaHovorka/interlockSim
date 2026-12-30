@@ -21,7 +21,7 @@ effects, not opinions, and a list that shows why blocked issues are missing.
 
 1. **Collect** (`project-assistant`, read only): all open issues with number, title, milestone, labels and body; native
    "blocked by" links (`gh api repos/{owner}/{repo}/issues/N/dependencies/blocked_by`); sub-issues
-   (`.../issues/N/sub_issues`); open pull requests; and the last comments of the candidates.
+   (`.../issues/N/sub_issues`); open pull requests; and all comments of each issue in B, because owner rulings stand there.
 
 2. **Filter B to non-blocked issues.** Apply, in this order: owner rulings in comments and notes, then native links,
    then the issue text. A newer ruling wins over an older text. Leave out: an open blocker, an open pull request, a
@@ -54,8 +54,9 @@ effects, not opinions, and a list that shows why blocked issues are missing.
      `traffic-simulation-expert` rules and writes the reason.
    - **Question 1,** "which helps all of X most": highest H. **Question 2,** "which helps all goals most": highest G.
      Name the winner of each.
-   - Grades 2 or more apart: open the source and record the ruling. Agreement is no evidence, most voters run on the
-     same model. No second round.
+   - Grades 2 or more apart: open the source. The role that owns the topic rules (`TEAM.md`), and its grade
+     replaces the median. Record the ruling with its source. Agreement is no evidence, most voters run on the same
+     model. No second round.
    - The `railway-civil-engineer` can raise S, or add a safety condition with its source. It never removes an issue.
 
 6. **Lists for goals.** Group by the owner's order of goals, rank inside each goal, and put Backlog issues that help

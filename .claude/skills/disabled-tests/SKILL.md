@@ -12,15 +12,17 @@ the small cases fixed at once, and each remaining cause written down once.
 
 ## Steps
 
-1. **Find all of them.** Search the tracked files. Use every row; one search does not find the others.
+1. **Find all of them.** Search the tracked files. Use every line; one search does not find the others. Run each
+   line with `git grep -nE '<pattern>' -- '*.kt' '*.java' '*.py' '*.sh' '*.kts'`:
 
-   | What | `git grep -nE` pattern (files `*.kt`, `*.java`, `*.py`, `*.sh`, `*.kts`) |
-   |---|---|
-   | Switched off | `@Disabled\|@Ignore\b\|@DisabledOn\|@DisabledIf\|@EnabledIf\|@EnabledOn` |
-   | Python skips | `skipTest\|unittest\.skip\|skipIf\|skipUnless\|mark\.skip` |
-   | Silent skips | `assumeTrue\|assumeFalse\|assumeThat\|Assumptions\.` |
-   | Commented out | `^\s*//\s*(assert\|fail\|expect\|@Test\|@ParameterizedTest)`, and block comments: `^\s*/\*\s*$`, then read the block |
-   | Checks nothing | `assertThat\(true\)\|assertTrue\(true\)` |
+   ```text
+   Switched off:    @Disabled|@Ignore\b|@DisabledOn|@DisabledIf|@EnabledIf|@EnabledOn
+   Python skips:    skipTest|unittest\.skip|skipIf|skipUnless|mark\.skip
+   Silent skips:    assumeTrue|assumeFalse|assumeThat|Assumptions\.
+   Commented out:   ^\s*//\s*(assert|fail|expect|@Test|@ParameterizedTest)
+   Block comments:  ^\s*/\*\s*$      (then read the block)
+   Checks nothing:  assertThat\(true\)|assertTrue\(true\)
+   ```
 
    Also read for empty test bodies, and for tests that only run code and assert nothing. A silent skip on a missing
    file or program (a jar, a native binary) counts: find out if the gate or CI ever runs that test.
@@ -31,12 +33,14 @@ the small cases fixed at once, and each remaining cause written down once.
    |---|---|---|
    | a. Correct skip | It depends on the operating system, or it is an opt-in live model check | It stays. No issue |
    | b. Fix now | One module, no change of public behaviour or golden value, about 1 hour or less | Fix it |
-   | c. Disabled by design | The test demands what a design decision excludes | The tech lead rules: convert it to a test of the documented behaviour, or keep it with the design issue in the reason |
+   | c. Disabled by design | The test demands what a design decision excludes | The tech lead rules, for `sim/` and `context/navigation/` the `traffic-simulation-expert`: convert it to a test of the documented behaviour, or keep it with the design issue in the reason |
    | d. Keep disabled | Everything else | Step 4 |
 
 3. **Fix kind b.** Convert the test, do not delete it. One exception: an empty test may go when another test covers
    the same thing. Name that test in the pull request. The `kotlin-tech-lead` confirms. `kotlin-junior-dev` can do the
-   work. The `kotlin-tech-lead` reviews it; for `sim/` the `traffic-simulation-expert` reviews it. Check the open issues
+   work. The `kotlin-tech-lead` reviews it. For `sim/` and
+   `context/navigation/` the `traffic-simulation-expert` reviews it, and also confirms the removal of an empty test.
+   A fix there that changes production code is never kind b. Check the open issues
    first: an issue can need the test to stay green.
 
 4. **Write down kind d.** One cause, one issue, in the Backlog milestone, and a source comment with the issue number
