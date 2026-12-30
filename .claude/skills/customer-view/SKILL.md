@@ -101,8 +101,9 @@ An order that is only a bug fix, a refactoring, a setup or a document needs no c
 5. **Call `customer-care`.** Retrospective and feature: with the mode, the case and its fact, the sheet, the path of the goals, the text of the last
    report (or "none") and all answers unchanged, each with its kind and user.
 
-   **Vote: the ballots are secret.** Give `customer-care` only the votes with their reasons, in a mixed order and named
-   "ballot 1", "ballot 2" and so on. Cut the lines that name the user or its question, and everything that is no vote;
+   **Vote: the ballots are secret.** Give `customer-care` the mode, the sheet with the list of goals, the
+   path of the goals, and of the answers only the votes with their reasons, the ballots in a mixed order and named
+   "ballot 1", "ballot 2" and so on. A vote needs no case and no last report. Cut the lines that name the user or its question, and everything that is no vote;
    change no other word. Say in the task which users voted, as one list without the numbers. Never tell a customer how
    another one voted.
 
@@ -127,16 +128,18 @@ An order that is only a bug fix, a refactoring, a setup or a document needs no c
 
 The evidence is #1892 (angry and happy) and #1936 (the dispatcher). The pass mark of a trial:
 
-- (a) No two customers have the same set of main findings, values or votes. Exempt: "none, little changed", the "Please
+- (a) No two customers have the same set of main findings, values or votes. In the mode "feature", compare "Worth to me" or
+  "First use" together with the points that must work or are missing. Exempt: "none, little changed", the "Please
   continue" part, and an equal set of one finding that (b) decides.
 - (b) For 2 : 1 + 1 and 1 : 3 + 1: a fresh agent matches the answers to the users with the five questions on its first
   attempt. One wrong match fails. Fewer than two answers left is no result.
 - (c) For 1 : 1 + 1: a fresh agent finds the answer of the dispatcher on its first attempt.
 
 For (b) and (c), replace the names of users and their typical words with [...]. In a vote, do (c) only in a trial, never
-in a real round, because it uncovers a voter. With the dispatcher, a 1 : 1 + 1 vote and the
-2 : 1 + 1 round of Order 15 passed (#1936). The case 1 : 3 + 1 and the mode "feature" are not tried yet: their first real round
-checks the marks.
+in a real round, because it uncovers a voter. With the dispatcher, a 1 : 1 + 1 vote passed (#1936).
+For 2 : 1 + 1, a new answer of the dispatcher passed (a) and (b) beside the three saved answers of Order 15. Not tried
+yet with the dispatcher: the case 1 : 3 + 1, the mode "feature", and the report of `customer-care` in the modes
+"retrospective" and "feature". Their first real round checks them.
 
 If two reports in a row change nothing in a plan or a goal, ask the owner what to cut. If a customer invents a finding,
 look at the sheet first, then at the agent file. Changes are proposed by the `agent-architect`, approved by the

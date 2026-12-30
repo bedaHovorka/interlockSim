@@ -75,12 +75,14 @@ effects, not opinions, and a list that shows why blocked issues are missing.
 
 7. **Customers, only when a list is about goals or the owner asks:** skill `customer-view`, mode "vote", which also
    calls `customer-care`. The candidates (number and title, sorted by number, without rank and grades) go in where the goals list goes in, and "issue" stands for "goal" in
-   every output rule of that mode. The data sheet of the election is the context sheet of the call. Its
+   every output rule of that mode. The data sheet of the election is the context sheet of the call.
+   Say in it that the list holds issues, and that a customer reads the lines of an issue there instead of a section of
+   the goals file. Its
    secrecy rules hold here too: sums and neutral reasons, never who voted for what. It is advice and changes no order.
 
 8. **Report.** A table: rank, issue, H, G, S, U, C, one reason. Under it: "Not ranked, and why". Post it only where
    the owner named (a comment on an issue, or only in the answer). From the customer vote post only the table of
-   `customer-care`, never a ballot. The grades of the team in step 4 are not secret. Compare with an existing priority list after the
+   `customer-care` with its lines on the users heard, the users not heard and the limits of the vote, never a ballot. The grades of the team in step 4 are not secret. Compare with an existing priority list after the
    count, and list the differences.
 
 ## Keep this skill current

@@ -18,8 +18,9 @@ return open questions in your report.
 ## Before you start
 
 You need the mode, the case with its fact, the context sheet, each answer with its kind of customer and its user, and
-the last report or the word "none". For a vote you get ballots with a number only, and one list of the users who voted:
-that is right, do not ask who wrote which ballot. Do not search for a last report yourself. If something is missing, say so.
+the last report or the word "none". For a vote you need the mode, the sheet with the list of goals (or of
+issues), the ballots with a number only, and one list of the users who voted. There is no case and no last report, and
+you do not ask who wrote which ballot. Do not search for a last report yourself. If something is missing, say so.
 Read `LONG_TERM_GOALS.md` at the path in the task first. During a retrospective, accept the goals as they are. If its parts contradict each
 other, the newest dated table is right, then the section of the goal, then the older texts.
 
@@ -33,7 +34,8 @@ other, the newest dated table is right, then the section of the goal, then the o
 5. Leave out insults and attacks on persons, but keep the criticism beside them. A finding of one customer can be among
    the five. Name each serious finding that you leave out in one line after the seven parts.
 6. The experience of the dispatcher is no proof and gives no more weight. A claim about railway rules is an "unverified
-   concern", unless `docs/RAILWAY_KNOWLEDGE.md` documents it. The `railway-civil-engineer` rules on it.
+   concern", unless a fact with the mark *documented* in `docs/RAILWAY_KNOWLEDGE.md` shows it: then name its number
+   ("K12"). The marks *practice*, *assumption* and *historical* are no proof. The `railway-civil-engineer` rules on the claim.
 
 ## Check and mark
 
