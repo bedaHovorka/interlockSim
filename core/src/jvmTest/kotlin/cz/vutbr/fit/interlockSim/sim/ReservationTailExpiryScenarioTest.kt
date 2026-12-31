@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim.sim
 import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.each
+import assertk.assertions.hasSize
 import assertk.assertions.isCloseTo
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
@@ -21,9 +22,11 @@ import assertk.assertions.isIn
 import assertk.assertions.isNotEmpty
 import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.context.navigation.DefaultPathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
+import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
 import cz.vutbr.fit.interlockSim.context.navigation.ReservationExpired
 import cz.vutbr.fit.interlockSim.context.navigation.TailStallTracker
 import cz.vutbr.fit.interlockSim.context.navigation.onReservationExpired
@@ -34,6 +37,7 @@ import cz.vutbr.fit.interlockSim.objects.tracks.BlockOccupancyEventType
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.NavigationDecoratingContext
+import cz.vutbr.fit.interlockSim.testutil.TestTopologies
 import cz.vutbr.fit.interlockSim.testutil.cellsOfType
 import cz.vutbr.fit.interlockSim.util.currentSimulationTime
 import org.junit.jupiter.api.Tag
@@ -75,6 +79,9 @@ import kotlin.math.abs
  *
  * Deterministic: the train generator's seed is fixed (`Random(0L)`), the TTL is the production
  * default, and the run is bounded in simulated time.
+ *
+ * A second scenario stages the other release that comes due with time, the approach-lock booking window, in a
+ * `MultiTrainLoop` with a waiting train and a fresh one (Issue #1505).
  */
 @Tag("integration-test")
 class ReservationTailExpiryScenarioTest : KoinTestBase() {
@@ -87,6 +94,56 @@ class ReservationTailExpiryScenarioTest : KoinTestBase() {
 		assertHeadKeptAndTailRegranted(run)
 		assertRunClean(run)
 		assertExpiryAnnounced(run)
+	}
+
+	/**
+	 * Issue #1505: a release that approach locking deferred (Issue #1050) becomes possible between two ticks of a
+	 * [MultiTrainLoop]. A `reservePath` call completes such a release before it searches, so whoever asks first on the
+	 * next tick takes the route. The loop's own expiry at the top of the tick completes it first and the woken waiters
+	 * are drained before the fresh trains, so the older waiter wins.
+	 *
+	 * The ticks are 2 s apart. A phantom holds `A -> B` with its entry signal at proceed; its cancel at t = 4.5 is
+	 * deferred to the end of the booking window at t = 5.5. The waiter was refused at t = 2, and the fresh train makes
+	 * its first attempt on the tick at t = 6.
+	 */
+	@Test
+	@Timeout(value = 60, unit = TimeUnit.SECONDS)
+	fun `a booking window that ends between two ticks lets the older waiter in before a fresh train`() {
+		val context = TestTopologies.linearPathWithSemaphoreSimulation(semaphoreAllowing = true).tracked()
+		val service = context.getRoutingServices().getPathReservationService() as DefaultPathReservationService
+		val (inA, inB) = listOf("A", "B").map { name -> context.getInOuts().single { it.name == name } }
+		val phantomRoute = service.reservePath(PHANTOM, inA, inB) as PathReservationService.ReservationResult.Success
+		val attempts = AttemptRecordingService(service)
+		val heldAfterCancel = mutableListOf<DynamicTrackBlock>()
+		val loop =
+			ScriptedMultiTrainLoop(
+				context,
+				endTime = 60L,
+				trainSpecs = listOf(0.0, 4.0).map { MultiTrainLoop.TrainSpec("A", "B", inTime = it, length = 20.0) },
+				pathReservationService = attempts,
+				steps =
+					listOf(
+						CANCEL_AT to {
+							service.releasePathDetailed(PHANTOM)
+							service.rememberDeferredTrainCancel(PHANTOM, ActionAuthor.OPERATOR)
+							heldAfterCancel += service.getReservedBlocks(PHANTOM)
+						}
+					)
+			)
+		context.setMainProcess(loop)
+
+		context.run()
+
+		assertThat(heldAfterCancel, "blocks the deferred cancel keeps").hasSize(phantomRoute.reservedBlocks.size)
+		val waiter = attempts.attempts.first()
+		assertThat(waiter.time to waiter.granted, "the waiter's first attempt").isEqualTo(WAITER_REFUSED_AT to false)
+		val contested = attempts.attempts.filter { it.time == CONTESTED_TICK }
+		assertThat(contested.map { it.trainId }.distinct(), "trains that ask on the contested tick").hasSize(2)
+		assertThat(contested.single { it.granted }.trainId, "the train that gets the freed route")
+			.isEqualTo(waiter.trainId)
+		assertThat(contested.first().trainId, "the first train to ask").isEqualTo(waiter.trainId)
+		assertThat(service.completedDeferredCancels().single().completedAt, "the cancel completes")
+			.isEqualTo(CONTESTED_TICK)
 	}
 
 	/** One finished run of the scenario and everything the test recorded during it. */
@@ -318,6 +375,12 @@ class ReservationTailExpiryScenarioTest : KoinTestBase() {
 
 		/** Control steps fall on whole simulated seconds; this only absorbs floating-point noise. */
 		const val TIME_TOLERANCE = 1.0e-6
+
+		// The booking-window run (Issue #1505), in simulated seconds.
+		const val PHANTOM = "phantom"
+		const val WAITER_REFUSED_AT = 2.0
+		const val CANCEL_AT = 4.5
+		const val CONTESTED_TICK = 6.0
 	}
 }
 
