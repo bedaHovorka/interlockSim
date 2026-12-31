@@ -94,8 +94,8 @@ The approval covers pushes to the branches of this stack. Then work alone.
    `gh stack view --short` shows no `⚠` between two rows. On the bottom row it only says that the trunk moved.
 2. Every PR shows only its own changes: `git diff --stat origin/<base>...origin/<branch>`.
 3. Every row is green in CI and Sonar for its current head.
-4. If `CLAUDE.md` ("Tests") asks for `heavyTest` for a change in any row: run it once, on the top branch, and
-   do not switch branches while it runs. If it fails, the stack is not done. Run the failed test on lower rows
+4. Call the skill `heavy-tests` once, on the top branch, with the trunk as the base branch, so that it checks the changes
+   of all rows. If it fails, the stack is not done. Run the failed test on lower rows
    until you find the first row that fails, fix it there, and go through "For each row" again from that row.
    Then run `heavyTest` again on the new top. If the bottom row fails too, run the test on the trunk: a failure
    that is there already gets its own issue and goes into the first line of the report.

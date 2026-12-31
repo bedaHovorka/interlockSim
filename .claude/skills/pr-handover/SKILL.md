@@ -122,7 +122,7 @@ steps 2 to 4 and 6.
    attribution lines of the session. One file per PR, also in a stack. On a rebase or a new handover of the same PR,
    update the file that the earlier handover made (a reviewer session updates it after its commits, `pr-review`,
    step 9). Do not overwrite a file that this work did not create. The PR text says what changed, what was checked with its numbers, what is not done, the
-   `heavyTest` result (or "not run") if `CLAUDE.md` asks for it, and "needs a reviewer session before the merge". Role reviews inside the build session do not replace that session. Always
+   answer of the skill `heavy-tests` (the result, "not needed", or "needed, not run"), and "needs a reviewer session before the merge". Role reviews inside the build session do not replace that session. Always
    run `git checkout --detach` in your worktree at the end, so that the reviewer session can take the branch. If
    one runs (`ListAgents`), send it the PR number and the head sha. After that, do not push to the PR. A later finding goes into a PR comment. The owner merges.
 

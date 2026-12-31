@@ -116,10 +116,11 @@ The console names only failed tests. Every test with its result is in
 `<module>/build/test-logs/<task>.log`, written live. The `interlocksim.test-output` convention plugin
 owns this: do not add `testLogging` blocks to module scripts.
 
-Heavy tests and the `aiSweep` dispatcher sweep never run in CI or in the gate. Run `heavyTest`
-(`:core`, `:desktop-ui`, `:dispatcher-agent`) by hand after a change to simulation logic, to
-`waitUntil`/`hold` or the `Process`/`Continuous` lifecycle, to kDisco use, when you chase an intermittent
-failure, and before a branch that touches the `sim` or `context/navigation` package of `:core` is merged.
+Heavy tests and the `aiSweep` dispatcher sweep never run in CI or in the gate. The skill `heavy-tests` checks if
+a change needs heavy tests, and runs them. All three modules (`:core`, `:desktop-ui`, `:dispatcher-agent`) need a
+run after a change to simulation logic, to `waitUntil`/`hold` or the `Process`/`Continuous` lifecycle, or to kDisco
+use (also `kdiscoVersion`), when you chase an intermittent failure, and before a branch that touches the `sim` or
+`context/navigation` package of `:core` is merged. The module guides name the cases that need fewer modules.
 
 ## Docker
 

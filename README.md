@@ -188,7 +188,7 @@ Linux does not exist on Windows.
 | `./gradlew build` | Compile all sources, run tests, create JAR (build fails if tests fail) |
 | `./gradlew test` | Run unit tests only |
 | `./gradlew integrationTest` | Run integration tests |
-| `./gradlew heavyTest` | Run high-repetition stress tests. Manual only, never in CI |
+| `./gradlew heavyTest` | Run high-repetition stress tests. Manual only, never in CI (rules: `.claude/skills/heavy-tests/SKILL.md`) |
 | `./gradlew jmh` | Run JMH performance benchmarks (see `desktop-ui/src/jmh/kotlin/README.md`) |
 | `./gradlew detekt` | Static analysis |
 | `./gradlew ktlintCheck` / `ktlintFormat` | Check or apply Kotlin formatting |

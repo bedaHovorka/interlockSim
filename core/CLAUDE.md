@@ -14,7 +14,7 @@ simulation engine integration, and XML layer. Targets: `jvm` (primary) and
 ./gradlew :core:jvmTest                     # Unit tests (excludes integration/heavy tags)
 ./gradlew :core:allTests                    # All targets, incl. linuxX64Test on Linux
 ./gradlew :core:integrationTest             # @Tag("integration-test"), single fork
-./gradlew :core:heavyTest                   # Manual only — see root CLAUDE.md testing policy
+./gradlew :core:heavyTest                   # Manual only: skill heavy-tests
 ./gradlew :core:checkCoreCommonMainPurity   # commonMain purity gate (part of check)
 ./gradlew :core:docLineAnchorCheck          # doc line-anchor tripwire (docs/**/*.md)
 ./gradlew :core:dtMaxSingleSiteCheck        # dtMax single-site tripwire (every module's src)
@@ -184,6 +184,16 @@ core/src/
 ├── jvmTest/kotlin/    - JVM-only tests, incl. testutil/ and docs/ (line-anchor tripwire)
 └── nativeMain/, nativeInterop/ - linuxX64 actuals and libxml2 interop
 ```
+
+## When heavy tests are needed
+
+The root cases (root `CLAUDE.md`, "Tests") need all three modules. A change of behaviour in these places needs `:core` only:
+
+- record and replay, and the inline command pipeline (`command/`, `command/replay/`);
+- the planning snapshot and its publication to other threads (`ports/`);
+- a shared fixture of `:core-test` that a heavy test of `:core` uses (search its imports of `testutil`).
+
+Collision detection (`sim/collision/`) is a part of `sim/`, so it is a root case.
 
 ## XML Configuration
 

@@ -22,7 +22,7 @@ remove the check, and keep the module otherwise free of AWT.
 ```bash
 ./gradlew :dispatcher-agent:test              # Unit tests (no integration/heavy/ollama tags)
 ./gradlew :dispatcher-agent:integrationTest   # Probes Ollama; see below
-./gradlew :dispatcher-agent:heavyTest         # Manual only — see root CLAUDE.md testing policy
+./gradlew :dispatcher-agent:heavyTest         # Manual only: skill heavy-tests
 ./gradlew :dispatcher-agent:dispatcherReliabilityReport   # Renders report from stored run JSONs
 ```
 
@@ -38,6 +38,18 @@ remove the check, and keep the module otherwise free of AWT.
   the fake `ModelfileHashSource` of `InterlockSimTestModule`. A test that goes through `Main` points its
   `OllamaExecutorConfig` at a `MockOllamaServer`, as `MainLlmRunPreflightTest` does. Proof: the test passes alone with
   `CI=true` and `OLLAMA_BASE_URL` on a closed port.
+
+### When heavy tests are needed
+
+The root cases (root `CLAUDE.md`, "Tests") need all three modules. A change of behaviour in these places needs the modules in
+the second column:
+
+| Changed | Modules |
+|---|---|
+| Concurrency and pacing: `AgentLoopDriver`, `SnapshotSignal` | `:dispatcher-agent`, `:desktop-ui` |
+| `OrphanReservationSweeper`, `RegistryPartialRouteReleaser` | `:dispatcher-agent` |
+| The routed pipeline (`routing`) | `:dispatcher-agent`, `:desktop-ui` |
+| The planner (`planner`) and the run recorder | `:desktop-ui` |
 
 ## Run JSON schema changes
 
