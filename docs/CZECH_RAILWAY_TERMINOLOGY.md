@@ -55,7 +55,7 @@ The interlockSim project uses Czech railway terminology primarily in:
 
 ### 2. InOut Element Names (Entry/Exit Points)
 
-InOut elements use abbreviated Czech geographical terms in `praha-hlavni-nadrazi.xml` (fictional example for this project):
+InOut elements use abbreviated Czech geographical terms in `praha-hlavni-nadrazi.xml` (simplified example for this project; the names follow the sides of the real station):
 
 | Czech Name | English Translation | Location | Technical Meaning |
 |------------|---------------------|----------|------------------|
@@ -63,13 +63,13 @@ InOut elements use abbreviated Czech geographical terms in `praha-hlavni-nadrazi
 | **N-Lib-2** | North-Libeň-2 | North side | District of Prague (Libeň) |
 | **N-Vys-1** | North-Vysočany-1 | North side | District of Prague (Vysočany) |
 | **N-Vys-2** | North-Vysočany-2 | North side | District of Prague (Vysočany) |
-| **N-Bypass** | North-Bypass | North side | Bypass line (English term) |
+| **N-Bypass** | North-Bypass | North side | Bypass (English term, fictional) |
 | **S-Vin-1** | South-Vinohrady-1 | South side | District of Prague (Vinohrady) |
 | **S-Vin-2** | South-Vinohrady-2 | South side | District of Prague (Vinohrady) |
 | **S-Vrs-1** | South-Vršovice-1 | South side | District of Prague (Vršovice) |
 | **S-Vrs-2** | South-Vršovice-2 | South side | District of Prague (Vršovice) |
 | **S-Vrs-3** | South-Vršovice-3 | South side | District of Prague (Vršovice) |
-| **S-Bypass** | South-Bypass | South side | Bypass line (English term) |
+| **S-Bypass** | South-Bypass | South side | Bypass (English term, fictional) |
 
 All 11 InOuts are bidirectional: a train can enter or leave at each of them.
 
@@ -78,7 +78,9 @@ All 11 InOuts are bidirectional: a train can enter or leave at each of them.
 - ✅ Diacritics used correctly (ř in Vršovice, š in Vysočany)
 - ✅ The sides fit the city map (north side towards Libeň/Vysočany, south side towards Vinohrady/Vršovice). The names are
   conventions of the model: they name districts, not railway lines (mapping to real lines:
-  [PRAHA_PEAK_TIMETABLE.md](PRAHA_PEAK_TIMETABLE.md), section 2). `N-Bypass` and `S-Bypass` are fictional
+  [PRAHA_PEAK_TIMETABLE.md](PRAHA_PEAK_TIMETABLE.md), section 2). `N-Bypass` and `S-Bypass` are fictional: the model gives
+  through trains a corridor with its own entry and exit points; real through tracks without a platform exist (see
+  Railway Geography), but they are reached from the station's normal throats
 - ⚠️ The track layout is **not** the plan of the real station: see [Railway Geography](#railway-geography)
 
 ---
@@ -311,7 +313,7 @@ removed in `4b2eca1a` (#1191), when `ShuntingLoop` started to derive its blocks 
 
 ### 3. Capitalization
 
-❌ **WRONG:** `Praha Hlavní Nádraží` (English title case)
+❌ **WRONG:** `Praha Hlavní Nádraží` (title case; Czech orthography and the ČD rule write the generic name part in lower case)
 ✅ **CORRECT:** `Praha hlavní nádraží` (the station name as the railway writes it; short form `Praha hl.n.`)
 
 Source: the [operating rules of the ČD workplace Praha hlavní nádraží](https://www.ceskedrahy.cz/sites/default/files/soubory-ke-stazeni/provozni-rady/PR_Praha_hln_20231201.pdf)
@@ -356,7 +358,8 @@ XML comments of this project still use the title case.
 
 - **Praha hlavní nádraží** - Prague Main Station
   - Real station: 17 through and 5 dead-end tracks, so mainly a through station. Source: [cs.wikipedia, *Praha hlavní nádraží*](https://cs.wikipedia.org/wiki/Praha_hlavn%C3%AD_n%C3%A1dra%C5%BE%C3%AD),
-    infobox, read 2026-12-31. The track plan of the infrastructure manager was not checked
+    infobox, read 2026-12-31. Public track totals differ: [hrady.cz, *Praha hlavní nádraží*](https://www.hrady.cz/technicka-pamatka-praha-hlavni-nadrazi)
+    gives 15 through tracks. The track plan of the infrastructure manager was not checked
   - Model: `praha-hlavni-nadrazi.xml` and `praha-hlavni-nadrazi-station.xml` have 9 through tracks (8 platform tracks and a
     bypass) and no dead-end track. They are simplified and do not match the real topology
   - Real lines behind the entry and exit points: [PRAHA_PEAK_TIMETABLE.md](PRAHA_PEAK_TIMETABLE.md), section 2, with sources

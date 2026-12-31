@@ -141,8 +141,11 @@ Car train terminal operations are deferred to future implementation. When implem
 
 2. **Separate Route for Through Trains**
    - A train that does not stop needs no platform track
-   - The layout does not match the real station, and the bypass has no confirmed real counterpart (see
-     [PRAHA_PEAK_TIMETABLE.md](PRAHA_PEAK_TIMETABLE.md), section 2)
+   - The layout does not match the real station. The bypass with its own entry and exit points is fictional: the real
+     station has a small number of through tracks without a platform
+     (hrady.cz, [Praha hlavní nádraží](https://www.hrady.cz/technicka-pamatka-praha-hlavni-nadrazi)), but they run
+     through the station's own throats, not from separate entry points (see
+     [PRAHA_PEAK_TIMETABLE.md](PRAHA_PEAK_TIMETABLE.md), section 2, for the real lines)
 
 3. **Operational Flexibility**
    - Dispatchers have more routing options

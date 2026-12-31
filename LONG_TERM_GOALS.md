@@ -1263,7 +1263,8 @@ The following categories of goals were deferred for future consideration:
 
 **Document Version:** 1.2
 **Created:** 2026-01-09
-**Last Updated:** 2026-12-31 (#1908) — Goal 5 uses replay for now and needs no kDisco work (owner decision of 2026-12-30, #677); the three start conditions of Goal 9C (owner, 2026-12-31).
+**Last Updated:** 2026-12-31 (#1916) — the three start conditions of Goal 9C (owner, 2026-12-31).
+**Previously Updated:** 2026-12-31 (#1908) — Goal 5 uses replay for now and needs no kDisco work (owner decision of 2026-12-30, #677).
 **Previously Updated:** 2026-12-30 (#1915) — Goal 5 can start (ruling of 2026-12-29); diversion and overtaking moved from #1496 to Goal 12 (#1909).
 **Previously Updated:** 2026-12-25 (#1764, #1734) — Goal 9B closed with a limited exit; Goal 9 named stage 9A; Goals 2B and 9C added; the A4, A6 and B2 rows and the text about removed classes brought up to date; the Goal 2 record added; the owner's order of the next goals (Goal 5, Goal 4, Goal 3B, Goal 2B, Goal 12; Goal 9C open) set into both tables and the strategy, resource, risk and totals texts.
 **Previously Updated:** 2026-11-25 (#659) — Goal 6 marked complete.
