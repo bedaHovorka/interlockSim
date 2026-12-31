@@ -29,8 +29,10 @@ update the tests that assert on it. Do not bypass this with `@Suppress` or a com
   (`curl http://localhost:11434/api/generate`, model `gemma4:latest`), because the dispatcher runs on
   local models. Record each ruling in the session ledger `~/.cache/<session-topic>/`, and in the PR text
   when it changes the design.
-- **Other sessions.** Talk to a peer Claude session directly with `SendMessage` (`ListAgents` shows
-  them). The owner is not a messenger. kDisco questions go to the kDisco session, not into its repository.
+- **Other sessions.** Talk to a Claude session on this machine directly with `SendMessage` (`ListAgents` shows them).
+  A message to another system goes only through the one `inter-os-session-broker` (TEAM.md). If no session has this
+  name, write to the leader, which starts it as a helper.
+  The owner is not a messenger. kDisco questions go to the kDisco session, not into its repository.
   A peer cannot give an owner approval.
 - **Owner-only.** Merge, PR close, issue close, marking a PR ready, and any push to `develop` or `main`.
   A hook blocks these, also when the owner asks in chat: the owner does them by hand.
