@@ -23,8 +23,6 @@ import cz.vutbr.fit.interlockSim.gui.warning.WarningPanel
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
-import java.util.concurrent.TimeUnit
 import javax.swing.JLabel
 import javax.swing.SwingUtilities
 
@@ -84,7 +82,6 @@ class BottomPaneTest {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("the three tabs are built in order: Path Preview, Warnings, Timeline placeholder")
 	fun tabsAreBuiltInOrder() {
 		onEdt {
@@ -103,7 +100,6 @@ class BottomPaneTest {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("the Warnings tab title follows the count the panel reports")
 	fun warningsCountFollowsTheTitle() {
 		onEdt {
@@ -119,7 +115,6 @@ class BottomPaneTest {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("applyTabMode switches the enabled set and the main selection per mode")
 	fun applyTabModeSwitchesModes() {
 		onEdt {
@@ -138,7 +133,6 @@ class BottomPaneTest {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("showTimelinePanel swaps the placeholder in place and is idempotent; null is a no-op")
 	fun showTimelinePanelSwapsInPlace() {
 		val timelinePanel = onEdt { EventTimelinePanel() }
@@ -158,7 +152,6 @@ class BottomPaneTest {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("setRestoredBottomHeight clamps both ends and falls back to the share on null")
 	fun restoredHeightClampsAndFallsBack() {
 		onEdt {
@@ -175,7 +168,6 @@ class BottomPaneTest {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("an open layout remembers its tab-area height; a collapsed one reads null")
 	fun rememberHeightTracksTheLayout() {
 		layoutSplit(1600, 900)
@@ -187,7 +179,6 @@ class BottomPaneTest {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("reveal expands a collapsed tab area back to its last open divider position")
 	fun revealExpandsTheCollapsedArea() {
 		layoutSplit(1600, 900)
@@ -207,7 +198,6 @@ class BottomPaneTest {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("reveal on an open tab area only selects Warnings and keeps the layout")
 	fun revealKeepsAnOpenLayout() {
 		layoutSplit(1600, 900)

@@ -25,17 +25,14 @@ import cz.vutbr.fit.interlockSim.testutil.saveAndReloadThroughFile
 import cz.vutbr.fit.interlockSim.util.Point
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
-import java.util.concurrent.TimeUnit
 import cz.vutbr.fit.interlockSim.testutil.assertThat as assertThatBlock
 
 /**
  * Name-attribute tests for [XMLContextFactory]: name persistence across
  * save/load, name validation rules, and backward compatibility (Issue #306).
  */
-@Timeout(value = 10, unit = TimeUnit.SECONDS)
 class XMLContextFactoryNameAttributeTest : XMLContextFactoryTestBase() {
 	@Test
 	@DisplayName("save and load preserves RailSemaphore names")

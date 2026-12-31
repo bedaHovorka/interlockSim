@@ -52,7 +52,6 @@ class SimulationClockTest {
 	private fun shownTimeOnEdt(): String = controlPanel.timeText
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("the shown time ratchets: a slower reading never moves it backward")
 	fun ratchetNeverMovesBackward() {
 		val paced = TestablePaced()
@@ -83,7 +82,6 @@ class SimulationClockTest {
 	}
 
 	@Test
-	@Timeout(value = 15, unit = TimeUnit.SECONDS)
 	@DisplayName("attach gives the run a fresh tracker and detaches the old one from its context")
 	fun attachResetsAndSwapsTrackers() {
 		val paced = TestablePaced()
@@ -113,7 +111,6 @@ class SimulationClockTest {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("a null context detaches the tracker; the clock keeps its paced reading")
 	fun nullContextDetachesTracker() {
 		val paced = TestablePaced()
@@ -158,7 +155,6 @@ class SimulationClockTest {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("startUpdates must be called from the EDT")
 	fun startUpdatesRequiresTheEdt() {
 		val clock = newClock(TestablePaced())

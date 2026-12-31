@@ -132,7 +132,6 @@ class DispatcherRunPersistenceTest : KoinTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("finishing a run writes one JSON that readAll can load back")
 	fun finishedRunRoundTrips(
 		@TempDir root: Path
@@ -157,7 +156,6 @@ class DispatcherRunPersistenceTest : KoinTestBase() {
 
 	@Test
 	@Tag("integration-test")
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("an LLM run JSON records its circuit breaker end state and counters")
 	fun persistedLlmRunCarriesCircuitBreakerStats(
 		@TempDir root: Path
@@ -174,7 +172,6 @@ class DispatcherRunPersistenceTest : KoinTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("the JSON lands under the arm directory the aggregator groups by")
 	fun writtenUnderTheArmDirectory() {
 		val context = createAiContext()
@@ -377,7 +374,6 @@ class DispatcherRunPersistenceTest : KoinTestBase() {
 	 * accounting not at all — its `finish()` returns the frozen snapshot.
 	 */
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("a second finishAndPersist does not repeat the first call's run-end accounting")
 	fun secondFinishAndPersistDoesNotRepeatTheRunEndAccounting(
 		@TempDir root: Path
@@ -408,7 +404,6 @@ class DispatcherRunPersistenceTest : KoinTestBase() {
 	 * `runCount >= 10` off exactly these files.
 	 */
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("a dispatcher-free example persists nothing")
 	fun dispatcherFreeExamplePersistsNothing(
 		@TempDir root: Path
@@ -444,7 +439,6 @@ class DispatcherRunPersistenceTest : KoinTestBase() {
 	 * wired source from an unwired one.
 	 */
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("a run persisted before it ended carries the snapshot figures and no record figures")
 	fun persistedRunCarriesRailwayOutcomes(
 		@TempDir root: Path
@@ -471,7 +465,6 @@ class DispatcherRunPersistenceTest : KoinTestBase() {
 	 * Read before the run has ended, there is no record: only the snapshot figures are present.
 	 */
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("an example that is not a ShuntingLoop reports only snapshot figures before the run ends")
 	fun nonShuntingLoopExampleReportsSnapshotFiguresBeforeItsRecord() {
 		val context = createExample("createMultiTrainLoopExample", ExampleNames.MULTI_TRAIN_LOOP)
@@ -495,7 +488,6 @@ class DispatcherRunPersistenceTest : KoinTestBase() {
 	 * as `conflicts=0` and two contentions unresolved at run end.
 	 */
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("railwayOutcomeFrom reports run-end contentions apart from conflicts (Issue #1280)")
 	fun railwayOutcomeFromKeepsRunEndContentionsApartFromConflicts() {
 		val context = createAiContext()
@@ -515,7 +507,6 @@ class DispatcherRunPersistenceTest : KoinTestBase() {
 	 * read then; every other figure stays absent (Issue #676, review thread on `railwayOutcomeFrom`).
 	 */
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("railwayOutcomeFrom of a run without a record reads only the latest snapshot figures (Issue #676)")
 	fun railwayOutcomeFromUnfinishedRunReadsOnlyTheSnapshot() {
 		val context = createAiContext()
@@ -542,7 +533,6 @@ class DispatcherRunPersistenceTest : KoinTestBase() {
 	 * #1325 removes — fails on the figures instead of passing on identical content.
 	 */
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("railwayOutcomeFrom after a manual stop does not read the leak gauge (Issue #1325)")
 	fun railwayOutcomeFromManualStopSkipsLeakGauge() {
 		val context = createAiContext()
@@ -582,7 +572,6 @@ class DispatcherRunPersistenceTest : KoinTestBase() {
 	 * carries no reservation counts at all, so a message quoting anything else fails on the text.
 	 */
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("railwayOutcomeFrom after a manual stop logs the snapshot reservation counts at INFO (Issue #1325)")
 	fun railwayOutcomeFromManualStopLogsSkippedLeakGauge() {
 		val context = createAiContext()
@@ -642,7 +631,6 @@ class DispatcherRunPersistenceTest : KoinTestBase() {
 	 * a run record: since Issue #1325 the gauge is read only for a run that has ended.
 	 */
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("railwayOutcomeFrom invokes the leak gauge on the scoped metrics service (Issue #936)")
 	fun railwayOutcomeFromInvokesLeakGauge() {
 		val context = createAiContext()

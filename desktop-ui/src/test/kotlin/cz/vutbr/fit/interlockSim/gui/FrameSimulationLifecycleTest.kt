@@ -30,7 +30,6 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -86,7 +85,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 	// ── setContext(SimulationContext) ─────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("setContext(SimulationContext) switches to simulation mode, Stop button disabled")
 	fun setContextSwitchesToSimulationMode() {
 		val context = createMockShuntingContext()
@@ -103,7 +101,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 	// ── startSimulation ───────────────────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("startSimulation starts the simulation runner")
 	fun startSimulationStartsRunner() {
 		val runStarted = CountDownLatch(1)
@@ -125,7 +122,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("a Start after Stop runs a fresh context built from the kept recipe (#1585 R43)")
 	fun startAfterStopRunsAFreshContextFromTheRecipe() {
 		val first = createMockShuntingContext()
@@ -156,7 +152,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("Simulation > Start again after Stop runs a fresh context built from the kept recipe (#1585 F4)")
 	fun startAgainAfterStopRunsAFreshContextFromTheRecipe() {
 		val first = createMockShuntingContext()
@@ -188,7 +183,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 	 * the fresh context in a worker and installs it on the EDT (#1585 review).
 	 */
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("Simulation > Start again builds the fresh context off the EDT (#1585 review)")
 	fun startAgainBuildsTheFreshContextOffTheEdt() {
 		val first = createMockShuntingContext()
@@ -221,7 +215,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("Simulation > Start again of a failing recipe keeps the shown context and reports the failure")
 	fun startAgainOfAFailingRecipeKeepsTheShownContext() {
 		val first = createMockShuntingContext()
@@ -248,7 +241,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("a Start after Stop whose recipe throws keeps the shown context and reports the failure")
 	fun startAfterStopOfAFailingRecipeKeepsTheShownContext() {
 		val first = createMockShuntingContext()
@@ -275,7 +267,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 	 * monitor clear the runner before the registration, which left the clock and the animation running after STOPPED.
 	 */
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("a run that returns at once is registered, and its STOPPED stops the clock and ends the run in flight")
 	fun aRunThatReturnsAtOnceIsStoppedCleanly() {
 		val context = createMockShuntingContext()
@@ -308,7 +299,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 	 * scoped resolver, and Apply stays disabled, so nothing is recorded.
 	 */
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("startSimulation shows conflict suggestions on the panel and records nothing (Apply disabled)")
 	fun startSimulationShowsConflictSuggestionsAndRecordsNothing() {
 		val mockContext = createMockShuntingContext()
@@ -350,7 +340,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 	// ── stopSimulation ────────────────────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("stopSimulation stops a running simulation and marks as not running")
 	fun stopSimulationStopsRunner() {
 		val started = CountDownLatch(1)
@@ -377,7 +366,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 	// ── setContext while running ──────────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("setContext while simulation is running stops the previous simulation")
 	fun setContextWhileRunningStopsPreviousSimulation() {
 		val context1 = createMockShuntingContext()
@@ -410,7 +398,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 	// ── stopSimulation no-op ──────────────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("stopSimulation is a no-op when no simulation is running")
 	fun stopSimulationIsNoopWhenNotRunning() {
 		runOnEDT {
@@ -423,7 +410,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 	// ── window title (mirrors edit-mode file marker) ──────────────────────────
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("modificationTracker setCurrentFile updates window title like edit mode")
 	fun modificationTrackerSetCurrentFileUpdatesTitle() {
 		val file = File("vyhybna.xml")

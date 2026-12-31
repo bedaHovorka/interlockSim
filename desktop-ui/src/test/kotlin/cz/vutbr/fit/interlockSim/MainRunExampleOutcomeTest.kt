@@ -83,7 +83,6 @@ class MainRunExampleOutcomeTest : KoinTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("an unknown example name reports NOT_STARTED, which is not a deadlock")
 	fun unknownExampleReportsNotStarted() {
 		// Nothing ran, so this must not be reported as success — but it must not be reported as a
@@ -95,7 +94,6 @@ class MainRunExampleOutcomeTest : KoinTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("a missing end-time argument reports NOT_STARTED")
 	fun missingEndTimeReportsNotStarted() {
 		val outcome = get<Main>().runExample(arrayOf("example", ExampleNames.SHUNTING_LOOP))

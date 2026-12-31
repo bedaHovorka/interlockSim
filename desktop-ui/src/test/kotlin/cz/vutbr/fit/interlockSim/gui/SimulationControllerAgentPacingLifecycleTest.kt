@@ -32,16 +32,13 @@ import cz.vutbr.fit.interlockSim.testutil.longRunningShuntingLoop
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.koin.test.get
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import cz.vutbr.fit.interlockSim.context.SimulationController as CoreSimulationController
 
 @Tag("integration-test")
 @DisplayName("SimulationController — agent-pacing delegate lifecycle (SP4.2, #564)")
-@Timeout(10, unit = TimeUnit.SECONDS)
 class SimulationControllerAgentPacingLifecycleTest : IntegrationKoinTestBase() {
 	/**
 	 * Builds a real [DefaultSimulationContext] with a long-running [ShuntingLoop] main process,

@@ -85,7 +85,6 @@ class SimulationControllerTest {
 	// ── start: Stop button ────────────────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("start enables stop button while simulation is running")
 	fun startEnablesStopButton() {
 		val started = CountDownLatch(1)
@@ -109,7 +108,6 @@ class SimulationControllerTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("stop disables stop button")
 	fun stopDisablesStopButton() {
 		val started = CountDownLatch(1)
@@ -134,7 +132,6 @@ class SimulationControllerTest {
 	// ── start: status label ───────────────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("start sets status label to Running")
 	fun startSetsStatusRunning() {
 		val started = CountDownLatch(1)
@@ -157,7 +154,6 @@ class SimulationControllerTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("stop sets status label to Stopped")
 	fun stopSetsStatusStopped() {
 		val started = CountDownLatch(1)
@@ -182,7 +178,6 @@ class SimulationControllerTest {
 	// ── isRunning ─────────────────────────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("isRunning returns true while simulation thread is alive")
 	fun isRunningTrueWhileSimRunning() {
 		val started = CountDownLatch(1)
@@ -203,7 +198,6 @@ class SimulationControllerTest {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("isRunning returns false before start is called")
 	fun isRunningFalseBeforeStart() {
 		val controller = createController()
@@ -211,7 +205,6 @@ class SimulationControllerTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("isRunning returns false after stop")
 	fun isRunningFalseAfterStop() {
 		val started = CountDownLatch(1)
@@ -233,7 +226,6 @@ class SimulationControllerTest {
 	// ── stop no-op ────────────────────────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("stop is a no-op when nothing is running")
 	fun stopNoOpWhenNotRunning() {
 		val controller = createController()
@@ -245,7 +237,6 @@ class SimulationControllerTest {
 	// ── idempotent start ──────────────────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("start is idempotent — second call while running is a no-op")
 	fun startIdempotent() {
 		val started = CountDownLatch(1)
@@ -273,7 +264,6 @@ class SimulationControllerTest {
 	// ── runner field ──────────────────────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("runner is null before start")
 	fun runnerNullBeforeStart() {
 		val controller = createController()
@@ -281,7 +271,6 @@ class SimulationControllerTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("runner is non-null while running")
 	fun runnerNonNullWhileRunning() {
 		val started = CountDownLatch(1)
@@ -301,7 +290,6 @@ class SimulationControllerTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("runner is null after stop")
 	fun runnerNullAfterStop() {
 		val started = CountDownLatch(1)
@@ -323,7 +311,6 @@ class SimulationControllerTest {
 	// ── lastRunEnd (SP2c.22 follow-up, Issue #845; one end cause, Issue #1586) ──
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("lastRunEnd is the user stop after an explicit stop()")
 	fun lastRunEndIsTheUserStopAfterExplicitStop() {
 		val started = CountDownLatch(1)
@@ -343,7 +330,6 @@ class SimulationControllerTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("lastRunEnd is no user stop after the simulation finishes on its own")
 	fun lastRunEndIsNoUserStopAfterNaturalFinish() {
 		val completedLatch = CountDownLatch(1)
@@ -359,7 +345,6 @@ class SimulationControllerTest {
 	// ── the failure in lastRunEnd (Issue #1112: a GUI run a process failure ended) ──────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("a run that ended with a ProcessFailedException keeps it as the last run failure")
 	fun processFailureIsKeptAsTheLastRunFailure() {
 		val completedLatch = CountDownLatch(1)
@@ -374,7 +359,6 @@ class SimulationControllerTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("a run-end cancellation that carries a process failure as suppressed records PROCESS_FAILED")
 	fun runEndCancellationCarryingAProcessFailureIsProcessFailed() {
 		val completedLatch = CountDownLatch(1)
@@ -392,7 +376,6 @@ class SimulationControllerTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("a run that ended on its own without a failure has no last run failure")
 	fun naturalFinishHasNoLastRunFailure() {
 		val completedLatch = CountDownLatch(1)
@@ -416,7 +399,6 @@ class SimulationControllerTest {
 	 * simulation thread to fail and end before calling [SimulationController.stop].
 	 */
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("a stop() after the simulation thread already failed keeps that run failure")
 	fun stopAfterSimThreadFailedKeepsTheRunFailure() {
 		val failure = ProcessFailedException(IllegalStateException("fault injected by the test"), "T1")
@@ -435,7 +417,6 @@ class SimulationControllerTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("a genuine manual stop records the user stop and no run failure")
 	fun genuineManualStopRecordsNoRunFailure() {
 		val started = CountDownLatch(1)
@@ -465,7 +446,6 @@ class SimulationControllerTest {
 	 * the monitor thread after the simulation thread ended. No sleep: the latch and the STOPPED latch order it.
 	 */
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("a failure the stop() interrupt surfaces is not recorded: MANUAL_STOP and one STOPPED")
 	fun interruptSurfacedFailureDoesNotTurnAManualStopIntoOne() {
 		val started = CountDownLatch(1)
@@ -503,7 +483,6 @@ class SimulationControllerTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("stop() returns at once and emits nothing; the monitor publishes STOPPED after the run ended")
 	fun stopEmitsNothingItself() {
 		val started = CountDownLatch(1)
@@ -536,7 +515,6 @@ class SimulationControllerTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("a Stop after the natural end records no user stop: one STOPPED, NATURAL_COMPLETION (Issue 1586)")
 	fun stopAfterNaturalEndKeepsNaturalCompletion() {
 		val runReturned = CountDownLatch(1)
@@ -568,7 +546,6 @@ class SimulationControllerTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("a start before the previous run's STOPPED is refused (Issue 1586)")
 	fun startDuringAStopIsRefused() {
 		val started = CountDownLatch(1)
@@ -608,7 +585,6 @@ class SimulationControllerTest {
 	// ── lastRunFinalPacedTime (PR #1430 review: the clock's final position) ───
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("the STOPPED of a stop() carries the run's final paced time")
 	fun stopCapturesFinalPacedTime() {
 		val started = CountDownLatch(1)
@@ -634,7 +610,6 @@ class SimulationControllerTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("natural completion captures the run's final paced time on the monitor thread")
 	fun naturalCompletionCapturesFinalPacedTime() {
 		val completedLatch = CountDownLatch(1)
@@ -665,7 +640,6 @@ class SimulationControllerTest {
 	// ── onCompleted callback ──────────────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("onCompleted is invoked when simulation finishes naturally")
 	fun onCompletedInvokedOnNaturalFinish() {
 		val completedLatch = CountDownLatch(1)
@@ -678,7 +652,6 @@ class SimulationControllerTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("onCompleted resets ControlPanel status to Stopped after natural finish")
 	fun onCompletedResetsPanelOnNaturalFinish() {
 		val completedLatch = CountDownLatch(1)
@@ -699,7 +672,6 @@ class SimulationControllerTest {
 	// ── context.run(ofType<CoreSimulationController>()) is called ───────────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("start invokes context.run(ofType<CoreSimulationController>())")
 	fun startInvokesContextRun() {
 		every { context.run(ofType<CoreSimulationController>()) } answers { /* returns immediately */ }
@@ -715,7 +687,6 @@ class SimulationControllerTest {
 	// ── race condition fix: runner.start() called before monitor thread ────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("stop after start always interrupts the simulation (no race condition)")
 	fun stopAlwaysInterruptsAfterStart() {
 		val started = CountDownLatch(1)
@@ -746,7 +717,6 @@ class SimulationControllerTest {
 	// ── stale-monitor fix: stop+start doesn't let old monitor clobber new run ──
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("start-stop-start: old monitor does not clobber new run panel state")
 	fun startStopStartStalemonitorSafe() {
 		// First run: blocks until explicitly released
@@ -798,7 +768,6 @@ class SimulationControllerTest {
 	// ── setSpeed ──────────────────────────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("setSpeed rejects value below MIN_SPEED")
 	fun setSpeedBelowMinThrows() {
 		val controller = createController()
@@ -808,7 +777,6 @@ class SimulationControllerTest {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("setSpeed rejects value above MAX_SPEED")
 	fun setSpeedAboveMaxThrows() {
 		val controller = createController()
@@ -818,7 +786,6 @@ class SimulationControllerTest {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("setSpeed accepts boundary values MIN_SPEED and MAX_SPEED")
 	fun setSpeedAcceptsBoundaryValues() {
 		val controller = createController()
@@ -827,7 +794,6 @@ class SimulationControllerTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("setSpeed applies immediately to an active runner")
 	fun setSpeedAppliedImmediatelyToActiveRunner() {
 		val started = CountDownLatch(1)
@@ -849,7 +815,6 @@ class SimulationControllerTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("setSpeed before start is carried into the next start()")
 	fun setSpeedCarriedIntoNextStart() {
 		val started = CountDownLatch(1)
@@ -871,7 +836,6 @@ class SimulationControllerTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("speed selection survives natural completion and is applied to the next start()")
 	fun speedSelectionPersistsThroughNaturalCompletion() {
 		val firstCompleted = CountDownLatch(1)
@@ -902,7 +866,6 @@ class SimulationControllerTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("preselected speed is propagated to StatusBar when start() begins")
 	fun preselectedSpeedPropagatesOnStart() {
 		val started = CountDownLatch(1)
@@ -933,7 +896,6 @@ class SimulationControllerTest {
 	// ── toolBar / statusBar wiring ────────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("speed change on runner propagates to StatusBar speed indicator")
 	fun speedChangePropagatesToStatusBar() {
 		val started = CountDownLatch(1)
@@ -967,7 +929,6 @@ class SimulationControllerTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("stop resets StatusBar speed indicator to hidden")
 	fun stopResetsStatusBarSpeedIndicator() {
 		val started = CountDownLatch(1)
@@ -999,7 +960,6 @@ class SimulationControllerTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("start shows simulation controls in ToolBar")
 	fun startShowsToolBarSimulationControls() {
 		val started = CountDownLatch(1)

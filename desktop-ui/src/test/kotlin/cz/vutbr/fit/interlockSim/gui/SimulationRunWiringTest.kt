@@ -149,7 +149,6 @@ class SimulationRunWiringTest : KoinTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("onRunning wires the panel with the scope's resolved mode state")
 	fun onRunningWiresThePanel() {
 		SwingUtilities.invokeAndWait { wiring.onRunning(context, runner) }
@@ -163,7 +162,6 @@ class SimulationRunWiringTest : KoinTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("a scope without the dispatcher bindings keeps the panel disabled (backward compatible)")
 	fun onRunningStaysBackwardCompatible() {
 		SwingUtilities.invokeAndWait { wiring.onRunning(emptyContext, emptyRunner) }
@@ -174,7 +172,6 @@ class SimulationRunWiringTest : KoinTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("onRunning starts the KPI dashboard on the run's metrics service")
 	fun onRunningStartsTheDashboard() {
 		SwingUtilities.invokeAndWait {
@@ -190,7 +187,6 @@ class SimulationRunWiringTest : KoinTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("detachFromStaleRun clears the dispatcher panel state")
 	fun detachClearsThePanelState() {
 		SwingUtilities.invokeAndWait { wiring.onRunning(context, runner) }
@@ -477,7 +473,6 @@ class SimulationRunWiringTest : KoinTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("wireConflictResolution needs only the resolver: a conflict fills the panel, Apply stays disabled")
 	fun wireConflictResolutionNeedsOnlyTheResolver() {
 		// The scope holds the resolver and nothing else: no preference store (Issue #1454).

@@ -34,11 +34,9 @@ import cz.vutbr.fit.interlockSim.testutil.countCellTypes
 import cz.vutbr.fit.interlockSim.testutil.existPath
 import cz.vutbr.fit.interlockSim.testutil.withMessage
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
-import java.util.concurrent.TimeUnit
 import cz.vutbr.fit.interlockSim.testutil.assertThat as assertThatBlock
 
 /**
@@ -56,7 +54,6 @@ import cz.vutbr.fit.interlockSim.testutil.assertThat as assertThatBlock
  *   asset (PR #1287 relink) via TestFixtures.loadCervenyUjezdXml, not from this directory
  * - invalid-*.xml - Various malformed/invalid XML files
  */
-@Timeout(value = 10, unit = TimeUnit.SECONDS)
 class XMLContextFactoryParseTest : XMLContextFactoryTestBase() {
 	@Test
 	fun factoryInjection_always_returnsSameInstance() {

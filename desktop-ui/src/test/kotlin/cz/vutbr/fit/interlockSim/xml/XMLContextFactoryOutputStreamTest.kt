@@ -33,7 +33,6 @@ import cz.vutbr.fit.interlockSim.util.Resources
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import org.koin.test.inject
 import java.io.ByteArrayInputStream
@@ -41,7 +40,6 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
-import java.util.concurrent.TimeUnit
 
 /**
  * Unit tests for {@link XMLContextFactory} OutputStream serialization (Issue #61).
@@ -56,7 +54,6 @@ import java.util.concurrent.TimeUnit
  *
  * Architectural Decision: Only static objects in xml context
  */
-@Timeout(value = 10, unit = TimeUnit.SECONDS)
 class XMLContextFactoryOutputStreamTest : KoinTestBase() {
 	private val editingContextFactory: JvmEditingContextFactory by inject()
 

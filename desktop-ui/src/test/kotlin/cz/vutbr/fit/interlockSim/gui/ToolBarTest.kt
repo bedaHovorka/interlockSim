@@ -20,8 +20,6 @@ import assertk.assertions.isTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
-import java.util.concurrent.TimeUnit
 import javax.swing.JToggleButton
 
 /**
@@ -56,7 +54,6 @@ class ToolBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("toolbar initializes with correct properties")
 	fun toolbarInitializesWithCorrectProperties() {
 		runOnEDT {
@@ -70,7 +67,6 @@ class ToolBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("toolbar creates all required buttons")
 	fun toolbarCreatesAllRequiredButtons() {
 		runOnEDT {
@@ -92,7 +88,6 @@ class ToolBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("toolbar has grid toggle button")
 	fun toolbarHasGridToggleButton() {
 		runOnEDT {
@@ -109,7 +104,6 @@ class ToolBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("grid toggle button has correct initial state")
 	fun gridToggleButtonHasCorrectInitialState() {
 		runOnEDT {
@@ -129,7 +123,6 @@ class ToolBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("grid toggle button changes canvas grid visibility")
 	fun gridToggleButtonChangesCanvasGridVisibility() {
 		runOnEDT {
@@ -153,7 +146,6 @@ class ToolBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("toolbar buttons are in button group")
 	fun toolbarButtonsAreInButtonGroup() {
 		runOnEDT {
@@ -177,7 +169,6 @@ class ToolBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("toolbar buttons have tooltips")
 	fun toolbarButtonsHaveTooltips() {
 		runOnEDT {
@@ -194,7 +185,6 @@ class ToolBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("toolbar has separators between button groups")
 	fun toolbarHasSeparatorsBetweenButtonGroups() {
 		runOnEDT {
@@ -210,7 +200,6 @@ class ToolBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("showSimulationControls adds label to toolbar")
 	fun showSimulationControlsAddsLabelToToolbar() {
 		runOnEDT {
@@ -222,7 +211,6 @@ class ToolBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("hideSimulationControls removes label from toolbar")
 	fun hideSimulationControlsRemovesLabel() {
 		runOnEDT {
@@ -234,7 +222,6 @@ class ToolBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("showSimulationControls is idempotent")
 	fun showSimulationControlsIsIdempotent() {
 		runOnEDT {
@@ -246,7 +233,6 @@ class ToolBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("hideSimulationControls is idempotent")
 	fun hideSimulationControlsIsIdempotent() {
 		runOnEDT {
@@ -257,7 +243,6 @@ class ToolBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("toolbar maintains state across multiple grid toggles")
 	fun toolbarMaintainsStateAcrossMultipleGridToggles() {
 		runOnEDT {

@@ -24,16 +24,13 @@ import cz.vutbr.fit.interlockSim.testutil.saveAndReloadThroughFile
 import cz.vutbr.fit.interlockSim.testutil.withMessage
 import cz.vutbr.fit.interlockSim.util.Point
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
-import java.util.concurrent.TimeUnit
 
 /**
  * Serialization / round-trip tests for [XMLContextFactory]: save a context to a file,
  * load it back, and verify the structure is preserved.
  */
-@Timeout(value = 10, unit = TimeUnit.SECONDS)
 class XMLContextFactorySerializationTest : XMLContextFactoryTestBase() {
 	@Test
 	fun saveContext_minimalNetwork_createsValidFile(

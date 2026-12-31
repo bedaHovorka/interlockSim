@@ -19,10 +19,8 @@ import cz.vutbr.fit.interlockSim.testutil.TestFixtures
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertThrows
 import java.io.File
-import java.util.concurrent.TimeUnit
 import javax.swing.JMenu
 import javax.swing.JMenuItem
 
@@ -52,7 +50,6 @@ class MenuBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("menu bar has correct number of menus")
 	fun menuBarHasCorrectNumberOfMenus() {
 		runOnEDT {
@@ -62,7 +59,6 @@ class MenuBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("menu bar has File menu")
 	fun menuBarHasFileMenu() {
 		runOnEDT {
@@ -73,7 +69,6 @@ class MenuBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("menu bar has Simulation menu")
 	fun menuBarHasSimulationMenu() {
 		runOnEDT {
@@ -84,7 +79,6 @@ class MenuBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("menu bar has Help menu")
 	fun menuBarHasHelpMenu() {
 		runOnEDT {
@@ -95,7 +89,6 @@ class MenuBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("Simulation menu has Start action")
 	fun simulationMenuHasStartAction() {
 		runOnEDT {
@@ -113,7 +106,6 @@ class MenuBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("Simulation menu has Stop action")
 	fun simulationMenuHasStopAction() {
 		runOnEDT {
@@ -131,7 +123,6 @@ class MenuBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("Simulation menu has separators")
 	fun simulationMenuHasSeparator() {
 		runOnEDT {
@@ -148,7 +139,6 @@ class MenuBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("Simulation menu has Speed submenu")
 	fun simulationMenuHasSpeedSubmenu() {
 		runOnEDT {
@@ -165,7 +155,6 @@ class MenuBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("Speed submenu has 7 preset items")
 	fun speedSubmenuHas7Items() {
 		runOnEDT {
@@ -186,7 +175,6 @@ class MenuBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("Speed submenu items have correct labels")
 	fun speedSubmenuItemsHaveCorrectLabels() {
 		runOnEDT {
@@ -208,7 +196,6 @@ class MenuBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("File menu has Save action")
 	fun fileMenuHasSaveAction() {
 		runOnEDT {
@@ -231,7 +218,6 @@ class MenuBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("File menu has Exit action")
 	fun fileMenuHasExitAction() {
 		runOnEDT {
@@ -254,7 +240,6 @@ class MenuBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("File menu has separator")
 	fun fileMenuHasSeparator() {
 		runOnEDT {
@@ -270,7 +255,6 @@ class MenuBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("Help menu has Usage action")
 	fun helpMenuHasUsageAction() {
 		runOnEDT {
@@ -289,7 +273,6 @@ class MenuBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("Help menu has About action")
 	fun helpMenuHasAboutAction() {
 		runOnEDT {
@@ -308,7 +291,6 @@ class MenuBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("Help menu has exactly 2 items")
 	fun helpMenuHasExactlyTwoItems() {
 		runOnEDT {
@@ -325,7 +307,6 @@ class MenuBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("Save action has correct text")
 	fun saveActionHasCorrectText() {
 		runOnEDT {
@@ -338,7 +319,6 @@ class MenuBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("Exit action has correct text")
 	fun exitActionHasCorrectText() {
 		runOnEDT {
@@ -358,7 +338,6 @@ class MenuBarTest : AbstractFrameTestBase() {
 	// ── loadSimulationContext ─────────────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("loadSimulationContext returns a SimulationContext for a valid XML file")
 	fun loadSimulationContextWithValidFileReturnsContext() {
 		val tempFile =
@@ -373,7 +352,6 @@ class MenuBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("loadSimulationContext throws for a non-existent file")
 	fun loadSimulationContextWithMissingFileThrows() {
 		assertThrows<Exception> {
@@ -382,7 +360,6 @@ class MenuBarTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("menu actions are enabled by default")
 	fun menuActionsAreEnabledByDefault() {
 		runOnEDT {

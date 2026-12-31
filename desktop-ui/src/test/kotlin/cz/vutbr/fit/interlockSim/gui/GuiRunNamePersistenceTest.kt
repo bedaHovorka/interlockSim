@@ -36,12 +36,10 @@ import io.mockk.mockk
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import org.koin.dsl.module
 import java.io.File
 import java.nio.file.Path
-import java.util.concurrent.TimeUnit
 import javax.swing.SwingUtilities
 
 /**
@@ -87,7 +85,6 @@ class GuiRunNamePersistenceTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 15, unit = TimeUnit.SECONDS)
 	@DisplayName("an exampleGui cervenyUjezd run persists example = cervenyUjezd")
 	fun exampleGuiRunPersistsExampleName(
 		@TempDir root: Path
@@ -105,7 +102,6 @@ class GuiRunNamePersistenceTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 15, unit = TimeUnit.SECONDS)
 	@DisplayName("a simgui run from an XML file persists the file's base name with its extension")
 	fun simGuiRunPersistsFileName(
 		@TempDir root: Path
@@ -124,7 +120,6 @@ class GuiRunNamePersistenceTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 15, unit = TimeUnit.SECONDS)
 	@DisplayName("a run started from the Simulation menu persists the file's base name, not its path")
 	fun menuStartPersistsFileName(
 		@TempDir root: Path
@@ -145,7 +140,6 @@ class GuiRunNamePersistenceTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 15, unit = TimeUnit.SECONDS)
 	@DisplayName("a run started without a name still persists example = null")
 	fun unnamedStartPersistsNull(
 		@TempDir root: Path

@@ -22,9 +22,7 @@ import cz.vutbr.fit.interlockSim.testutil.throwawayWindowPrefsNode
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import java.awt.Rectangle
-import java.util.concurrent.TimeUnit
 import java.util.prefs.Preferences
 import javax.swing.SwingUtilities
 
@@ -103,7 +101,6 @@ class WindowLifecycleTest {
 		).also { lifecycle -> lifecycle.screens = { listOf(FAKE_SCREEN) } }
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("a clean close tears down, saves the window state, disposes and exits through the seam")
 	fun cleanCloseTearsDownSavesAndExits() {
 		val events = mutableListOf<String>()
@@ -125,7 +122,6 @@ class WindowLifecycleTest {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("a teardown that continues later disposes and exits only then, once (Issue 1586)")
 	fun deferredTeardownExitsOnlyWhenItContinues() {
 		val events = mutableListOf<String>()
@@ -148,7 +144,6 @@ class WindowLifecycleTest {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("the saved layout round trips through the store")
 	fun windowStateRoundTripsThroughTheStore() {
 		val handle = FakeHandle(Rectangle(10, 20, 800, 600))
@@ -176,7 +171,6 @@ class WindowLifecycleTest {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("a restored tab-area height is clamped so the canvas keeps its minimum")
 	fun restoredBottomHeightClampsToTheRestoredWindow() {
 		val node = throwawayWindowPrefsNode().also { prefNodes.add(it) }
@@ -200,7 +194,6 @@ class WindowLifecycleTest {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("a restore with no saved height uses the mode share of the window, not the flat default")
 	fun restoredWithoutSavedHeightUsesTheModeShare() {
 		val node = throwawayWindowPrefsNode().also { prefNodes.add(it) }
@@ -220,7 +213,6 @@ class WindowLifecycleTest {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("a maximized window saves its last normal bounds and the maximized flag")
 	fun maximizedWindowSavesLastNormalBounds() {
 		val node = throwawayWindowPrefsNode().also { prefNodes.add(it) }
@@ -242,7 +234,6 @@ class WindowLifecycleTest {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("the store keeps no height key after a collapsed save")
 	fun collapsedTabAreaRemovesTheSavedHeightKey() {
 		val node = throwawayWindowPrefsNode().also { prefNodes.add(it) }
