@@ -43,6 +43,20 @@ pathlib.Path.write_text = write_text
 sys.argv = sys.argv[1:]
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
+# The writes named in FAILING_WRITES (counted from 1) stop in the middle, as on a full disk.
+FAILING_WRITE = r"""
+import itertools, os, pathlib, runpy, sys
+real, count = pathlib.Path.write_bytes, itertools.count(1)
+failing = os.environ["FAILING_WRITES"].split(",")
+def write_bytes(self, data):
+    if str(next(count)) in failing:
+        real(self, data[:5])
+        raise OSError(28, "No space left on device")
+    return real(self, data)
+pathlib.Path.write_bytes = write_bytes
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
 
 
 def timeout(number, unit="SECONDS"):
@@ -388,6 +402,221 @@ class RebaselineTest(unittest.TestCase):
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertEqual(self.expected_after_apply(before), path.read_bytes())
 
+    # a value that is no literal
+
+    def test_constant_value_is_never_rewritten_and_keeps_its_samples(self):
+        values = {
+            "plain": "value = GUARD_SECONDS", "positional": "GUARD_SECONDS", "product": "value = Other.GUARD * 2",
+            "sum": "value = CHILD_SECONDS + 30", "quotient": "value = CHILD_SECONDS / 2",
+        }
+        functions = [
+            function(name, "@Test", f"@Timeout({value}, unit = TimeUnit.SECONDS)") for name, value in values.items()
+        ]
+        path = self.source("ConstantTest.kt", kclass(
+            "ConstantTest", *functions, function("quick", "@Test"), annotations=[timeout(600)]
+        ))
+        for name in values:
+            self.case("pkg.ConstantTest", f"{name}()", 100)
+        self.case("pkg.ConstantTest", "quick()", 1)
+        before = path.read_text(encoding="utf-8")
+        rows = self.rows("--apply")
+        for name in values:
+            self.assert_rows(rows, {f"ConstantTest#{name}": ("constant", "4", "", "")}, "action", "samples", "current_s", "new_s")
+        self.assert_rows(rows, {"ConstantTest": ("1.000", "10")}, "p95_s", "new_s")
+        self.assertEqual(before.replace(timeout(600), timeout(10)), path.read_text(encoding="utf-8"))
+
+    def test_summary_counts_constant_values(self):
+        self.source("ConstantTest.kt", kclass(
+            "ConstantTest", function("one", "@Test", "@Timeout(GUARD, unit = TimeUnit.SECONDS)")
+        ))
+        result = self.run_script()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("'constant': 1", result.stdout)
+        self.assertIn("constant x1", result.stdout)
+
+    # annotation layouts
+
+    def test_apply_rewrites_an_annotation_over_several_lines(self):
+        for newline in ("\n", "\r\n"):
+            with self.subTest(newline=newline):
+                value = "@Timeout(\n\tvalue = 10,\n\tunit = TimeUnit.MINUTES,\n)"
+                path = self.source("LinesTest.kt", kclass(
+                    "LinesTest", function("one", "@Test", value), function("two", "@Test", timeout(60))
+                ))
+                path.write_bytes(path.read_bytes().replace(b"\n", newline.encode()))
+                before = path.read_bytes()
+                self.cases.pop(("core", "pkg.LinesTest"), None)
+                self.case("pkg.LinesTest", "one()", 10)
+                self.case("pkg.LinesTest", "two()", 1)
+                result = self.run_script("--apply")
+                self.assertEqual(0, result.returncode, result.stderr)
+                expected = before.replace(b"value = 10,", b"value = 30,").replace(b"MINUTES", b"SECONDS")
+                self.assertEqual(expected.replace(b"(60,", b"(10,"), path.read_bytes())
+
+    def test_apply_reports_a_rewrite_that_it_cannot_place(self):
+        # The first "@Timeout" of this line stands in a string.
+        value = f'@DisplayName("no @Timeout here") {timeout(60)}'
+        odd = self.source("OddTest.kt", kclass("OddTest", function("odd", "@Test", value)))
+        fine = self.source("ZFineTest.kt", kclass("ZFineTest", function("fine", "@Test", timeout(60))))
+        self.case("pkg.OddTest", "no @Timeout here", 1)
+        self.case("pkg.ZFineTest", "fine()", 1)
+        before = odd.read_bytes()
+        result = self.run_script("--apply")
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn("OddTest.kt:", result.stderr)
+        self.assertIn("applied 1 rewrites in 1 files", result.stdout)
+        self.assertEqual(before, odd.read_bytes())
+        self.assertIn(timeout(10), fine.read_text(encoding="utf-8"))
+
+    def test_annotation_on_the_line_of_its_declaration(self):
+        value = timeout(60)
+        self.source("InlineTest.kt", kclass(
+            "InlineTest",
+            f"@Test {value} fun single() = check(true)\n",
+            f"@Test {value} fun braces() {{\n\tcheck(true)\n}}\n",
+            f'@Test @DisplayName("a (name") {value} /* why */ fun `two words`() = Unit\n',
+            function("after", "@Test"),
+            f"@Nested {timeout(30)} inner class Inner {{\n\t@Test fun deep() = Unit\n}}\n",
+        ))
+        for name in ("single()", "braces()", "a (name", "after()"):
+            self.case("pkg.InlineTest", name, 1)
+        self.case("pkg.InlineTest$Inner", "deep()", 1)
+        rows = self.rows()
+        self.assert_rows(rows, {
+            "InlineTest#single": ("60", "4"),
+            "InlineTest#braces": ("60", "4"),
+            "InlineTest#two words": ("60", "4"),
+            "InlineTest$Inner": ("30", "4"),
+        }, "current_s", "samples")
+        self.assertNotIn("InlineTest#after", rows)
+
+    def test_a_declaration_behind_a_raw_string_annotation_hides_nothing(self):
+        source = '@CsvSource(textBlock = """\n\ta\n\t""") fun table(x: String) = Unit\n'
+        self.source("TextTest.kt", kclass(
+            "TextTest", "@ParameterizedTest\n" + source, function("next", "@Test", timeout(60))
+        ))
+        self.case("pkg.TextTest", "next()", 1)
+        self.assert_rows(self.rows(), {"TextTest#next": ("60", "4")}, "current_s", "samples")
+
+    def test_a_comment_behind_an_annotation_keeps_it_for_the_next_line(self):
+        self.source("NoteTest.kt", kclass(
+            "NoteTest", function("noted", "@Test", f"{timeout(60)} // hang guard", "@Tag(\"a\") /* b */")
+        ))
+        self.case("pkg.NoteTest", "noted()", 1)
+        self.assert_rows(self.rows(), {"NoteTest#noted": ("60", "4")}, "current_s", "samples")
+
+    # units and encodings
+
+    def static_import_source(self, *members):
+        imports = "import java.util.concurrent.TimeUnit.MINUTES\nimport org.junit.jupiter.api.Test\n\n"
+        return self.source("UnitTest.kt", imports + kclass("UnitTest", *members))
+
+    def test_apply_keeps_a_statically_imported_unit_compilable(self):
+        path = self.static_import_source(function("one", "@Test", "@Timeout(10, unit = MINUTES)"))
+        self.case("pkg.UnitTest", "one()", 10)
+        before = path.read_text(encoding="utf-8")
+        self.assert_rows(self.rows("--apply"), {"UnitTest#one": ("600", "30", "MINUTES")}, "current_s", "new_s", "unit")
+        expected = before.replace("import java.util.concurrent.TimeUnit.MINUTES\n", "").replace(
+            "(10, unit = MINUTES)", "(30, unit = java.util.concurrent.TimeUnit.SECONDS)"
+        )
+        self.assertEqual(expected, path.read_text(encoding="utf-8"))
+
+    def test_apply_keeps_an_import_that_is_still_used(self):
+        path = self.static_import_source(
+            function("one", "@Test", "@Timeout(10, unit = MINUTES)"),
+            function("two", "@Test", "@Timeout(10, unit = MINUTES)"),
+        )
+        self.case("pkg.UnitTest", "one()", 10)
+        self.case("pkg.UnitTest", "two()", 40)
+        self.rows("--apply")
+        text = path.read_text(encoding="utf-8")
+        self.assertIn("import java.util.concurrent.TimeUnit.MINUTES\n", text)
+        self.assertIn("(2, unit = MINUTES)", text)
+
+    def test_apply_keeps_a_fully_qualified_unit(self):
+        value = "@Timeout(10, unit = java.util.concurrent.TimeUnit.MINUTES)"
+        path = self.source("FullTest.kt", kclass("FullTest", function("one", "@Test", value)))
+        self.case("pkg.FullTest", "one()", 10)
+        self.rows("--apply")
+        self.assertIn("(30, unit = java.util.concurrent.TimeUnit.SECONDS)", path.read_text(encoding="utf-8"))
+
+    def test_a_file_with_a_bom_keeps_its_package_and_its_bom(self):
+        path = self.source("BomTest.kt", "")
+        path.write_bytes(b"\xef\xbb\xbfpackage pkg\n\n" + kclass(
+            "BomTest", function("one", "@Test", timeout(60))
+        ).encode())
+        before = path.read_bytes()
+        self.case("pkg.BomTest", "one()", 1)
+        self.assert_rows(self.rows("--apply"), {"BomTest#one": ("4", "10")}, "samples", "new_s")
+        self.assertEqual(before.replace(b"(60,", b"(10,"), path.read_bytes())
+
+    # --apply writes all files or none
+
+    def two_lowered_files(self):
+        paths = []
+        for name in ("FirstTest", "SecondTest"):
+            paths.append(self.source(f"{name}.kt", kclass(name, function("one", "@Test", timeout(60)))))
+            self.case(f"pkg.{name}", "one()", 1)
+        self.write_timings()
+        return paths
+
+    def test_apply_writes_nothing_when_a_file_is_read_only(self):
+        if getattr(os, "geteuid", lambda: 1)() == 0:
+            self.skipTest("root can write a read-only file")
+        _, second = self.two_lowered_files()
+        second.chmod(0o444)
+        self.addCleanup(second.chmod, 0o644)
+        self.assert_refused(2, "nothing was written")
+        self.assertIn(second.as_posix(), self.run_python(SCRIPT, *self.arguments(), "--apply").stderr)
+
+    def apply_with_failing_writes(self, writes):
+        return self.run_python("-c", FAILING_WRITE, SCRIPT, *self.arguments(), "--apply", FAILING_WRITES=writes)
+
+    def test_apply_restores_the_files_when_a_write_fails(self):
+        _, second = self.two_lowered_files()
+        before = self.snapshot()
+        result = self.apply_with_failing_writes("2")
+        self.assertEqual(2, result.returncode, result.stderr)
+        self.assertIn(second.as_posix(), result.stderr)
+        self.assertIn("all files are as before", result.stderr)
+        self.assertNotIn("applied", result.stdout)
+        self.assertEqual(before, self.snapshot())
+
+    def test_apply_names_a_file_that_it_cannot_restore(self):
+        first, second = self.two_lowered_files()
+        before = first.read_bytes()
+        # Write 1 is the first file, 2 the second one, 3 restores the first, 4 the second.
+        result = self.apply_with_failing_writes("2,4")
+        self.assertEqual(2, result.returncode, result.stderr)
+        self.assertIn(f"NOT restored, restore by hand: {second.as_posix()}", result.stderr)
+        self.assertEqual(before, first.read_bytes())
+
+    # messages
+
+    def test_names_the_csv_that_it_wrote(self):
+        result = self.run_script()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn((self.out / "rebaseline.csv").as_posix(), result.stdout)
+
+    def test_refuses_a_missing_timings_folder_by_its_path(self):
+        self.lowered_source()
+        self.assert_refused(2, f"no folder of run sets at --timings {self.timings.as_posix()}")
+
+    def test_a_paren_in_a_comment_or_a_character_hides_no_later_annotation(self):
+        value = timeout(60)
+        self.source("ParenTest.kt", kclass(
+            "ParenTest",
+            function("noted", "@Test", f"{value} // see (a"),
+            function("block", "@Test", f"{value} /* ( */"),
+            function("chars", "@ParameterizedTest", "@ValueSource(chars = ['('])", value),
+            function("split", "@ParameterizedTest", '@CsvSource(\n\t"a", // )\n\t"b",\n)', value),
+            function("last", "@Test", value),
+        ))
+        self.case("pkg.ParenTest", "last()", 1)
+        rows = self.rows()
+        for name in ("noted", "block", "chars", "split", "last"):
+            self.assertIn(f"ParenTest#{name}", rows)
+
     # error exits
 
     def assert_refused(self, code, message, *args):
@@ -398,44 +627,66 @@ class RebaselineTest(unittest.TestCase):
         self.assertEqual(before, self.snapshot())
 
     def test_refuses_wrong_arguments(self):
-        self.assert_refused(2, "required", "--repo", self.repo)
+        self.assert_refused(64, "required", "--repo", self.repo)
+        self.lowered_source()
+        self.write_timings()
+        self.assert_refused(64, "unrecognized arguments: --appl", *self.arguments(), "--appl")
 
     def test_refuses_unknown_baseline_set(self):
         self.lowered_source()
         self.write_timings()
-        self.assert_refused(1, "not one of the run sets", *self.arguments("r9"), "--apply")
+        self.assert_refused(2, "not one of the run sets", *self.arguments("r9"), "--apply")
 
     def test_refuses_too_few_run_sets(self):
         self.lowered_source()
         self.write_timings()
         (self.timings / "r4").rename(self.out)
-        self.assert_refused(1, "need at least 4 run sets")
+        self.assert_refused(2, "need at least 4 run sets")
 
     def test_refuses_empty_baseline(self):
         self.lowered_source()
         for run in RUNS:
             (self.timings / run).mkdir(parents=True)
-        self.assert_refused(1, "no <testcase> found")
+        self.assert_refused(2, "no <testcase> found")
 
     def test_refuses_a_checkout_without_timeouts(self):
         self.write_timings()
         self.repo = self.repo / "nowhere"
-        self.assert_refused(1, "no @Timeout found")
+        self.assert_refused(2, "no @Timeout found")
 
     def test_refuses_a_table_entry_that_matches_nothing(self):
         self.lowered_source()
         self.write_timings()
         next(iter(self.stubs.values())).unlink()
-        self.assert_refused(1, "matches no annotation")
+        self.assert_refused(2, "matches no annotation")
 
     def test_refuses_unparsed_and_duplicate_annotations(self):
-        forms = {"Unparsed @Timeout form": ["@Timeout(5)"], "Duplicate @Timeout": [timeout(5), timeout(6)]}
-        for message, annotations in forms.items():
-            with self.subTest(message=message):
+        unparsed = "Unparsed @Timeout form"
+        forms = [
+            (unparsed, ["@Timeout(5)"]),
+            (unparsed, ["@Timeout(GUARD)"]),
+            (unparsed, ["@Timeout(60L, unit = TimeUnit.SECONDS)"]),
+            (unparsed, ["@Timeout(60 * 2, unit = TimeUnit.SECONDS)"]),
+            (unparsed, ["@Timeout(\n\t// why\n\t60, unit = TimeUnit.SECONDS)"]),
+            ("Duplicate @Timeout", [timeout(5), timeout(6)]),
+        ]
+        for message, annotations in forms:
+            with self.subTest(annotations=annotations):
                 self.source("BadTest.kt", kclass("BadTest", function("bad", "@Test", *annotations)))
                 self.write_timings()
-                self.assert_refused(1, message)
+                self.assert_refused(2, message)
 
+    def test_refuses_broken_xml_by_its_path(self):
+        self.lowered_source()
+        self.write_timings()
+        broken = self.timings / "r2" / "core" / "build" / "test-results" / "jvmTest" / "TEST-broken.xml"
+        broken.write_text("<testsuite>", encoding="utf-8")
+        self.assert_refused(2, f"not readable as XML: {broken.as_posix()}")
+
+    def test_a_crash_is_no_result(self):
+        self.lowered_source().write_bytes(b"\xff")
+        self.write_timings()
+        self.assert_refused(2, "UnicodeDecodeError")
 
 if __name__ == "__main__":
     unittest.main()
