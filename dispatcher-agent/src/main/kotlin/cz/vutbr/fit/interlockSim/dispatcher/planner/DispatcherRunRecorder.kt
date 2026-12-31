@@ -177,8 +177,10 @@ interface DispatcherRunRecorder : OperatorRejectionSink {
 	 * Logs a final structured summary of the run metrics at INFO level.
 	 *
 	 * Safe to call more than once (read-only, no counter mutations).
-	 * Called by `Frame`'s `STOPPED` handler; must preserve the existing signature so the
-	 * Frame call site does not change.
+	 * Called by `Frame`'s `STOPPED` handler.
+	 *
+	 * @param wiredDispatcher `false` for a run without a dispatcher, whose line names the arm
+	 *   [DispatcherArm.NO_DISPATCHER] as its run JSON does, not this recorder's default arm (Issue #1955)
 	 */
-	fun logFinalSummary()
+	fun logFinalSummary(wiredDispatcher: Boolean = true)
 }

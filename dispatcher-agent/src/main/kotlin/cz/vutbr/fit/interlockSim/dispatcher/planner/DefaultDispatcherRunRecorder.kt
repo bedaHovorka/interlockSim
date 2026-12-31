@@ -518,11 +518,12 @@ class DefaultDispatcherRunRecorder(
 		}
 	}
 
-	override fun logFinalSummary() {
+	override fun logFinalSummary(wiredDispatcher: Boolean) {
 		val snap = snapshot()
+		val arm = if (wiredDispatcher) snap.arm else DispatcherArm.NO_DISPATCHER
 		val railway = snap.railwayOutcome
 		logger.info {
-			"[DispatcherRunRecorder] final summary runId=${snap.runId} arm=${snap.arm.name} " +
+			"[DispatcherRunRecorder] final summary runId=${snap.runId} arm=${arm.name} " +
 				"totalTicks=${snap.totalTicks} " +
 				"llmSuccessRate=${formatRate(snap.llmSuccessRate)} " +
 				"actionableTickRate=${formatRate(snap.actionableTickRate)} " +

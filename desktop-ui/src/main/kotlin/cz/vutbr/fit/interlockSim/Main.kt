@@ -787,8 +787,9 @@ class Main {
 					)
 				}
 			}
-		// Issue #1616: the GUI run writes a run JSON, so its first run and every Start-again recipe get the count.
-		wireConflictOverlapCount(context)
+		// Issue #1616's conflict-overlap count rides in FileRunWiring now; a context that is no DefaultSimulationContext
+		// gets neither the findings nor the count (the defensive branch above is unreachable for GUI-built contexts).
+		FileRunWiring.wire(context, exampleRegistry)
 		context.addReportTypes(*ReportType.values())
 		return context
 	}

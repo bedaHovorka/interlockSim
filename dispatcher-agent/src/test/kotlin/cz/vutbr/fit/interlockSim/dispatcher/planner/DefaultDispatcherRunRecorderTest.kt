@@ -993,6 +993,17 @@ class DefaultDispatcherRunRecorderTest {
 			dispatcherLogger.level = originalDispatcherLevel
 		}
 
+		/** Issue #1955: the summary line names the same arm as the run JSON. */
+		@Test
+		fun `the summary of a run without a dispatcher names the arm NO_DISPATCHER`() {
+			recorder().logFinalSummary(wiredDispatcher = false)
+			recorder().logFinalSummary()
+
+			val summaries = appender.list.map { it.formattedMessage }.filter { "final summary" in it }
+			assertThat(summaries[0]).contains("arm=NO_DISPATCHER ")
+			assertThat(summaries[1]).contains("arm=RULE_BASED ")
+		}
+
 		@Test
 		fun `logFinalSummary emits the #988 comparability note`() {
 			recorder().logFinalSummary()

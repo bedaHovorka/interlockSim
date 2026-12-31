@@ -11,6 +11,8 @@
 package cz.vutbr.fit.interlockSim.gui
 
 import cz.vutbr.fit.interlockSim.DispatcherRunSummaries
+import cz.vutbr.fit.interlockSim.ExampleRegistry
+import cz.vutbr.fit.interlockSim.FileRunWiring
 import cz.vutbr.fit.interlockSim.context.EditingContext
 import cz.vutbr.fit.interlockSim.context.JvmEditingContextFactory
 import cz.vutbr.fit.interlockSim.context.SimulationContext
@@ -384,8 +386,8 @@ class MenuBar : JMenuBar() {
 	}
 
 	/**
-	 * Parses [file] as a railway XML, transforms it to a [SimulationContext], and enables
-	 * all report types. Must be called off the Event Dispatch Thread.
+	 * Parses [file] as a railway XML, transforms it to a [SimulationContext], gives it a dispatcher when the layout
+	 * fits one ([FileRunWiring], Issue #1955), and enables all report types. Must be called off the Event Dispatch Thread.
 	 *
 	 * @throws Exception if the file is unreadable or the XML is invalid.
 	 */
@@ -397,6 +399,7 @@ class MenuBar : JMenuBar() {
 			.use { editCtx ->
 				simulationContextFactory.createContext(editCtx as EditingContext)
 			}.also { simCtx ->
+				FileRunWiring.wire(simCtx, getKoin().get<ExampleRegistry>())
 				simCtx.addReportTypes(*SimulationContext.ReportType.values())
 			}
 	}

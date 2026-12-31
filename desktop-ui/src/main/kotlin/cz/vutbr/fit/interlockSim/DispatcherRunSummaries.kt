@@ -369,7 +369,7 @@ object DispatcherRunSummaries {
 				}
 				recorder.finish(end.cause)
 			}
-		recorder.logFinalSummary()
+		recorder.logFinalSummary(end.wiresDispatcher)
 		// Issue #1622: the snapshot the GUI shows -- as written, and only for a run that wired a dispatcher.
 		val shown = if (end.wiresDispatcher) end.labelled(snapshot) else null
 		val store = end.store ?: return Persisted(null, end.cause, end.outcome, snapshot = shown)

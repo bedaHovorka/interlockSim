@@ -69,7 +69,7 @@ internal class WarningPresenter(
 		statusBar.setWarningIndicator(true)
 		// A critical warning must not hide behind another tab or behind a bottom pane the user
 		// folded up with the split bar (Issue #1421, PR #1430 review)
-		bottomPane.revealCriticalWarningsTab()
+		bottomPane.revealWarningsTab()
 		if (sound) {
 			Toolkit.getDefaultToolkit().beep()
 		}

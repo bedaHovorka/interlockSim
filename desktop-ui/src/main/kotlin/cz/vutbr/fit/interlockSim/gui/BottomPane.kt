@@ -111,13 +111,13 @@ internal class BottomPane(
 	}
 
 	/**
-	 * Reveals the Warnings tab for a critical warning (PR #1430 review): selects the tab, and when
+	 * Reveals the Warnings tab for a critical warning (PR #1430 review) or a notice about the layout (#1955): selects the tab, and when
 	 * the tab area is collapsed (folded up with the split pane's one-touch bar) or too small to
 	 * read, expands it to the divider position the user last had open, else to the first-start
 	 * share of the current window height. The previous divider position is restored so the user's
 	 * own layout decision survives a warning they did not ask to change it with.
 	 */
-	fun revealCriticalWarningsTab() {
+	fun revealWarningsTab() {
 		if (bottomTabs.isEnabledAt(TAB_WARNINGS)) {
 			bottomTabs.selectedIndex = TAB_WARNINGS
 		}

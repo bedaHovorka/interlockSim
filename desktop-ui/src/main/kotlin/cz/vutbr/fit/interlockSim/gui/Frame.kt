@@ -19,6 +19,7 @@ import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.watchdog.WatchdogSettings
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
+import cz.vutbr.fit.interlockSim.fileRunFindingsOf
 import cz.vutbr.fit.interlockSim.gui.animation.ControlPanel
 import cz.vutbr.fit.interlockSim.gui.animation.EventTimelinePanel
 import cz.vutbr.fit.interlockSim.gui.conflict.ConflictResolutionPanel
@@ -745,6 +746,9 @@ class Frame internal constructor(
 	/** Reports a Start whose fresh context could not be built (#1585 review): an error dialog; a test replaces it. */
 	internal var showStartFailure: (Throwable) -> Unit = { failure -> showSimulationStartFailedDialog(this, failure) }
 
+	/** Tells the user why a layout from a file runs without a dispatcher (Issue #1955). A test seam: the default is modal. */
+	internal var showNoDispatcher: (List<String>) -> Unit = { reasons -> showNoDispatcherDialog(this, reasons) }
+
 	/**
 	 * Simulation → "Start again" (Issue #1585, ruling F4): after a stopped run that kept a recipe, builds a fresh
 	 * context from the kept recipe (owner ruling R43) off the EDT ([StartAgainBuild]), then shows it and calls
@@ -867,11 +871,24 @@ class Frame internal constructor(
 		) { if (currentSimulationContext === context) launchRun(context, runName) }
 	}
 
+	/** Lists the [notices] about the layout in the Warnings tab and opens it (Issue #1955): they must be read, not searched. */
+	private fun showLayoutNotices(notices: List<String>) {
+		if (notices.isEmpty()) return
+		notices.forEach { warningPanel.addWarning(layoutNotice(it)) }
+		bottomPane.revealWarningsTab()
+	}
+
 	/** The rest of [startSimulation] for [context], once its LLM run preflight passed (Issue #1626). EDT only. */
 	private fun launchRun(
 		context: SimulationContext,
 		runName: String?
 	) {
+		val findings = fileRunFindingsOf(context)
+		if (findings != null && findings.noDispatcherReasons.isNotEmpty()) {
+			showNoDispatcher(findings.noDispatcherReasons)
+			// The dialog runs an event loop of its own: another context can be shown when it returns.
+			if (currentSimulationContext !== context) return
+		}
 		runWiring.stageRunName(runName)
 
 		// Register collision warning listener BEFORE context.run() is called (Issue #616).
@@ -896,6 +913,8 @@ class Frame internal constructor(
 		// Clear any stale warnings from a previous run.
 		warningPanel.clearWarnings()
 		statusBar.setWarningIndicator(false)
+		// Issue #1955: only now, or the clear above removes them.
+		showLayoutNotices(findings?.notices.orEmpty())
 		// Same for the previous run's starvation verdict (Issue #930). Cleared here, at start,
 		// and deliberately NOT in stopSimulation(): the verdict is set by the STOPPED transition
 		// and has to stay on screen until the user starts the next run.
