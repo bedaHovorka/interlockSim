@@ -9,11 +9,16 @@ simulation GUI, the Koin bootstrap, and the `Main` entry point.
 
 ## GUI tests in CI
 
-CI runs `integrationTest` on a virtual display (`xvfb-run`), so the tests on `AbstractFrameTestBase` run there. Locally
-they open windows on your screen; use `xvfb-run -a ./gradlew :desktop-ui:integrationTest` to avoid that. Without a display they
-skip. `INTERLOCKSIM_REQUIRE_DISPLAY=true` turns that skip into a failure (CI sets it), and
-`INTERLOCKSIM_REQUIRE_PARITY_ARTIFACTS=true` does the same for `CrossPlatformParityTest`, which needs the jar and the
-native binary (CI job `fast-sim`).
+CI runs `integrationTest` on a virtual display (`xvfb-run`), so the tests on `AbstractFrameTestBase` run there. Without a
+display they skip; `INTERLOCKSIM_REQUIRE_DISPLAY=true` turns that skip into a failure and makes Gradle run the task again
+instead of taking an old result. Locally the tests open windows on your screen. To avoid that:
+
+```bash
+INTERLOCKSIM_REQUIRE_DISPLAY=true xvfb-run -a -s "-screen 0 1600x1000x24" ./gradlew :desktop-ui:integrationTest
+```
+
+`INTERLOCKSIM_REQUIRE_PARITY_ARTIFACTS=true` does the same for `CrossPlatformParityTest`, which needs the jar and the native
+binary. Only the CI job `fast-sim` has both.
 
 ## Entry Point and Modes
 

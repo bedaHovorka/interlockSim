@@ -54,6 +54,7 @@ class WorkflowWarningModeTripwireTest {
 			|    --warning-mode=all
 			|  ./gradlew first && ./gradlew second --warning-mode=all
 			|  # ./gradlew alsoAComment
+			|  ./gradlew background & ./gradlew flagInAComment # --warning-mode=all
 			|run: >-
 			|  xvfb-run -a
 			|  ./gradlew folded
@@ -63,7 +64,7 @@ class WorkflowWarningModeTripwireTest {
 			""".trimMargin()
 
 		assertThat(gradleCallsOf(yaml).filterNot { FLAG in it })
-			.containsExactly("./gradlew plain", "./gradlew first")
+			.containsExactly("./gradlew plain", "./gradlew first", "./gradlew background", "./gradlew flagInAComment")
 	}
 
 	/** The `./gradlew` calls of a workflow file, each on one line: comments dropped, `\` and `>-` lines joined. */
@@ -84,7 +85,8 @@ class WorkflowWarningModeTripwireTest {
 		}
 		return joined.flatMap { line ->
 			line
-				.split("&&", "||", ";")
+				.substringBefore(" #")
+				.split("&", "|", ";")
 				.filter { CALL in it }
 				.map { CALL + it.substringAfter(CALL).trimEnd() }
 		}
@@ -94,7 +96,7 @@ class WorkflowWarningModeTripwireTest {
 		const val CALL = "./gradlew"
 		const val FLAG = "--warning-mode=all"
 
-		/** Far below the calls of today (16 on 2026-12-31), but no scan of a wrong folder reaches it. */
+		/** Below the calls of today (15 on 2026-12-31), but no scan of a wrong folder reaches it. */
 		const val MIN_CALLS = 10
 
 		val FOLDED_BLOCK = Regex("""run:\s*>[-+]?\s*$""")

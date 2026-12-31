@@ -105,6 +105,17 @@ jobs:
     - name: Make Gradle wrapper executable
       run: chmod +x gradlew
 
+    # Only a manual run builds and tests by itself. Without a display its GUI tests would skip, and
+    # its coverage would be lower than that of the reused outputs (#1927).
+    - name: Start a virtual display for the GUI tests
+      if: github.event_name == 'workflow_dispatch'
+      run: |
+        sudo apt-get update && sudo apt-get install -y --no-install-recommends \
+          xvfb libxext6 libxrender1 libxtst6 libxi6
+        Xvfb :99 -screen 0 1600x1000x24 -nolisten tcp > /dev/null 2>&1 &
+        echo "DISPLAY=:99" >> "$GITHUB_ENV"
+        echo "INTERLOCKSIM_REQUIRE_DISPLAY=true" >> "$GITHUB_ENV"
+
     # Fetches the sonar-inputs-<sha> artifact that gradle-build.yml uploaded for this exact
     # head_sha; the artifact name and run-id come from the workflow_run payload.
     # A workflow_dispatch run has no triggering workflow_run, so there is no artifact to

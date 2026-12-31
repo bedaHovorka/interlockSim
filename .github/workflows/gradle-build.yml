@@ -457,37 +457,6 @@ jobs:
         retention-days: 30
         if-no-files-found: warn
 
-    # CrossPlatformParityTest needs the jar of the build job and the native binary of this job, so
-    # this is the only place where both exist (#1926); in the build job it skips. The excluded tasks
-    # hang on integrationTest as its finalizer and would run all unit tests of the module again.
-    - name: Download the compiled JAR
-      uses: actions/download-artifact@v4
-      with:
-        name: interlockSim-jar-${{ github.sha }}
-        path: desktop-ui/build/libs
-
-    - name: Cross-platform parity test (JAR against native binary)
-      timeout-minutes: 10
-      env:
-        GITHUB_ACTOR: ${{ github.actor }}
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        INTERLOCKSIM_REQUIRE_PARITY_ARTIFACTS: 'true'
-      run: >-
-        ./gradlew :desktop-ui:integrationTest --tests '*CrossPlatformParityTest'
-        -x :desktop-ui:test -x :desktop-ui:jacocoTestReport
-        --no-daemon --warning-mode=all --stacktrace
-
-    - name: Upload parity test results
-      uses: actions/upload-artifact@v4
-      if: always()
-      with:
-        name: test-results-parity-${{ github.sha }}
-        path: |
-          desktop-ui/build/test-results/integrationTest/
-          desktop-ui/build/test-logs/
-        retention-days: 30
-        if-no-files-found: warn
-
     - name: Smoke test — native binary (shuntingLoop 1024s)
       timeout-minutes: 8
       run: |
@@ -572,6 +541,38 @@ jobs:
         echo "**Size:** $SIZE" >> $GITHUB_STEP_SUMMARY
         echo "**Artifact:** fast-sim-linux-x64-${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
         echo "**Retention:** 30 days" >> $GITHUB_STEP_SUMMARY
+
+    # CrossPlatformParityTest needs the jar of the build job and the native binary of this job, so
+    # this is the only place where both exist (#1926); in the build job it skips. The excluded tasks
+    # hang on integrationTest as its finalizer and would run all unit tests of the module again.
+    # Last in the job, so that a red comparison does not hide the binary and the smoke output.
+    - name: Download the compiled JAR
+      uses: actions/download-artifact@v4
+      with:
+        name: interlockSim-jar-${{ github.sha }}
+        path: desktop-ui/build/libs
+
+    - name: Cross-platform parity test (JAR against native binary)
+      timeout-minutes: 10
+      env:
+        GITHUB_ACTOR: ${{ github.actor }}
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        INTERLOCKSIM_REQUIRE_PARITY_ARTIFACTS: 'true'
+      run: >-
+        ./gradlew :desktop-ui:integrationTest --tests '*CrossPlatformParityTest'
+        -x :desktop-ui:test -x :desktop-ui:jacocoTestReport
+        --no-daemon --warning-mode=all --stacktrace
+
+    - name: Upload parity test results
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: test-results-parity-${{ github.sha }}
+        path: |
+          desktop-ui/build/test-results/integrationTest/
+          desktop-ui/build/test-logs/
+        retention-days: 30
+        if-no-files-found: warn
 
   compare-outputs:
     name: Compare JVM vs Native smoke-test outputs
