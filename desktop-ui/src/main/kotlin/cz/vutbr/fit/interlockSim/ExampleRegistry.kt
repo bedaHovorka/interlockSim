@@ -425,28 +425,38 @@ class ExampleRegistry {
 		traffic: LoopTraffic = LoopTraffic.DEFAULT
 	): SimulationContext {
 		val endTime = requireEndTimeArg(args)
-		return withExampleContext(factory, xmlPath) {
-			// Enable real-time synchronization for GUI mode with 1x speed multiplier
-			val loop =
-				ShuntingLoop(
-					this,
-					endTime,
-					enableRealTimeSync = true,
-					initialSpeedMultiplier = 1.0,
-					maxConcurrentTrains = traffic.maxConcurrentTrains,
-					seed = traffic.generatorSeed,
-					maxTrains = traffic.maxTrains,
-					switchLegalPairsOnly = traffic.switchLegalPairsOnly,
-					plannedArrivals = traffic.plannedArrivals
-				)
-			installTrainPlan(traffic, loop)
-			// SP4.2 (Issue #564): pace the agent loop with the GUI's real-time sync.
-			// The scoped DelegatingSimulationController is handed to the driver here;
-			// gui.SimulationController attaches the live SimulationRunner as its
-			// delegate when the run starts (and detaches it on stop).
-			wireDispatcherAgent(this, loop, scope.get<DelegatingSimulationController>())
-			setMainProcess(loop)
-		}
+		return withExampleContext(factory, xmlPath) { wireGuiLoop(this, endTime, traffic) }
+	}
+
+	/**
+	 * Wires [context] as an animated GUI run: a [ShuntingLoop] with [traffic] and its rule-based dispatcher. Shared by
+	 * the GUI examples and a layout from a file ([FileRunWiring], Issue #1955).
+	 */
+	internal fun wireGuiLoop(
+		context: DefaultSimulationContext,
+		endTime: Long,
+		traffic: LoopTraffic
+	) {
+		// Enable real-time synchronization for GUI mode with 1x speed multiplier
+		val loop =
+			ShuntingLoop(
+				context,
+				endTime,
+				enableRealTimeSync = true,
+				initialSpeedMultiplier = 1.0,
+				maxConcurrentTrains = traffic.maxConcurrentTrains,
+				seed = traffic.generatorSeed,
+				maxTrains = traffic.maxTrains,
+				switchLegalPairsOnly = traffic.switchLegalPairsOnly,
+				plannedArrivals = traffic.plannedArrivals
+			)
+		context.installTrainPlan(traffic, loop)
+		// SP4.2 (Issue #564): pace the agent loop with the GUI's real-time sync.
+		// The scoped DelegatingSimulationController is handed to the driver here;
+		// gui.SimulationController attaches the live SimulationRunner as its
+		// delegate when the run starts (and detaches it on stop).
+		wireDispatcherAgent(context, loop, context.scope.get<DelegatingSimulationController>())
+		context.setMainProcess(loop)
 	}
 
 	/**

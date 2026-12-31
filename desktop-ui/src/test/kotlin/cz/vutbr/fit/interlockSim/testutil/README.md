@@ -62,6 +62,12 @@ The `testutil` package provides:
   and the two run JSON writers (`writeReplayRunJson`, `writeReplayStreamJson`: from a
   recording, or from a stored stream as it is); one copy replacing the three of the Replay*
   test classes (Issue #1787)
+- **LayoutVariants** - the XML variants of the file-run tests (Issue #1955): the bundled
+  layouts read through their production path constants (`vyhybna()`, `cervenyUjezd()`,
+  `prahaStation()`), the unfit fixture of `:core-test` by name (`fixture(...)`), variant
+  splices (`withDeadEndTrack()`, `withoutThroughRoute()`, `twoLoopsInSeries()`) built by
+  textual surgery under `check(...)` guards so a layout refactor fails loudly, and
+  `trackLengths()` / `writeBelowWorkingDirectory()` for the context-building paths
 
 Shared fixture-library helpers from `:core-test` (same package, KMP `commonMain`) are also
 visible here: `ContextTracker` (the registry behind `tracked()`), `runSampled` (listener-wiring
@@ -370,4 +376,4 @@ TestTopologies.linearPathWithSemaphoreSequence(
 
 ---
 
-**Last Updated**: 2026-10-29 (fixture loader count and fixture path corrected; earlier 2026-09-11: PR #1021 round: `:core-test` jvmMain sampling helpers `TrainKinematicSampler`/`AspectFlipOnce` listed; earlier: PR #1043 review round — shared PathExistence BFS helper, Issue #1035 round-trip helpers, shared network builder and grid scan, cerveny_ujezd structure check, cleanup contract; PR #1047 review round — cleanup contract narrowed to the non-duplicated cases)
+**Last Updated**: 2026-12-31 (PR #1978 review round: `LayoutVariants` listed); earlier 2026-10-29 (fixture loader count and fixture path corrected; earlier 2026-09-11: PR #1021 round: `:core-test` jvmMain sampling helpers `TrainKinematicSampler`/`AspectFlipOnce` listed; earlier: PR #1043 review round — shared PathExistence BFS helper, Issue #1035 round-trip helpers, shared network builder and grid scan, cerveny_ujezd structure check, cleanup contract; PR #1047 review round — cleanup contract narrowed to the non-duplicated cases)

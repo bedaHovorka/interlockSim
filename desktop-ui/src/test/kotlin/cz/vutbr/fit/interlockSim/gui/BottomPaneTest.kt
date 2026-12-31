@@ -198,7 +198,7 @@ class BottomPaneTest {
 		assertThat(onEdt { bottomPane.bottomTabs.height }).isEqualTo(0)
 
 		onEdt {
-			bottomPane.revealCriticalWarningsTab()
+			bottomPane.revealWarningsTab()
 			assertThat(bottomPane.bottomTabs.selectedIndex).isEqualTo(BottomPane.TAB_WARNINGS)
 			bottomPane.splitPane.doLayout()
 			assertThat(bottomPane.bottomTabs.height).isGreaterThan(0)
@@ -217,7 +217,7 @@ class BottomPaneTest {
 			bottomPane.applyTabMode(simulation = true)
 			bottomPane.bottomTabs.selectedIndex = BottomPane.TAB_TIMELINE
 
-			bottomPane.revealCriticalWarningsTab()
+			bottomPane.revealWarningsTab()
 
 			assertThat(bottomPane.bottomTabs.selectedIndex).isEqualTo(BottomPane.TAB_WARNINGS)
 			bottomPane.splitPane.doLayout()

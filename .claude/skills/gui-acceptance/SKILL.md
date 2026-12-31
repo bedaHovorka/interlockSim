@@ -50,8 +50,10 @@ $G stop  $D
    20 s. The simulation runs on while you read: pause it before you study a picture. Your own slowness is no finding.
    The dispatcher also works during "Step Event" and "Step Time". It decides at a control step (every 2 s of simulated
    time), so a single "Step Event" can pass without a decision. An "AI" example can run slower than the chosen speed.
-   A layout from a file has no dispatcher (#1955): the run ends at about
-   199 s with FATAL "no route extension" in `app.log`, and the dock shows only "End: TERMINATED_EARLY" (#1957).
+   A layout from a file has a dispatcher and no end time: end the run with "Stop". If the layout does not fit the
+   dispatcher, a dialog names the reasons: take a picture, then close it. That run has no dispatcher and can end at
+   about 199 s with FATAL "no route extension" in `app.log`. If an error ends a run, the dock shows only
+   "End: TERMINATED_EARLY" (#1957).
 5. If a command fails, read its message. "has ended" or "app ended" is a finding if you did not end the program:
    read `app.log` in the session folder. This is the only log that an acceptance test reads. "not found", "cannot
    write" or "wrong arguments" is a mistake in the call and no finding.

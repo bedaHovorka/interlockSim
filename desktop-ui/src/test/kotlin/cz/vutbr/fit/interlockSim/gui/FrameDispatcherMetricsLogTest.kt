@@ -141,7 +141,7 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 			// Issue #1476: the counted automatics without an action path, added once before finish().
 			verify(exactly = 1) { runRecorder.onCountedAutomatics(any()) }
 			verify(exactly = 1) { runRecorder.finish(any()) }
-			verify(exactly = 1) { runRecorder.logFinalSummary() }
+			verify(exactly = 1) { runRecorder.logFinalSummary(wiredDispatcher = false) }
 			confirmVerified(runRecorder)
 		}
 	}
@@ -177,7 +177,7 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 
 		frame.withStartedSimulation(context) {
 			verify(timeout = 5000) { runRecorder.finish(RunEndCause.STARVED) }
-			verify(timeout = 5000) { runRecorder.logFinalSummary() }
+			verify(timeout = 5000) { runRecorder.logFinalSummary(wiredDispatcher = false) }
 			SwingUtilities.invokeAndWait {
 				assertThat(frame.statusBar.isStarvedIndicatorVisible()).isTrue()
 				assertThat(frame.statusBar.starvedIndicatorText()).isEqualTo(StatusBar.STARVED_BADGE_TEXT)

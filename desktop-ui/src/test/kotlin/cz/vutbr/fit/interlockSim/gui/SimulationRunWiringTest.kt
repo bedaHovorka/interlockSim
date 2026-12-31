@@ -228,7 +228,7 @@ class SimulationRunWiringTest : KoinTestBase() {
 			verifyOrder {
 				recorder.recordRailwayOutcome(any())
 				recorder.finish(any())
-				recorder.logFinalSummary()
+				recorder.logFinalSummary(wiredDispatcher = false)
 				measuringAdapter.releaseAgent()
 			}
 		}

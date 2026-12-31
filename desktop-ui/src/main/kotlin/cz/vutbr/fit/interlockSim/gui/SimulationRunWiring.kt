@@ -252,6 +252,9 @@ internal class SimulationRunWiring(
 				// No scope captured: fall back to the recorder alone so the run is still
 				// finished and summarised.
 				wiredRunRecorder?.finish(runEndCause)
+				// The arm default (true) is safe here: a wired recorder implies a wired scope, because onRunning captures
+				// both from one context and finishRun clears them together, so this fallback cannot run for a dispatcher-less
+				// run. If that capture pattern changes, revisit (Issue #1955).
 				wiredRunRecorder?.logFinalSummary()
 				showSafely { runEndDisplay?.runEnded(runEndCause, null, endTime, final = true) }
 				null
