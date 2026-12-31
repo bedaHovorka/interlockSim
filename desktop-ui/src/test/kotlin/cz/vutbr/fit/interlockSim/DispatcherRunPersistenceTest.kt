@@ -39,13 +39,14 @@ import cz.vutbr.fit.interlockSim.sim.metrics.RunEndClassification
 import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
 import cz.vutbr.fit.interlockSim.sim.metrics.toRunRecord
 import cz.vutbr.fit.interlockSim.testutil.FakeMetricsCollectionService
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
+import cz.vutbr.fit.interlockSim.testutil.HOLD_GUARD_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.createExampleContext
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
@@ -194,7 +195,6 @@ class DispatcherRunPersistenceTest : KoinTestBase() {
 	 * counted twice by #846's aggregator and quietly inflate the N of an "N ≥ 10 runs" claim.
 	 */
 	@Test
-	@Timeout(value = 20, unit = TimeUnit.SECONDS)
 	@DisplayName("persisting twice writes the run only once")
 	fun persistingTwiceWritesOnce(
 		@TempDir root: Path
@@ -245,7 +245,7 @@ class DispatcherRunPersistenceTest : KoinTestBase() {
 				firstAccountingParked.countDown()
 				// Bounded: an expired park simply completes the accounting, and a test that failed
 				// before releasing has already reported long before this can matter.
-				releaseFirstAccounting.await(30, TimeUnit.SECONDS)
+				releaseFirstAccounting.await(HOLD_GUARD_SECONDS, TimeUnit.SECONDS)
 			} else {
 				delegate.onCountedAutomatics(counts)
 			}
@@ -294,7 +294,7 @@ class DispatcherRunPersistenceTest : KoinTestBase() {
 	 * both directions and the assertions that follow cannot pass by scheduling luck.
 	 */
 	private fun waitForSecondCallerToSettle(caller: Thread): Boolean {
-		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(HANG_GUARD_SECONDS)
 
 		fun settled(): Boolean =
 			!caller.isAlive ||
@@ -318,7 +318,6 @@ class DispatcherRunPersistenceTest : KoinTestBase() {
 	 * off the run JSON.
 	 */
 	@Test
-	@Timeout(value = 30, unit = TimeUnit.SECONDS)
 	@DisplayName("two racing finishAndPersist callers count the counted automatics once")
 	fun racingFinishAndPersistCallersCountTheCountedAutomaticsOnce(
 		@TempDir root: Path
@@ -336,11 +335,13 @@ class DispatcherRunPersistenceTest : KoinTestBase() {
 		val secondCrash = AtomicReference<Throwable?>(null)
 		val first = oneFinishCaller(context, ExampleNames.SHUNTING_LOOP_AI, firstCrash)
 		first.start()
-		assertThat(probe.firstAccountingParked.await(10, TimeUnit.SECONDS), "first caller parked with its counts in")
-			.isTrue()
 		val second = oneFinishCaller(context, ExampleNames.SHUNTING_LOOP_AI, secondCrash)
-		second.start()
 		try {
+			assertThat(
+				probe.firstAccountingParked.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS),
+				"first caller parked with its counts in"
+			).isTrue()
+			second.start()
 			// The release below is what lets the parked first caller freeze the snapshot; the second
 			// caller either waits for it (the fix) or has raced past it (the finding's red run).
 			assertThat(waitForSecondCallerToSettle(second), "second caller settled").isTrue()

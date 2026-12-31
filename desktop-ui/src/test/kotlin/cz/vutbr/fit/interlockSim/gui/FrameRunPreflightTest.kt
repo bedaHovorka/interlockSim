@@ -22,13 +22,15 @@ import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelAvailability
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelShowReply
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelfileHashSource
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_MILLIS
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
+import cz.vutbr.fit.interlockSim.testutil.HOLD_GUARD_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.createExampleContext
 import cz.vutbr.fit.interlockSim.testutil.testModelfileHashSource
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.koin.dsl.module
 import org.koin.test.get
 import java.util.Collections
@@ -108,7 +110,7 @@ class FrameRunPreflightTest : AbstractFrameTestBase() {
 		reply: () -> ModelShowReply
 	): () -> ModelShowReply =
 		{
-			release.await(HOLD_SECONDS, TimeUnit.SECONDS)
+			release.await(HOLD_GUARD_SECONDS, TimeUnit.SECONDS)
 			reply().also { returned.countDown() }
 		}
 
@@ -119,16 +121,16 @@ class FrameRunPreflightTest : AbstractFrameTestBase() {
 	}
 
 	private fun awaitRunning() {
-		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
+		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(HANG_GUARD_SECONDS)
 		while (!isRunning()) {
-			check(System.nanoTime() < deadline) { "No run started within $WAIT_SECONDS s" }
+			check(System.nanoTime() < deadline) { "No run started within $HANG_GUARD_SECONDS s" }
 			Thread.sleep(POLL_MILLIS)
 		}
 	}
 
 	/** Waits until the held read [returned] and its verdict had time to reach the EDT. */
 	private fun settle(returned: CountDownLatch) {
-		assertThat(returned.await(WAIT_SECONDS, TimeUnit.SECONDS), name = "the held read returned").isTrue()
+		assertThat(returned.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS), name = "the held read returned").isTrue()
 		Thread.sleep(SETTLE_MILLIS)
 		runOnEDT { }
 	}
@@ -140,7 +142,6 @@ class FrameRunPreflightTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 60, unit = TimeUnit.SECONDS)
 	fun `a failed preflight enables Start again, whose fresh read passes and starts the run`() {
 		val returned = CountDownLatch(1)
 		reads += held(CountDownLatch(0), returned, ::unreachable)
@@ -152,6 +153,7 @@ class FrameRunPreflightTest : AbstractFrameTestBase() {
 			frame.startSimulation(ExampleNames.SHUNTING_LOOP_AI, recipe)
 		}
 		settle(returned)
+		awaitTrueWithin("the failure was not shown", HANG_GUARD_MILLIS) { presented.isNotEmpty() }
 
 		assertThat(presented.size, name = "dialogs").isEqualTo(1)
 		assertThat(isRunning(), name = "running after the failure").isFalse()
@@ -162,18 +164,20 @@ class FrameRunPreflightTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 60, unit = TimeUnit.SECONDS)
 	fun `Stop during a pending preflight cancels it, so its late pass starts no run`() {
 		val release = CountDownLatch(1)
 		val returned = CountDownLatch(1)
 		reads += held(release, returned, ::passing)
 
-		runOnEDT {
-			frame.setContext(llmContext())
-			frame.startSimulation(ExampleNames.SHUNTING_LOOP_AI)
-			frame.stopSimulation()
+		try {
+			runOnEDT {
+				frame.setContext(llmContext())
+				frame.startSimulation(ExampleNames.SHUNTING_LOOP_AI)
+				frame.stopSimulation()
+			}
+		} finally {
+			release.countDown()
 		}
-		release.countDown()
 		settle(returned)
 
 		assertThat(isRunning(), name = "running after Stop and a late pass").isFalse()
@@ -181,7 +185,6 @@ class FrameRunPreflightTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 60, unit = TimeUnit.SECONDS)
 	fun `a replaced context cancels its preflight, the late failure shows no dialog and the new Start runs`() {
 		val release = CountDownLatch(1)
 		val returned = CountDownLatch(1)
@@ -190,14 +193,17 @@ class FrameRunPreflightTest : AbstractFrameTestBase() {
 		val first = llmContext()
 		val second = llmContext()
 
-		runOnEDT {
-			frame.setContext(first)
-			frame.startSimulation(ExampleNames.SHUNTING_LOOP_AI)
-			frame.setContext(second)
-			frame.startSimulation(ExampleNames.SHUNTING_LOOP_AI)
+		try {
+			runOnEDT {
+				frame.setContext(first)
+				frame.startSimulation(ExampleNames.SHUNTING_LOOP_AI)
+				frame.setContext(second)
+				frame.startSimulation(ExampleNames.SHUNTING_LOOP_AI)
+			}
+			awaitRunning()
+		} finally {
+			release.countDown()
 		}
-		awaitRunning()
-		release.countDown()
 		settle(returned)
 
 		assertThat(presented, name = "dialogs of the replaced context").isEmpty()
@@ -209,8 +215,6 @@ class FrameRunPreflightTest : AbstractFrameTestBase() {
 	private companion object {
 		const val TAG = "qwen2.5:7b-instruct"
 		const val CLOSED_OLLAMA_ENDPOINT = "http://127.0.0.1:9"
-		const val HOLD_SECONDS = 20L
-		const val WAIT_SECONDS = 30L
 		const val POLL_MILLIS = 20L
 		const val SETTLE_MILLIS = 300L
 	}

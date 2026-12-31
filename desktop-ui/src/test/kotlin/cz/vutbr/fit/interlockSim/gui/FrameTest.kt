@@ -39,6 +39,7 @@ import cz.vutbr.fit.interlockSim.objects.core.ContextChangeEvent
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.objects.tracks.TrackBlock
 import cz.vutbr.fit.interlockSim.sim.collision.CollisionWarning
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.createMockTrackBlock
 import cz.vutbr.fit.interlockSim.testutil.createMockTrackBlockPart
 import cz.vutbr.fit.interlockSim.util.Point
@@ -713,7 +714,7 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	private companion object {
-		/** The deadlock guard of one EDT step (the class's 5 s method timeout, applied to the EDT work only). */
-		val EDT_GUARD: Duration = Duration.ofSeconds(5)
+		/** The deadlock guard of one EDT step, applied to the EDT work only. */
+		val EDT_GUARD: Duration = Duration.ofSeconds(HANG_GUARD_SECONDS)
 	}
 }

@@ -23,6 +23,7 @@ import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.gui.conflict.ConflictResolutionPanel
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.sim.conflict.ConflictDetectedEvent
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.createMockShuntingContext
 import io.mockk.every
 import io.mockk.mockk
@@ -113,7 +114,7 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		}
 
 		// Wait for simulation runner to spin up via property-change notification
-		assertThat(runStarted.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(runStarted.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 
 		// Key assertion: startSimulation() must not throw; simulation either running
 		// or completed naturally — both are valid for a quick mock context
@@ -145,7 +146,7 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		frame.stopSimulationAndAwaitStopped()
 		runOnEDT { frame.startSimulation() }
 
-		assertThat(builtRan.await(RUN_WAIT_SECONDS, TimeUnit.SECONDS), name = "the built context ran").isTrue()
+		assertThat(builtRan.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS), name = "the built context ran").isTrue()
 		assertThat(built.size, name = "contexts built by the recipe").isEqualTo(1)
 		frame.stopSimulationAndAwaitStopped()
 		built.forEach { it.close() }
@@ -172,7 +173,7 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		frame.stopSimulationAndAwaitStopped()
 		runOnEDT { frame.startAgain() }
 
-		assertThat(builtRan.await(RUN_WAIT_SECONDS, TimeUnit.SECONDS), name = "the built context ran").isTrue()
+		assertThat(builtRan.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS), name = "the built context ran").isTrue()
 		assertThat(built.size, name = "contexts built by the recipe").isEqualTo(1)
 		frame.stopSimulationAndAwaitStopped()
 		built.forEach { it.close() }
@@ -205,7 +206,7 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		frame.stopSimulationAndAwaitStopped()
 		runOnEDT { frame.startAgain() }
 
-		assertThat(builtRan.await(RUN_WAIT_SECONDS, TimeUnit.SECONDS), name = "the built context ran").isTrue()
+		assertThat(builtRan.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS), name = "the built context ran").isTrue()
 		assertThat(builtOnEdt.toList(), name = "recipe calls on the EDT").isEqualTo(listOf(false))
 		runOnEDT {
 			assertThat(frame.shownSimulationContext, name = "shown context").isEqualTo(built.single())
@@ -233,7 +234,7 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		frame.stopSimulationAndAwaitStopped()
 		runOnEDT { frame.startAgain() }
 
-		assertThat(failureShown.await(RUN_WAIT_SECONDS, TimeUnit.SECONDS), name = "the failure was reported").isTrue()
+		assertThat(failureShown.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS), name = "the failure was reported").isTrue()
 		assertThat(reported.single().message, name = "reported failure").isEqualTo("broken network file")
 		runOnEDT {
 			assertThat(frame.shownSimulationContext, name = "shown context").isEqualTo(first)
@@ -354,7 +355,7 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		}
 
 		// Simulation may start quickly; either way proceed to stop
-		assertThat(started.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(started.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 
 		// Issue #1586: the run ends after stopSimulation() returned; its STOPPED marks it not running.
 		frame.stopSimulationAndAwaitStopped()
@@ -380,7 +381,7 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		}
 
 		// Wait for first simulation to actually start before switching context
-		assertThat(run1Started.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(run1Started.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 
 		runOnEDT {
 			// setContext calls stopSimulation() internally before switching
@@ -421,9 +422,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		}
 	}
 }
-
-/** Bound on the wait for a recipe-built context to run (Issue #1585); a guard, never a duration under test. */
-private const val RUN_WAIT_SECONDS = 5L
 
 /** Bound on the wait for the monitor to clear a reported STOPPED; a guard, never a duration under test. */
 private const val RUNNER_CLEAR_BOUND_MILLIS = 30_000L

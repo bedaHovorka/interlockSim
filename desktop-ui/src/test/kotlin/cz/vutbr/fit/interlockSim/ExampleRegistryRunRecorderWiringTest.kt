@@ -27,6 +27,8 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunRecorder
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunSnapshotStore
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_MILLIS
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.TEST_MODELFILE_SHA256
 import cz.vutbr.fit.interlockSim.testutil.createExampleContext
@@ -207,7 +209,6 @@ class ExampleRegistryRunRecorderWiringTest : KoinTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 30, unit = TimeUnit.SECONDS)
 	@DisplayName("the driver loop does not start its first cycle before the read is complete")
 	fun driverLoopWaitsForTheRead() {
 		val release = CountDownLatch(1)
@@ -217,12 +218,12 @@ class ExampleRegistryRunRecorderWiringTest : KoinTestBase() {
 		val holder = context.scope.get<ModelProfileHolder>()
 
 		val driver = thread(name = "test-driver") { runDriverLoop(context) }
-		assertThat(entered.await(5, TimeUnit.SECONDS), "the read reached the source").isTrue()
+		assertThat(entered.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS), "the read reached the source").isTrue()
 		driver.join(300)
 
 		assertThat(driver.isAlive, "driver waits while the read runs").isTrue()
 		release.countDown()
-		driver.join(5_000)
+		driver.join(HANG_GUARD_MILLIS)
 		assertThat(driver.isAlive, "driver still waiting after the read ended").isFalse()
 		assertThat(holder.isComplete, "read complete when the driver loop got past it").isTrue()
 	}

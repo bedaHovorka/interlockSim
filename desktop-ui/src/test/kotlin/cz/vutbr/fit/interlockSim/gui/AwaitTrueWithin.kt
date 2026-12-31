@@ -11,7 +11,7 @@ package cz.vutbr.fit.interlockSim.gui
 
 /**
  * Waits until [condition] holds, polling [POLL_MILLIS], and fails with [message] after [timeoutMillis] (#1673
- * review): a poll loop carries its own deadline instead of leaning on the test's `@Timeout` alone, so a stalled
+ * review): a poll loop carries its own deadline instead of leaning on the test's timeout alone, so a stalled
  * wait names its condition rather than dying as a generic time-out.
  */
 internal fun awaitTrueWithin(

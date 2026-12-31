@@ -24,12 +24,12 @@ import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.context.SimulationPacing
 import cz.vutbr.fit.interlockSim.dispatcher.dispatcherRuntimeOrNull
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.IntegrationKoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.createExampleContextFromMap
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.koin.test.get
 import java.util.concurrent.TimeUnit
 
@@ -42,7 +42,6 @@ import java.util.concurrent.TimeUnit
  */
 @Tag("integration-test")
 @DisplayName("Simulation > Start again runs a fresh context after a stopped run with a recipe (#1585 F4)")
-@Timeout(value = 60, unit = TimeUnit.SECONDS)
 class StartAgainTest : IntegrationKoinTestBase() {
 	@Test
 	@DisplayName("enabled only after the stopped run of a kept recipe; it runs a new context with a new runtime")
@@ -98,24 +97,21 @@ class StartAgainTest : IntegrationKoinTestBase() {
 
 	/**
 	 * Starts [context] and waits, bounded, until its run has ended: a stall fails with a reason, not only by the
-	 * class timeout.
+	 * timeout of the test method.
 	 */
 	private fun runToEnd(
 		controller: SimulationController,
 		context: SimulationContext
 	) {
 		controller.start(context)
-		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(RUN_END_SECONDS)
+		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(HANG_GUARD_SECONDS)
 		while (controller.runner != null) {
-			check(System.nanoTime() < deadline) { "The run did not end within $RUN_END_SECONDS s" }
+			check(System.nanoTime() < deadline) { "The run did not end within $HANG_GUARD_SECONDS s" }
 			Thread.sleep(POLL_MILLIS)
 		}
 	}
 
 	private companion object {
 		const val POLL_MILLIS = 10L
-
-		/** The bound on [runToEnd]'s wait: far longer than an example's run, far under the class timeout. */
-		const val RUN_END_SECONDS = 30L
 	}
 }

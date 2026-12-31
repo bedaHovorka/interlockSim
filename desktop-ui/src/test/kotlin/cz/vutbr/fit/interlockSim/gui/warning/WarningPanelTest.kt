@@ -17,6 +17,7 @@ import assertk.assertions.isFalse
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.sim.collision.CollisionWarning
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.flushEDT
 import io.mockk.every
 import io.mockk.mockk
@@ -98,7 +99,7 @@ class WarningPanelTest {
 			SwingUtilities.invokeLater { latch.countDown() }
 		}.start()
 
-		assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(latch.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 		flushEDT()
 
 		assertThat(model.size()).isEqualTo(1)

@@ -18,6 +18,9 @@ import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationController
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_MILLIS
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
+import cz.vutbr.fit.interlockSim.testutil.HOLD_GUARD_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.pacedGapNanos
 import cz.vutbr.fit.interlockSim.testutil.useMaxSpeedPacedClocks
 import io.mockk.every
@@ -28,7 +31,6 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import java.beans.PropertyChangeEvent
 import java.beans.PropertyChangeListener
 import java.util.concurrent.CountDownLatch
@@ -56,7 +58,7 @@ class SimulationRunnerTest {
 
 	@Test
 	@DisplayName("throttleAt rejects a rate that is not positive (Issue #1618)")
-	@Timeout(value = 10, unit = TimeUnit.SECONDS) // without the check a zero rate sleeps for ever
+	// Without the check a zero rate sleeps for ever; the default timeout of a test method ends it.
 	fun throttleAtRejectsNonPositiveRate() {
 		assertThrows(IllegalArgumentException::class.java) { runner.throttleAt(2.0, 0.0) }
 		assertThrows(IllegalArgumentException::class.java) { runner.throttleAt(2.0, -0.5) }
@@ -218,14 +220,16 @@ class SimulationRunnerTest {
 		val finish = CountDownLatch(1)
 		every { context.run(ofType<SimulationController>()) } answers {
 			started.countDown()
-			finish.await(5, TimeUnit.SECONDS)
+			finish.await(HOLD_GUARD_SECONDS, TimeUnit.SECONDS)
 		}
 
-		runner.start()
-		assertThat(started.await(5, TimeUnit.SECONDS)).isTrue()
-		assertThat(runner.isRunning()).isTrue()
-
-		finish.countDown()
+		try {
+			runner.start()
+			assertThat(started.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
+			assertThat(runner.isRunning()).isTrue()
+		} finally {
+			finish.countDown()
+		}
 		runner.stop()
 		verify { context.run(ofType<SimulationController>()) }
 	}
@@ -237,15 +241,17 @@ class SimulationRunnerTest {
 		val finish = CountDownLatch(1)
 		every { context.run(ofType<SimulationController>()) } answers {
 			started.countDown()
-			finish.await(5, TimeUnit.SECONDS)
+			finish.await(HOLD_GUARD_SECONDS, TimeUnit.SECONDS)
 		}
 
-		runner.start()
-		started.await(5, TimeUnit.SECONDS)
-		runner.start() // second call — should not invoke context.run again
-		runner.start()
-
-		finish.countDown()
+		try {
+			runner.start()
+			started.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)
+			runner.start() // second call — should not invoke context.run again
+			runner.start()
+		} finally {
+			finish.countDown()
+		}
 		runner.stop()
 		verify(exactly = 1) { context.run(ofType<SimulationController>()) }
 	}
@@ -274,10 +280,10 @@ class SimulationRunnerTest {
 		}
 
 		runner.start()
-		started.await(5, TimeUnit.SECONDS)
+		started.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)
 		runner.stop()
 
-		assertThat(interrupted.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(interrupted.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 	}
 
 	@Test
@@ -304,33 +310,33 @@ class SimulationRunnerTest {
 		waiter.start()
 
 		// Ensure the waiter thread reached the handshake.
-		assertThat(reachedWait.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(reachedWait.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 		// resumed must still be blocked while paused.
 		assertThat(resumed.count).isEqualTo(1L)
 
 		runner.isPaused = false
-		assertThat(resumed.await(5, TimeUnit.SECONDS)).isTrue()
-		waiter.join(5000)
+		assertThat(resumed.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
+		waiter.join(HANG_GUARD_MILLIS)
 		assertThat(waiter.isAlive).isFalse()
 	}
 
 	@Test
 	@DisplayName("awaitIfPaused is a no-op when not paused")
 	fun awaitIfPausedNoop() {
-		val startNs = System.nanoTime()
+		// A paced wait reads the clock first; an untimed wait would end by the default timeout of a test method.
+		var clockReads = 0
+		runner.nanoTime = {
+			clockReads++
+			0L
+		}
 		runBlocking { runner.awaitIfPaused() }
-		val elapsedMs = (System.nanoTime() - startNs) / 1_000_000
-		assertThat(elapsedMs < 50L).isTrue()
+		assertThat(clockReads).isEqualTo(0)
 	}
 
 	@Test
 	@DisplayName("throttle with non-positive delta is a no-op")
 	fun throttleNonPositive() {
-		val startNs = System.nanoTime()
-		runner.throttle(0.0)
-		runner.throttle(-1.0)
-		val elapsedMs = (System.nanoTime() - startNs) / 1_000_000
-		assertThat(elapsedMs < 50L).isTrue()
+		assertNonPositiveThrottleReturnsEarly()
 	}
 
 	@Test
@@ -338,11 +344,19 @@ class SimulationRunnerTest {
 	fun throttleNonPositiveWhenPaused() {
 		// P1 fix: non-positive delta must early-return BEFORE awaitIfPaused().
 		runner.isPaused = true
-		val startNs = System.nanoTime()
+		assertNonPositiveThrottleReturnsEarly()
+	}
+
+	/** [SimulationRunner.throttle] reads the run's time before every wait, so no read means that it did not wait. */
+	private fun assertNonPositiveThrottleReturnsEarly() {
+		var timeReads = 0
+		runner.authoritativeSimTime = {
+			timeReads++
+			null
+		}
 		runner.throttle(0.0)
 		runner.throttle(-1.0)
-		val elapsedMs = (System.nanoTime() - startNs) / 1_000_000
-		assertThat(elapsedMs < 50L).isTrue()
+		assertThat(timeReads).isEqualTo(0)
 	}
 
 	@Test
@@ -435,12 +449,12 @@ class SimulationRunnerTest {
 			waiter.isDaemon = true
 			waiter.start()
 
-			waiterReady.await(5, TimeUnit.SECONDS)
+			waiterReady.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)
 			// Request step immediately — races with awaitIfPaused entering wait().
 			fresh.requestStepEvent()
 
-			assertThat(waiterDone.await(5, TimeUnit.SECONDS)).isTrue()
-			waiter.join(5_000)
+			assertThat(waiterDone.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
+			waiter.join(HANG_GUARD_MILLIS)
 			assertThat(waiter.isAlive).isFalse()
 		}
 	}
@@ -472,7 +486,7 @@ class SimulationRunnerTest {
 				}
 			waiter.isDaemon = true
 			waiter.start()
-			assertThat(done.await(5, TimeUnit.SECONDS)).isTrue()
+			assertThat(done.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 
 			// pollStepEvent must find nothing left — the event was already consumed atomically.
 			assertThat(fresh.pollStepEvent()).isFalse()
@@ -510,8 +524,8 @@ class SimulationRunnerTest {
 		consumer.start()
 		startLatch.countDown()
 		
-		producer.join(15000)
-		consumer.join(15000)
+		producer.join(HANG_GUARD_MILLIS)
+		consumer.join(HANG_GUARD_MILLIS)
 		
 		assertThat(producer.isAlive).isFalse()
 		assertThat(consumer.isAlive).isFalse()

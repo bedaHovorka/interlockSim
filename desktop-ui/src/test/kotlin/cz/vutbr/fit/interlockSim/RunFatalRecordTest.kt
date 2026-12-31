@@ -38,6 +38,7 @@ import cz.vutbr.fit.interlockSim.exceptions.Severity
 import cz.vutbr.fit.interlockSim.exceptions.SimulationException
 import cz.vutbr.fit.interlockSim.sim.LoopProcess
 import cz.vutbr.fit.interlockSim.testutil.FaultInjectionProcessFixture
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.StallingProcessFixture
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
@@ -355,7 +356,7 @@ class RunFatalRecordTest : KoinTestBase() {
 			val waited = AtomicBoolean(false)
 			later.onSimulationEvent {
 				if (waited.compareAndSet(false, true)) {
-					val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
+					val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(HANG_GUARD_SECONDS)
 					while (logged.get() < loggedBefore + SPINS_DURING_LATER_RUN && System.nanoTime() < deadline) {
 						Thread.sleep(SPIN_MILLIS)
 					}
@@ -460,7 +461,6 @@ class RunFatalRecordTest : KoinTestBase() {
 		const val SIM_RUN_NAME = "sim-vyhybna.xml"
 		const val SPIN_MILLIS = 5L
 		const val SPINS_DURING_LATER_RUN = 3L
-		const val WAIT_SECONDS = 10L
 		const val HUGE_GRACE_SECONDS = "1000000000"
 		const val SMALL_GRACE_SECONDS = "1"
 		const val STEP_NANOS = 10_000_000_000L

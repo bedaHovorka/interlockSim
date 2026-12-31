@@ -27,6 +27,7 @@ import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.dispatcher.DelegatingSimulationController
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_MILLIS
 import cz.vutbr.fit.interlockSim.testutil.IntegrationKoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.longRunningShuntingLoop
 import org.junit.jupiter.api.DisplayName
@@ -54,7 +55,7 @@ class SimulationControllerAgentPacingLifecycleTest : IntegrationKoinTestBase() {
 	/** Polls until the monitor thread's finally block has nulled [SimulationController.runner]. */
 	private fun awaitMonitorDetach(
 		controller: SimulationController,
-		timeoutMs: Long = 5000L
+		timeoutMs: Long = HANG_GUARD_MILLIS
 	) {
 		val deadline = System.currentTimeMillis() + timeoutMs
 		while (controller.runner != null && System.currentTimeMillis() < deadline) {
@@ -66,7 +67,7 @@ class SimulationControllerAgentPacingLifecycleTest : IntegrationKoinTestBase() {
 	/** Polls until the run's liveness flag flips (startAction runs on the sim thread). */
 	private fun awaitLoopActive(
 		loop: ShuntingLoop,
-		timeoutMs: Long = 5000L
+		timeoutMs: Long = HANG_GUARD_MILLIS
 	) {
 		val deadline = System.currentTimeMillis() + timeoutMs
 		while (!loop.isSimActive() && System.currentTimeMillis() < deadline) {

@@ -25,6 +25,7 @@ import cz.vutbr.fit.interlockSim.objects.core.ContextPropertyChangeListener
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.SimulationEvent
 import cz.vutbr.fit.interlockSim.sim.wireSynchronousDispatcher
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_MILLIS
 import cz.vutbr.fit.interlockSim.testutil.IntegrationKoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
 import cz.vutbr.fit.interlockSim.testutil.prepareShuntingLoop
@@ -32,9 +33,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.koin.test.get
-import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 private val logger = KotlinLogging.logger {}
@@ -218,7 +217,7 @@ class SimulationSpeedGoldenTest : IntegrationKoinTestBase() {
 			val timedOut = runner.isRunning()
 			runner.stop() // interrupt thread if still alive
 			// Wait for the thread to truly terminate so reads below are safe
-			val joinDeadlineMs = System.currentTimeMillis() + 5_000L
+			val joinDeadlineMs = System.currentTimeMillis() + HANG_GUARD_MILLIS
 			while (runner.isRunning() && System.currentTimeMillis() < joinDeadlineMs) {
 				Thread.sleep(10)
 			}
@@ -485,7 +484,6 @@ class SimulationSpeedGoldenTest : IntegrationKoinTestBase() {
 	 */
 	@Test
 	@Tag("integration-test")
-	@Timeout(value = 30, unit = TimeUnit.SECONDS)
 	@DisplayName("SimulationRunner speed multiplier does not alter simulation output")
 	fun `SimulationRunner speed multiplier does not alter simulation output`() {
 		val baseline = runAtSpeed(speedMultiplier = 1.0)

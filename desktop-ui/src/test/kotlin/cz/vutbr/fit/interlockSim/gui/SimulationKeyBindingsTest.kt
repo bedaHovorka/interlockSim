@@ -7,6 +7,7 @@ import assertk.assertions.isNotNull
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.SimulationContext
+import cz.vutbr.fit.interlockSim.testutil.HOLD_GUARD_SECONDS
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.AfterEach
@@ -52,7 +53,7 @@ class SimulationKeyBindingsTest {
 		// Create mocked simulation context that blocks until tearDown
 		simulationContext = mockk(relaxed = true)
 		every { simulationContext.run(ofType<CoreSimulationController>()) } answers {
-			blockSim.await(10, TimeUnit.SECONDS)
+			blockSim.await(HOLD_GUARD_SECONDS, TimeUnit.SECONDS)
 		}
 
 		// Create controller and key bindings on EDT (Swing components require EDT)

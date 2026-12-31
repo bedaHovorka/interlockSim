@@ -23,6 +23,9 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.publish
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsCollectionService
 import cz.vutbr.fit.interlockSim.testutil.FakeMetricsCollectionService
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_MILLIS
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
+import cz.vutbr.fit.interlockSim.testutil.HOLD_GUARD_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.createMockShuntingContext
 import cz.vutbr.fit.interlockSim.testutil.withStartedSimulation
 import io.mockk.confirmVerified
@@ -100,7 +103,7 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 
 			// #1096 review: release now runs on a background thread (after persistence — see
 			// releaseHappensAfterPersistenceOnStop) — poll before the synchronous verifies below.
-			verify(timeout = 5000, exactly = 1) { measuringAdapter.releaseAgent() }
+			verify(timeout = HANG_GUARD_MILLIS, exactly = 1) { measuringAdapter.releaseAgent() }
 			verify(exactly = 1) { measuringAdapter.logFinalSummary() }
 			confirmVerified(measuringAdapter)
 		}
@@ -171,8 +174,8 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 		context.scope.declare(runRecorder)
 
 		frame.withStartedSimulation(context) {
-			verify(timeout = 5000) { runRecorder.finish(RunEndCause.STARVED) }
-			verify(timeout = 5000) { runRecorder.logFinalSummary(wiredDispatcher = false) }
+			verify(timeout = HANG_GUARD_MILLIS) { runRecorder.finish(RunEndCause.STARVED) }
+			verify(timeout = HANG_GUARD_MILLIS) { runRecorder.logFinalSummary(wiredDispatcher = false) }
 			SwingUtilities.invokeAndWait {
 				assertThat(frame.statusBar.isStarvedIndicatorVisible()).isTrue()
 				assertThat(frame.statusBar.starvedIndicatorText()).isEqualTo(StatusBar.STARVED_BADGE_TEXT)
@@ -198,7 +201,7 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 		context.scope.declare<MetricsCollectionService>(FakeMetricsCollectionService(completedTrains = 1))
 
 		frame.withStartedSimulation(context) {
-			verify(timeout = 5000) { runRecorder.finish(RunEndCause.NATURAL_COMPLETION) }
+			verify(timeout = HANG_GUARD_MILLIS) { runRecorder.finish(RunEndCause.NATURAL_COMPLETION) }
 			SwingUtilities.invokeAndWait {
 				assertThat(frame.statusBar.isStarvedIndicatorVisible()).isFalse()
 			}
@@ -227,7 +230,7 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 				frame.setContext(context)
 				frame.startSimulation()
 			}
-			assertThat(running.await(5, TimeUnit.SECONDS)).isTrue()
+			assertThat(running.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 
 			SwingUtilities.invokeAndWait {
 				assertThat(frame.railwayNetGridCanvas.animationController!!.isActive).isTrue()
@@ -264,8 +267,8 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 			frame.stopSimulationAndAwaitStopped()
 
 			// Release now runs on a background thread — poll for it before asserting order.
-			verify(timeout = 5000) { runRecorder.finish(any()) }
-			verify(timeout = 5000) { measuringAdapter.releaseAgent() }
+			verify(timeout = HANG_GUARD_MILLIS) { runRecorder.finish(any()) }
+			verify(timeout = HANG_GUARD_MILLIS) { measuringAdapter.releaseAgent() }
 			// Pre-fix code released the agent (line 297) BEFORE finishAndPersist (line 317) —
 			// a throwing release would have lost the run JSON and the STARVED verdict (#930).
 			verifyOrder {
@@ -283,8 +286,8 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 		context.scope.publish(measuringAdapter)
 
 		frame.withStartedSimulation(context) {
-			verify(timeout = 5000) { measuringAdapter.releaseAgent() }
-			verify(timeout = 5000) { measuringAdapter.logFinalSummary() }
+			verify(timeout = HANG_GUARD_MILLIS) { measuringAdapter.releaseAgent() }
+			verify(timeout = HANG_GUARD_MILLIS) { measuringAdapter.logFinalSummary() }
 			SwingUtilities.invokeAndWait {
 				assertThat(frame.railwayNetGridCanvas.animationController!!.isActive).isFalse()
 			}
@@ -333,17 +336,12 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 			if (event.propertyName == "frozen" && !SwingUtilities.isEventDispatchThread()) {
 				running.countDown()
 				try {
-					Thread.sleep(RUN_HOLD_MAX_MS)
+					Thread.sleep(HOLD_GUARD_SECONDS * 1_000L)
 				} catch (e: InterruptedException) {
 					Thread.currentThread().interrupt()
 				}
 			}
 		}
 		return running
-	}
-
-	private companion object {
-		/** Upper bound for [holdRunUntilInterrupted]; longer than any test timeout in this class. */
-		const val RUN_HOLD_MAX_MS = 30_000L
 	}
 }

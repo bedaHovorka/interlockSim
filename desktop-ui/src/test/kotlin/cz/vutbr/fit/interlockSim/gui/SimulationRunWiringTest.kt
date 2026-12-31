@@ -39,6 +39,7 @@ import cz.vutbr.fit.interlockSim.sim.conflict.ConflictResolution
 import cz.vutbr.fit.interlockSim.sim.conflict.ConflictResolver
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsCollectionService
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsConfig
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_MILLIS
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.createMockShuntingContext
 import cz.vutbr.fit.interlockSim.testutil.flushEDT
@@ -205,7 +206,6 @@ class SimulationRunWiringTest : KoinTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 20, unit = TimeUnit.SECONDS)
 	@DisplayName("finishRun persists through the recorder and releases the agent after the finish")
 	fun finishRunPersistsThenReleases() {
 		SwingUtilities.invokeAndWait {
@@ -217,7 +217,7 @@ class SimulationRunWiringTest : KoinTestBase() {
 		SwingUtilities.invokeAndWait { wiring.finishRun(RunEndCause.MANUAL_STOP) }
 
 		// The Koog release runs on a background thread after persistence: poll it first.
-		verify(timeout = 5000, exactly = 1) { measuringAdapter.releaseAgent() }
+		verify(timeout = HANG_GUARD_MILLIS, exactly = 1) { measuringAdapter.releaseAgent() }
 		SwingUtilities.invokeAndWait {
 			verify(exactly = 1) { measuringAdapter.logFinalSummary() }
 			// #1096 review: the persistence happens BEFORE the release.

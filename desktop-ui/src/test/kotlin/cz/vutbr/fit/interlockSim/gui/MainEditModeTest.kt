@@ -40,7 +40,7 @@ private val logger = KotlinLogging.logger {}
  * - Does NOT extend KoinTestBase to avoid double Koin initialization
  * - main() starts Koin with interlockSimModule, not testModule
  * - Tagged as @Tag("integration-test") via base class
- * - Has timeout annotations to prevent 10-minute hangs
+ * - Is guarded against hangs by the default timeout of a test method (`desktop-ui/build.gradle.kts`)
  * - Properly disposes Frame instances created by main()
  * - Runs on separate integration test task
  *

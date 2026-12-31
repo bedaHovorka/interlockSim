@@ -16,6 +16,7 @@ import assertk.assertions.isFalse
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.sim.conflict.ConflictDetectedEvent
 import cz.vutbr.fit.interlockSim.sim.conflict.ConflictResolution
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.flushEDT
 import io.mockk.every
 import io.mockk.mockk
@@ -129,7 +130,7 @@ class ConflictResolutionPanelTest {
 			SwingUtilities.invokeLater { latch.countDown() }
 		}.start()
 
-		assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(latch.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 		flushEDT()
 
 		assertThat(model.size).isEqualTo(1)
@@ -216,7 +217,7 @@ class ConflictResolutionPanelTest {
 			SwingUtilities.invokeLater { latch.countDown() }
 		}.start()
 
-		assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(latch.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 		flushEDT()
 
 		assertThat(panel.isVisible).isTrue()

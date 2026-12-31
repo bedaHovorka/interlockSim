@@ -20,6 +20,8 @@ import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.sim.LoopProcess
 import cz.vutbr.fit.interlockSim.sim.SpeedControllable
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
+import cz.vutbr.fit.interlockSim.testutil.HOLD_GUARD_SECONDS
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.unmockkAll
@@ -27,7 +29,6 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import cz.vutbr.fit.interlockSim.context.SimulationController as CoreSimulationController
@@ -43,12 +44,6 @@ import cz.vutbr.fit.interlockSim.context.SimulationController as CoreSimulationC
  * not companion-object shared state). [blockSim] is counted down in [tearDown]
  * even if the test fails early, so the sim thread always unblocks and daemon threads
  * do not linger across tests.
- *
- * Three tests carry 10-second timeouts, re-baselined from measured runtimes (#753:
- * 3 x p95 with a 10-second floor); their `startedLatch.await(30 s)` waits are longer, so a
- * sim thread that never starts fails through the timeout rather than the latch assertion.
- * [nullMainProcessNoOp] keeps 30 seconds: its measured runtime under parallel load
- * (CI uses `maxParallelForks = availableProcessors()`) is above what the rule allows.
  */
 @DisplayName("SimulationController -> SpeedControllable propagation")
 class SimulationControllerSpeedPropagationTest {
@@ -96,7 +91,7 @@ class SimulationControllerSpeedPropagationTest {
 			every { ctx.mainProcess } returns mainProcess
 			every { ctx.run(ofType<CoreSimulationController>()) } answers {
 				startedLatch.countDown()
-				blockSim.await(30, TimeUnit.SECONDS)
+				blockSim.await(HOLD_GUARD_SECONDS, TimeUnit.SECONDS)
 			}
 		}
 
@@ -108,7 +103,7 @@ class SimulationControllerSpeedPropagationTest {
 		val controller = newController()
 
 		controller.start(ctx)
-		assertThat(startedLatch.await(30, TimeUnit.SECONDS)).isTrue()
+		assertThat(startedLatch.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 
 		controller.setSpeed(2.5)
 
@@ -128,7 +123,7 @@ class SimulationControllerSpeedPropagationTest {
 
 		controller.setSpeed(0.5)
 		controller.start(ctx)
-		assertThat(startedLatch.await(30, TimeUnit.SECONDS)).isTrue()
+		assertThat(startedLatch.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 
 		assertThat(process.speedMultiplier).isEqualTo(0.5)
 		assertThat(controller.runner!!.speedMultiplier).isEqualTo(0.5)
@@ -144,7 +139,7 @@ class SimulationControllerSpeedPropagationTest {
 		val controller = newController()
 
 		controller.start(ctx)
-		assertThat(startedLatch.await(30, TimeUnit.SECONDS)).isTrue()
+		assertThat(startedLatch.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 
 		controller.setSpeed(3.0) // must not throw, must not crash on the cast
 		assertThat(controller.runner!!.speedMultiplier).isEqualTo(3.0)
@@ -154,7 +149,6 @@ class SimulationControllerSpeedPropagationTest {
 	}
 
 	@Test
-	@Timeout(value = 30, unit = TimeUnit.SECONDS)
 	@DisplayName("setSpeed is a safe no-op when main process is null")
 	fun nullMainProcessNoOp() {
 		val ctx = mockContext(null)
@@ -165,7 +159,7 @@ class SimulationControllerSpeedPropagationTest {
 		// before we call setSpeed() and assert on runner.speedMultiplier.
 		// On a busy CI runner, thread scheduling can delay the sim thread by
 		// several seconds — without this await the test is non-deterministic.
-		assertThat(startedLatch.await(30, TimeUnit.SECONDS)).isTrue()
+		assertThat(startedLatch.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 
 		controller.setSpeed(1.5)
 		assertThat(controller.runner!!.speedMultiplier).isEqualTo(1.5)

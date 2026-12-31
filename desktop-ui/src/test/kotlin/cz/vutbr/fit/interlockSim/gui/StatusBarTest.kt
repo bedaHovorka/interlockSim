@@ -18,6 +18,8 @@ import assertk.assertions.isFalse
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.PROGRAM_NAME
 import cz.vutbr.fit.interlockSim.objects.core.ContextChangeEvent
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
+import cz.vutbr.fit.interlockSim.testutil.HOLD_GUARD_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.flushEDT
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
@@ -67,7 +69,7 @@ class StatusBarTest : KoinTestBase() {
 			statusBar.showTemporaryMessage("first", 60_000)
 			statusBar.showTemporaryMessage("second", 1)
 		}
-		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(HANG_GUARD_SECONDS)
 		while (statusBar.text == "second" && System.nanoTime() < deadline) Thread.sleep(5)
 
 		assertThat(statusBar.text).isEqualTo("before")
@@ -202,16 +204,19 @@ class StatusBarTest : KoinTestBase() {
 
 		// Block the EDT so the invokeLater posted by propertyChange cannot execute yet.
 		val edtBlocker = CountDownLatch(1)
-		SwingUtilities.invokeLater { edtBlocker.await(5, TimeUnit.SECONDS) }
+		SwingUtilities.invokeLater { edtBlocker.await(HOLD_GUARD_SECONDS, TimeUnit.SECONDS) }
 
-		val event = ContextChangeEvent("status", null, "background update")
-		statusBar.propertyChange(event)
+		try {
+			val event = ContextChangeEvent("status", null, "background update")
+			statusBar.propertyChange(event)
 
-		// EDT is blocked → invokeLater is queued but cannot execute → label holds old text.
-		assertThat(statusBar.text).isEqualTo(initialText)
-
-		// Release EDT, then flush so the queued update runs.
-		edtBlocker.countDown()
+			// EDT is blocked → invokeLater is queued but cannot execute → label holds old text.
+			assertThat(statusBar.text).isEqualTo(initialText)
+		} finally {
+			// Release EDT, also after a failure.
+			edtBlocker.countDown()
+		}
+		// Flush so the queued update runs.
 		flushEDT()
 		assertThat(statusBar.text).isEqualTo("background update")
 	}

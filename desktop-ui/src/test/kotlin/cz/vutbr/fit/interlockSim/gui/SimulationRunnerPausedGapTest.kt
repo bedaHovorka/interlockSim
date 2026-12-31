@@ -16,11 +16,11 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_MILLIS
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -31,13 +31,12 @@ import java.util.concurrent.atomic.AtomicReference
  * that follows the throttle (as the run loop calls them), the paced clock holds while paused, and on the resume the
  * rest of the gap is waited from where the clock stood.
  *
- * Timing: the thread states decide; [GUARD_MS] bounds each wait as a deadlock guard only. The paced clock runs on a
- * fake [SimulationRunner.nanoTime], so no wall time is measured.
+ * Timing: the thread states decide; [HANG_GUARD_MILLIS] bounds each wait as a deadlock guard only. The
+ * paced clock runs on a fake [SimulationRunner.nanoTime], so no wall time is measured.
  */
 @DisplayName("SimulationRunner: a pause during a long paced gap (Issue #1618)")
 class SimulationRunnerPausedGapTest {
 	@Test
-	@Timeout(value = 30, unit = TimeUnit.SECONDS)
 	fun `a pause in a long gap is observed at once and holds the paced clock until the resume`() {
 		val runner = SimulationRunner(mockk(relaxed = true))
 		val now = AtomicLong(0L)
@@ -78,16 +77,16 @@ class SimulationRunnerPausedGapTest {
 		assertThat(runner.pacedSimulationTime(), name = "the paced clock after the resume").isBetween(8.6, GAP_END)
 
 		sim.interrupt()
-		sim.join(GUARD_MS)
+		sim.join(HANG_GUARD_MILLIS)
 		assertThat(failure.get(), name = "failure on the gap's thread").isNull()
 	}
 
-	/** Polls [condition]; fails after [GUARD_MS], a deadlock guard that never decides a passing test. */
+	/** Polls [condition]; fails after [HANG_GUARD_MILLIS], a deadlock guard that never decides a passing test. */
 	private fun awaitCondition(
 		what: String,
 		condition: () -> Boolean
 	) {
-		val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(GUARD_MS)
+		val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(HANG_GUARD_MILLIS)
 		while (!condition()) {
 			check(System.nanoTime() < deadline) { "Timed out waiting until $what" }
 			Thread.sleep(POLL_MS)
@@ -102,7 +101,6 @@ class SimulationRunnerPausedGapTest {
 		/** A quarter of the 20 s gap (2 simulated s at 0.1x). */
 		const val QUARTER_GAP_NANOS = 5_000_000_000L
 		const val EPS = 1e-9
-		const val GUARD_MS = 10_000L
 		const val POLL_MS = 5L
 	}
 }

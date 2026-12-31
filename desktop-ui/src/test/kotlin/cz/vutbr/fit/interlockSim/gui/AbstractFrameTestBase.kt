@@ -36,7 +36,8 @@ import javax.swing.SwingUtilities
  * - Have proper Frame disposal in @AfterEach
  * - Run GUI operations on EDT via SwingUtilities.invokeAndWait
  * - Skip execution in headless environments; they fail there when [REQUIRE_DISPLAY] is `true`, as in CI (Issue #1927)
- * - Have timeout annotations to prevent indefinite hangs
+ * - Are guarded against hangs by the default timeout of a test method (`desktop-ui/build.gradle.kts`); their waits use
+ *   the constants of `testutil/HangGuards.kt`
  *
  * Subclasses should:
  * - Call super.setUp() in their @BeforeEach if they override it
@@ -58,7 +59,6 @@ import javax.swing.SwingUtilities
  *     }
  *
  *     @Test
- *     @Timeout(value = 5, unit = TimeUnit.SECONDS)
  *     fun testFrameBehavior() {
  *         // Test code here
  *     }

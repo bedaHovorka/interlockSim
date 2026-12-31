@@ -14,6 +14,7 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.flushEDT
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
@@ -98,7 +99,7 @@ class StatusBarStarvedIndicatorTest {
 			latch.countDown()
 		}.start()
 
-		assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(latch.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 		flushEDT()
 
 		assertThat(statusBar.isStarvedIndicatorVisible()).isTrue()

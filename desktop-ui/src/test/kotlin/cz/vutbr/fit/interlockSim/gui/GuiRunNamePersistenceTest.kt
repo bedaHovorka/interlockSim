@@ -28,6 +28,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunRecorder
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunSnapshotStore
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_MILLIS
 import cz.vutbr.fit.interlockSim.testutil.MockSimulationContext
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
 import cz.vutbr.fit.interlockSim.testutil.createMockShuntingContext
@@ -60,7 +61,6 @@ import javax.swing.SwingUtilities
 @DisplayName("A GUI run persists the example or XML file it ran (#1328)")
 class GuiRunNamePersistenceTest : AbstractFrameTestBase() {
 	private companion object {
-		const val WAIT_MS = 5_000L
 		const val POLL_MS = 20L
 
 		/** The XML fixture's file name: what a run from that file must persist. */
@@ -183,7 +183,7 @@ class GuiRunNamePersistenceTest : AbstractFrameTestBase() {
 
 	private fun awaitSnapshot(root: Path): DispatcherRunSnapshot {
 		val store = DefaultRunSnapshotStore(root)
-		val deadline = System.currentTimeMillis() + WAIT_MS
+		val deadline = System.currentTimeMillis() + HANG_GUARD_MILLIS
 		while (System.currentTimeMillis() < deadline) {
 			val written = store.readAll(root)
 			if (written.size == 1) return written.single()
@@ -194,7 +194,7 @@ class GuiRunNamePersistenceTest : AbstractFrameTestBase() {
 			}
 			Thread.sleep(POLL_MS)
 		}
-		throw AssertionError("No run JSON was written under $root within $WAIT_MS ms")
+		throw AssertionError("No run JSON was written under $root within $HANG_GUARD_MILLIS ms")
 	}
 
 	private fun fixtureCopyInWorkingDirectory(): File {

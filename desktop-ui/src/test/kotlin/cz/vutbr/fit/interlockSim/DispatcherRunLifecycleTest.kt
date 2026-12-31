@@ -16,6 +16,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaSimpleExecutor
 import cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter
 import cz.vutbr.fit.interlockSim.dispatcher.planner.MeasuringPlanAdapter
 import cz.vutbr.fit.interlockSim.dispatcher.publish
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_MILLIS
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.createMockShuntingContext
 import io.mockk.every
@@ -150,7 +151,7 @@ class DispatcherRunLifecycleTest : KoinTestBase() {
 
 		DispatcherRunLifecycle.releaseKoogAgentInBackground(context.scope)
 
-		verify(timeout = 5000, exactly = 1) { measuring.releaseAgent() }
+		verify(timeout = HANG_GUARD_MILLIS, exactly = 1) { measuring.releaseAgent() }
 		assertThat(releaseThreadName.get()).isNotEqualTo(Thread.currentThread().name)
 		assertThat(releaseThreadName.get()).isEqualTo("koog-agent-release")
 		context.close()
