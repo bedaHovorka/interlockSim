@@ -46,9 +46,10 @@ block reservation, dispatchers, loop scenarios. `core/CLAUDE.md` has its stricte
 - **The broker and its leader.** As a helper, the `inter-os-session-broker` is an agent of the leader session, which
   is connected with `/rc` and does what the helper cannot: it gives the topic, the exact session names
   (`ListAgents`), the owner's words, the open requests and the queues, passes each reply unchanged to the same
-  helper, runs the timers, asks the owner and writes the ledger. Quiet work (live runs, standups, long experiments)
-  needs a separate session, and the leader asks the owner to start it: `claude --agent inter-os-session-broker
-  --name inter-os-session-broker --remote-control`. Only in that form can the broker ask the owner itself. The
+  helper, runs the timers, asks the owner and writes the ledger. Quiet work (live runs, long experiments) needs a
+  separate session, and so do standups, unless the owner orders them from the helper. The leader asks the owner to
+  start it: `claude --agent inter-os-session-broker --name inter-os-session-broker --remote-control`. Once it runs, it
+  takes over the timers, and the helper gets no more calls. Only in that form can the broker ask the owner itself. The
   leader is the session that the owner names; with no other session it is yours.
 - **The agent-architect stays on opus.** Do not pass another model when you call it; a hook blocks that.
   The owner wants its designs to come from deep reasoning on a model that is strong at it.
