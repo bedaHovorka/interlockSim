@@ -398,8 +398,11 @@ sealed interface AppliedOutcome {
 		override val id: CommandId,
 		override val tickIndex: Long,
 		/**
-		 * Whether the applier refused because the live train count was at the cap, whatever the [reason]. `false` for a
-		 * refusal of the loop itself, also of its capacity gate. Read by the frozen V1 line only.
+		 * Whether the applier's live cap check found the count at the cap when it refused (the check asks the loop's
+		 * queue gate first; the gate's answer can be a not-in-queue refusal, Issue #1923). The commit path sets it
+		 * to `false`: a refusal of the loop itself, also of its capacity gate, is not the applier's live cap check.
+		 * Old constructions omit it and fall back to [reason] being [ApplyFailureCode.CAP_EXCEEDED_APPLY]. Read by
+		 * the frozen V1 line only.
 		 */
 		val liveCapReached: Boolean = reason == ApplyFailureCode.CAP_EXCEEDED_APPLY
 	) : AppliedOutcome

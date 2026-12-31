@@ -116,7 +116,12 @@ class V2ApproveTrainOutcomeLineTest {
 
 		val outcome = published.single() as AppliedOutcome.CommandOutcome
 		assertThat(outcome.call).isEqualTo("approve_train(T1)")
-		assertThat(CommandOutcomeText.of(outcome)).startsWith("REFUSED (CAP_EXCEEDED_APPLY")
+		assertThat(CommandOutcomeText.of(outcome))
+			.isEqualTo(
+				"REFUSED (CAP_EXCEEDED_APPLY, WAIT) — Admission of train T1 refused at apply time: " +
+					"the station already holds 2 concurrent trains"
+			)
+	}
 	}
 
 	@Test

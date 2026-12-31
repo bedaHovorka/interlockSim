@@ -1257,7 +1257,8 @@ class ShuntingLoop(
 	 * re-issue the refused approval by itself (Issue #1627): the train stays queued until the dispatcher
 	 * asks again.
 	 *
-	 * @return the refusal to report: [AdmissionOutcome.Refused.CAPACITY_FULL] for a queued train
+	 * @return the refusal to report: [AdmissionOutcome.Refused.CAPACITY_FULL] for a queued train, ALREADY_ADMITTED
+	 *   for one admitted before and still active, NOT_QUEUED for an unknown name
 	 * @since Issue #1627 (Goal 9B SP10.5)
 	 */
 	fun recordCapacityRefusedEntry(trainId: String): AdmissionOutcome.Refused {

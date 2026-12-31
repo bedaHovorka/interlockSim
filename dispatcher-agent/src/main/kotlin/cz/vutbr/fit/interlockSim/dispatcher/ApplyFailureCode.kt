@@ -88,6 +88,12 @@ enum class ApplyFailureCode {
 	 * Emitted since Issue #1923; before it such an approval was reported as applied, so an older run
 	 * always counts zero here. The V1 cycle message still does not show it (see
 	 * [cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome.Approved]).
+	 *
+	 * Stored vocabulary: the name of this entry is a key of `applyFailuresByCode` in the run JSON. Two entries of
+	 * this enum were added without a `DispatcherRunSnapshot.CURRENT_SCHEMA_VERSION` bump — DIVERGES_FROM_HELD_ROUTE
+	 * (#1066, commit 38adeede4) and APPROVE_REJECTED (#1923) — because typed readers skip unknown keys. The next
+	 * stored-vocabulary change on this enum must carry its history line in the "Schema versioning" KDoc
+	 * (ruling of 2026-12-31).
 	 */
 	APPROVE_REJECTED,
 
