@@ -512,6 +512,19 @@ class GuardTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assert_allowed(command)
 
+    def test_a_missing_folder_is_named_as_a_cause(self):
+        commands = (
+            "eval 'cd gone-folder-here'; git push origin passed",
+            "git -C gone-folder-here push origin passed",
+            "cd gone-folder-here; gh stack push",
+            "cd gone-folder-here; gh stack link 41 42",
+            "cd gone-folder-here; gh api -X PATCH repos/o/r/issues/1 --input payload.json",
+        )
+        for command in commands:
+            with self.subTest(command=command):
+                self.assert_blocked(command)
+                self.assertIn("a folder that is not there", self.reason)
+
     def test_stack_sync_names_the_way_out(self):
         self.assert_blocked("gh stack sync")
         self.assertIn("--force-with-lease", self.reason)

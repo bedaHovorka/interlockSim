@@ -123,6 +123,10 @@ GRAPHQL_OWNER_ONLY = re.compile(
     r"|markPullRequestReadyForReview|deleteRef)\s*\(|\bstate\s*:\s*CLOSED\b"
 )
 OWNER_ONLY = "This action belongs to the owner. Tell the owner that it is ready; do not try another route."
+UNKNOWN_DIRECTORY = (
+    "a variable in `cd` or `git -C`, `cd -`, a folder that is not there, or a `cd` in an `eval` text that "
+    "the guard cannot read"
+)
 # What scan() leaves in place of `$(...)` or backticks, with a number. It has a `$`, so a path or a
 # refspec that holds it counts as "cannot read".
 SUBSTITUTION = "$GUARD_SUBSTITUTION_"
@@ -553,7 +557,7 @@ def check_push(args, line):
         return
     if line.cwd is None:
         raise Block(
-            "the guard cannot follow the directory of this push (a variable in `cd` or `git -C`, or `cd -`). "
+            f"the guard cannot follow the directory of this push ({UNKNOWN_DIRECTORY}). "
             "Write the path out, and push in a command of its own."
         )
     cwd = line.cwd
@@ -670,7 +674,7 @@ def check_ref(cwd, source, target):
 def check_stack_push(line):
     if line.cwd is None:
         raise Block(
-            "the guard cannot follow the directory of this stack push (a variable in `cd`, or `cd -`). "
+            f"the guard cannot follow the directory of this stack push ({UNKNOWN_DIRECTORY}). "
             "Write the path out, and push in a command of its own."
         )
     if not same_repo(line.cwd):
@@ -707,7 +711,7 @@ def check_stack_link(rows, line):
             continue
         if line.cwd is None:
             raise Block(
-                "the guard cannot follow the directory of 'gh stack link' (a variable in `cd`, or `cd -`). "
+                f"the guard cannot follow the directory of 'gh stack link' ({UNKNOWN_DIRECTORY}). "
                 "Write the path out, and name the pull requests by number."
             )
         if not same_repo(line.cwd):
@@ -747,7 +751,7 @@ def read_payload(value, line):
     path = native_path(path)
     if line.cwd is None and not os.path.isabs(path):
         raise Block(
-            "the guard cannot follow the directory of this payload file (a variable in `cd`, or `cd -`). "
+            f"the guard cannot follow the directory of this payload file ({UNKNOWN_DIRECTORY}). "
             "Write the directory and the path out."
         )
     written = line.raw.count(os.path.basename(path)) > 1
