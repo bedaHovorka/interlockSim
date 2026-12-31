@@ -25,7 +25,9 @@ import cz.vutbr.fit.interlockSim.di.coreModule
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
 import cz.vutbr.fit.interlockSim.persistence.RunRecordJsonWriter
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
+import cz.vutbr.fit.interlockSim.sim.LoopProcess
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
+import cz.vutbr.fit.interlockSim.sim.TextReporter
 import cz.vutbr.fit.interlockSim.sim.Verbosity
 import cz.vutbr.fit.interlockSim.sim.onRunEnded
 import cz.vutbr.fit.interlockSim.testutil.FaultInjectionProcessFixture
@@ -58,12 +60,17 @@ import kotlin.test.assertFailsWith
  * with the end cause ENGINE_STALLED; past the grace period the minimal run JSON is written before the exit.
  * Issue #1776: a run that returned with a recorded end cause exits 1 with TERMINATED_EARLY, also near the
  * horizon; when such a run also threw, the recorded end decides the exit code, so an engine stall keeps 3.
+ * Issue #1968: a returned run short of the horizon with no recorded failure exits 1 and is persisted as
+ * TERMINATED_EARLY, also without a runs root; a bare cancellation out of the run without a recorded failure is
+ * likewise persisted as TERMINATED_EARLY; a SIGINT before the end keeps 130 and persists nothing.
  */
 class RunSimPersistsFailedRunTest {
 	private companion object {
 		const val END_TIME: Long = 120L
 		const val FAULT_AT = 20.0
 		const val FILE_NAME = "vyhybna.xml"
+		const val RULE_BASED = "rule_based"
+		const val NO_DISPATCHER = "no_dispatcher"
 		const val STEP_NANOS = 10_000_000_000L
 		const val NO_GRACE_EXPIRY_SECONDS = 1.0e9
 
@@ -92,13 +99,16 @@ class RunSimPersistsFailedRunTest {
 
 	private fun newRoot(tag: String): String {
 		val root = "${tempDirectory().trimEnd('/')}/fast-sim-sim-$tag-${currentTimeMillisKMP()}"
-		createdPaths += listOf(root, "$root/rule_based")
+		createdPaths += listOf(root, "$root/$RULE_BASED", "$root/$NO_DISPATCHER")
 		return root
 	}
 
-	/** The single run JSON written under [root], recorded for clean-up. */
-	private fun writtenFile(root: String): String {
-		val path = checkNotNull(listRunFiles("$root/rule_based").singleOrNull()) { "one run JSON under $root" }
+	/** The single run JSON written under [root] for the [arm], recorded for clean-up. */
+	private fun writtenFile(
+		root: String,
+		arm: String = RULE_BASED
+	): String {
+		val path = checkNotNull(listRunFiles("$root/$arm").singleOrNull()) { "one run JSON under $root/$arm" }
 		createdPaths += path
 		return path
 	}
@@ -209,7 +219,7 @@ class RunSimPersistsFailedRunTest {
 			}
 
 		assertThat(exit, name = "exit code").isEqualTo(SIGINT_EXIT_CODE)
-		assertThat(listRunFiles("$root/rule_based"), name = "written files").isEmpty()
+		assertThat(listRunFiles("$root/$RULE_BASED"), name = "written files").isEmpty()
 	}
 
 	@Test
@@ -277,12 +287,111 @@ class RunSimPersistsFailedRunTest {
 		assertThat(field(path, "endCause"), name = "end cause").isEqualTo(RunRecordJsonWriter.END_ENGINE_STALLED)
 	}
 
-	/** Runs [stop] at [STOP_AT] simulated seconds, as an error or a graceful end from inside the run. */
+	@Test
+	fun `a graceful stop short of the horizon exits 1 and is persisted as terminated early - Issue 1968`() {
+		val root = newRoot("short-stop")
+		val ctx = NativeContextFactory().createFromXml(EmbeddedResources.VYHYBNA_XML)
+		val persistence = RunRecordPersistence(root, simRunName(FILE_NAME), END_TIME)
+
+		val exit =
+			runSimContext(ctx, END_TIME, Verbosity.QUIET, persistence) { loop ->
+				activateAtFirstControlStep(loop, StoppingProcess(FAULT_AT) { ctx.stop() })
+			}
+
+		assertThat(field(writtenFile(root), "endCause"), name = "end cause")
+			.isEqualTo(RunRecordJsonWriter.END_TERMINATED_EARLY)
+		assertThat(exit, name = "exit code").isEqualTo(1)
+	}
+
+	@Test
+	fun `a run whose events run out after a silent cancellation exits 1 - Issue 1968`() {
+		// The body of the only process is cancelled: kDisco ends it without a failure, and no event is left.
+		val root = newRoot("silent-cancellation")
+		val ctx = NativeContextFactory().createFromXml(EmbeddedResources.VYHYBNA_XML)
+		val persistence = RunRecordPersistence(root, simRunName(FILE_NAME), END_TIME)
+		ctx.setMainProcess(CancelledMainProcess())
+
+		val exit =
+			try {
+				ctx.run()
+				finishReturnedRun(
+					reporter = TextReporter(Verbosity.QUIET),
+					ctx = ctx,
+					persistence = persistence,
+					endTime = END_TIME
+				)
+			} finally {
+				ctx.close()
+			}
+
+		assertThat(ctx.lastRunEndTime, name = "reached time").isEqualTo(FAULT_AT)
+		assertThat(ctx.runEnd.value?.failure, name = "recorded end failure").isNull()
+		assertThat(field(writtenFile(root, NO_DISPATCHER), "endCause"), name = "end cause")
+			.isEqualTo(RunRecordJsonWriter.END_TERMINATED_EARLY)
+		assertThat(exit, name = "exit code").isEqualTo(1)
+	}
+
+	@Test
+	fun `a run that stops short exits 1 also without a runs root - Issue 1968`() {
+		val ctx = NativeContextFactory().createFromXml(EmbeddedResources.VYHYBNA_XML)
+
+		val exit =
+			runSimContext(ctx, END_TIME, Verbosity.QUIET, persistence = null) { loop ->
+				activateAtFirstControlStep(loop, StoppingProcess(FAULT_AT) { ctx.stop() })
+			}
+
+		assertThat(exit, name = "exit code").isEqualTo(1)
+	}
+
+	@Test
+	fun `a run that stops short after SIGINT exits 130 and is not persisted - Issue 1968`() {
+		val root = newRoot("short-sigint")
+		val ctx = NativeContextFactory().createFromXml(EmbeddedResources.VYHYBNA_XML)
+		val persistence = RunRecordPersistence(root, simRunName(FILE_NAME), END_TIME)
+
+		val exit =
+			runSimContext(ctx, END_TIME, Verbosity.QUIET, persistence) { loop ->
+				activateAtFirstControlStep(
+					loop,
+					StoppingProcess(FAULT_AT) {
+						SignalState.INTERRUPTED.value = 1
+						ctx.stop()
+					}
+				)
+			}
+
+		assertThat(exit, name = "exit code").isEqualTo(SIGINT_EXIT_CODE)
+		assertThat(listRunFiles("$root/$RULE_BASED"), name = "written files").isEmpty()
+	}
+
+	@Test
+	fun `a bare cancellation out of a run without a failure is persisted as terminated early - Issue 1968`() {
+		val root = newRoot("bare-cancellation")
+		val ctx = NativeContextFactory().createFromXml(EmbeddedResources.VYHYBNA_XML)
+		val persistence = RunRecordPersistence(root, simRunName(FILE_NAME), END_TIME)
+		ctx.onRunEnded { throw CancellationException("injected at the run end") }
+
+		assertFailsWith<CancellationException> { runSimContext(ctx, END_TIME, Verbosity.QUIET, persistence) }
+
+		assertThat(field(writtenFile(root), "endCause"), name = "end cause")
+			.isEqualTo(RunRecordJsonWriter.END_TERMINATED_EARLY)
+	}
+
+	/** A main process whose body is cancelled at [FAULT_AT] simulated seconds. */
+	private class CancelledMainProcess : LoopProcess() {
+		override suspend fun iteration() {
+			hold(FAULT_AT)
+			throw CancellationException("injected into a process body")
+		}
+	}
+
+	/** Runs [stop] at [at] simulated seconds, as an error or a graceful end from inside the run. */
 	private class StoppingProcess(
+		private val at: Double = STOP_AT,
 		private val stop: () -> Unit
 	) : Process() {
 		override suspend fun actions() {
-			hold(STOP_AT)
+			hold(at)
 			stop()
 		}
 	}
@@ -346,8 +455,8 @@ class RunSimPersistsFailedRunTest {
 		ctx.runHarnessSettings.engineStallSink(EngineStallReport(FAULT_AT))
 		ctx.runHarnessSettings.exitAction?.invoke(ENGINE_STALLED_EXIT_CODE)
 
-		val path = checkNotNull(listRunFiles("$root/no_dispatcher").singleOrNull()) { "one minimal run JSON" }
-		createdPaths += listOf("$root/no_dispatcher", path)
+		val path = checkNotNull(listRunFiles("$root/$NO_DISPATCHER").singleOrNull()) { "one minimal run JSON" }
+		createdPaths += listOf("$root/$NO_DISPATCHER", path)
 		assertThat(field(path, "endCause"), name = "end cause").isEqualTo(RunRecordJsonWriter.END_ENGINE_STALLED)
 		assertThat(field(path, "example"), name = "example").isEqualTo("sim-$FILE_NAME")
 		// Issue #1823: a native run has no Java runtime.
@@ -370,7 +479,7 @@ class RunSimPersistsFailedRunTest {
 			assertThat(late, name = "the late full record").isEqualTo(PersistOutcome.AlreadyWritten)
 		}
 		// The example wires the synchronous dispatcher: look under both arm directories.
-		val directories = listOf("$root/no_dispatcher", "$root/rule_based")
+		val directories = listOf("$root/$NO_DISPATCHER", "$root/$RULE_BASED")
 		val files = directories.flatMap { listRunFiles(it) }
 		createdPaths += directories + files
 		assertThat(files.size, name = "files in the runs root").isEqualTo(1)

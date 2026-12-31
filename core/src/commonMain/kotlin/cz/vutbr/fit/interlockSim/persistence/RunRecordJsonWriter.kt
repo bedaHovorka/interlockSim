@@ -377,7 +377,11 @@ object RunRecordJsonWriter {
 			else -> END_NATURAL_COMPLETION
 		}
 
-	private fun reachedHorizon(
+	/**
+	 * Whether a run that [reached] this simulated time counts as complete for the [requested] end time: short of it by
+	 * at most 5 % or 1 s, whichever is more. The native exit code uses it too (Issue #1968). `true` without a horizon.
+	 */
+	fun reachedHorizon(
 		reached: Double,
 		requested: Double?
 	): Boolean {

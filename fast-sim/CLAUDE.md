@@ -44,6 +44,12 @@ path goes to stderr. `sim` mode accepts the flag too (Issue #1485) and files its
 `sim-<file base name>`, a completed run and a failed one alike.
 A run that received SIGINT is not persisted.
 
+**Exit codes:** 0 = the run returned and reached its end time or came within the tolerance of it (a returned run with
+no reached time also exits 0, defensively), 1 = a failure, or a run that stopped short of its end time (Issue #1968,
+same tolerance as the end cause in the run JSON; a requested end time of 0 s or less always counts as complete — the
+CLI does not reject it), 2 = bad arguments, 3 = engine stall, 130 = a SIGINT while the run ended failed or short of
+its end time. SIGINT alone does not stop a run: it only sets a flag.
+
 Tests use `kotlin.test` only — no JUnit, no test tags. Benchmarking:
 `benchmark/benchmark.sh` and [../docs/FAST_SIM_BENCHMARK.md](../docs/FAST_SIM_BENCHMARK.md).
 
