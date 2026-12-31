@@ -725,15 +725,41 @@ class AgentLoopDriverTest {
 		}
 
 		@Test
-		@DisplayName("a signal timeout still calls awaitIfPaused so pause/step is honoured")
-		fun signalTimeoutStillHonoursPause() {
+		@DisplayName("a signal timeout does not wait for the pause, so the driver sees a stop in Pause (#1954)")
+		fun signalTimeoutDoesNotWaitForThePause() {
 			val signal = mockk<SnapshotSignal> { every { await() } returns false }
 			val driver = AgentLoopDriver(perceptionPort, planner, commandQueue, controller, snapshotSignal = signal)
 
 			runBlocking { driver.runCycle() }
 
-			assertThat(controller.awaitCalls).isEqualTo(1)
+			assertThat(controller.awaitCalls).isEqualTo(0)
 			assertThat(controller.throttleCalls).isEqualTo(0)
+		}
+
+		@Test
+		@DisplayName("a done cycle does not wait for the pause, so the next signal is served (#1954)")
+		fun doneCycleDoesNotWaitForThePause() {
+			val signal = mockk<SnapshotSignal> { every { await() } returns true }
+			val driver = AgentLoopDriver(perceptionPort, planner, commandQueue, controller, snapshotSignal = signal)
+
+			val processed = runBlocking { listOf(driver.runCycle(), driver.runCycle()) }
+
+			assertThat(processed).containsExactly(true, true)
+			assertThat(controller.awaitCalls, name = "waits for the pause").isEqualTo(0)
+		}
+
+		/** Accepted effect of #1954: the one signal that is pending at the pause starts one more cycle, never two. */
+		@Test
+		@DisplayName("pending signals start one cycle, so a pause lets at most one more start (#1954)")
+		fun pendingSignalsStartOneCycle() {
+			val signal = DefaultSnapshotSignal(awaitTimeoutMillis = 1L)
+			val driver = AgentLoopDriver(perceptionPort, planner, commandQueue, controller, snapshotSignal = signal)
+			repeat(3) { signal.signal() }
+
+			val processed = runBlocking { List(4) { driver.runCycle() } }
+
+			assertThat(processed).containsExactly(true, false, false, false)
+			coVerify(exactly = 1) { planner.plan(any()) }
 		}
 
 		@Test

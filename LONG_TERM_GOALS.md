@@ -762,7 +762,8 @@ the V2 tools in #1934) and drops earlier reasoning (#1831). The other limits are
 
 **Start (owner, 2026-12-31).** Goal 9C is planned only when all three are true:
 1. all goals planned before it are finished;
-2. all bugs are resolved, everywhere, also those in the milestone Goal 9C itself;
+2. all bugs are resolved, everywhere, also those in the milestone Goal 9C itself, except #1831 and #1948: these two go
+   into a first order of Goal 9C (owner, 2026-12-31);
 3. the issues of Goal 9C are the majority of all open issues.
 
 This closes the open point R133 and replaces its two statements: "after Goals 5, 3B and 12" (drift list of
@@ -1263,7 +1264,8 @@ The following categories of goals were deferred for future consideration:
 
 **Document Version:** 1.2
 **Created:** 2026-01-09
-**Last Updated:** 2026-12-31 (#1916) — the three start conditions of Goal 9C (owner, 2026-12-31).
+**Last Updated:** 2026-12-31 (#1954) — condition 2 for the start of Goal 9C: #1831 and #1948 go into its first order.
+**Previously Updated:** 2026-12-31 (#1916) — the three start conditions of Goal 9C (owner, 2026-12-31).
 **Previously Updated:** 2026-12-31 (#1908) — Goal 5 uses replay for now and needs no kDisco work (owner decision of 2026-12-30, #677).
 **Previously Updated:** 2026-12-30 (#1915) — Goal 5 can start (ruling of 2026-12-29); diversion and overtaking moved from #1496 to Goal 12 (#1909).
 **Previously Updated:** 2026-12-25 (#1764, #1734) — Goal 9B closed with a limited exit; Goal 9 named stage 9A; Goals 2B and 9C added; the A4, A6 and B2 rows and the text about removed classes brought up to date; the Goal 2 record added; the owner's order of the next goals (Goal 5, Goal 4, Goal 3B, Goal 2B, Goal 12; Goal 9C open) set into both tables and the strategy, resource, risk and totals texts.

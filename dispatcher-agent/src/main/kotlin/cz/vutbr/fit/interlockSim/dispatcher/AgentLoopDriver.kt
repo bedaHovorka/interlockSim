@@ -38,7 +38,8 @@ import kotlinx.coroutines.delay
 /**
  * Drives the dispatcher sense→decide→act loop from outside the kDisco kernel. It applies no rate: since Issue #1618
  * only the simulation thread throttles (the R10 pacing controller on the LLM arm); this thread waits only for the
- * snapshot signal, a pause ([SimulationController.awaitIfPaused]) and its [tickPeriodMs] floor.
+ * snapshot signal and its [tickPeriodMs] floor; without a signal (polling) also for a pause
+ * ([SimulationController.awaitIfPaused]).
  *
  * Each call to [runCycle] executes one complete iteration:
  * 1. **SENSE**: reads one tick-stamped record from [dispatchLoopSensorPort] — the
@@ -48,8 +49,8 @@ import kotlinx.coroutines.delay
  * 3. **ACT**: posts the returned [cz.vutbr.fit.interlockSim.command.HighLevelCommand]s to
  *    [commandQueue] — a thread-safe handoff; the sim-thread
  *    [DispatchDecisionApplier] drains and applies them on the kDisco thread
- * 4. **PACE**: calls [SimulationController.awaitIfPaused] to honour pause/step
- *    requests, then holds the [tickPeriodMs] floor. The driver-thread throttle of #926/#1340 is gone (Issue #1618,
+ * 4. **PACE**: holds the [tickPeriodMs] floor; without a signal it first waits out a pause
+ *    ([SimulationController.awaitIfPaused]). The driver-thread throttle of #926/#1340 is gone (Issue #1618,
  *    traffic-simulation-expert ruling 2026-12-12): the pacing controller on the simulation thread replaces it.
  *
  * ## Threading
@@ -93,7 +94,7 @@ import kotlinx.coroutines.delay
  * @param commandQueue   Thread-safe poster to which decisions are posted, drained and applied by the
  *   sim-thread applier: a rule-based arm's [DirectDecisionHandOff] (Issue #1483), or [NoDecisionChannel] on a
  *   routed arm, which hands its cycles to [cycleHandOff] instead (Issue #1620)
- * @param controller     Pause source (PACE honours a GUI pause); injected into the driver **only** —
+ * @param controller     Pause source of the polling mode (see [awaitFreshSnapshot]); injected into the driver **only** —
  *   never exposed to [cz.vutbr.fit.interlockSim.context.SimulationEnvironment] or
  *   policy implementations
  * @param snapshotSignal Optional sim-to-driver pacing signal. When non-null,
@@ -297,8 +298,10 @@ class AgentLoopDriver(
 	 * - Polling pacing ([snapshotSignal] `null`): no wait; the freshly read snapshot is
 	 *   checked against [SimulationSnapshot.EMPTY] and against [prevSimTime] for staleness.
 	 *
-	 * In both modes, a short-circuit still calls [SimulationController.awaitIfPaused] so
-	 * pause/step requests are honoured even on a no-op cycle.
+	 * Only the polling mode waits for a pause ([SimulationController.awaitIfPaused]). With a signal the pause needs no
+	 * wait (Issue #1954): a held run sends no signal, and a "Step" in Pause can send one, which the driver must serve
+	 * while the controller still reports paused. The bounded [SnapshotSignal.await] also lets the driver see a stop in
+	 * Pause. A signal that is pending when the run pauses can start one more cycle, and only one.
 	 *
 	 * Both modes read [dispatchLoopSensorPort] exactly once; the guards test the record's
 	 * [DispatchLoopSnapshot.snapshot] (Issue #1354).
@@ -308,16 +311,10 @@ class AgentLoopDriver(
 	 */
 	private suspend fun awaitFreshSnapshot(): DispatchLoopSnapshot? {
 		if (snapshotSignal != null) {
-			if (!snapshotSignal.await()) {
-				controller.awaitIfPaused()
-				return null
-			}
+			if (!snapshotSignal.await()) return null
 			val record = dispatchLoopSensorPort.snapshot()
 			logger.debug { "AgentLoopDriver: sensed tick ${record.tick} at simTime=${record.snapshot.simTime}" }
-			if (settledPicture?.admits(record.tick) == false) {
-				controller.awaitIfPaused()
-				return null
-			}
+			if (settledPicture?.admits(record.tick) == false) return null
 			return record
 		}
 
@@ -347,7 +344,7 @@ class AgentLoopDriver(
 	/**
 	 * Executes one complete sense→decide→act→pace cycle.
 	 *
-	 * This is a `suspend` function so that [SimulationController.awaitIfPaused] (which
+	 * This is a `suspend` function so that, in polling mode, [SimulationController.awaitIfPaused] (which
 	 * is itself `suspend`) can co-operatively yield the driver coroutine while the
 	 * simulation is paused, without blocking the underlying OS thread.
 	 *
@@ -367,8 +364,8 @@ class AgentLoopDriver(
 	 *    atomic `postAll` call (on the LLM arm, one hand-over to [cycleHandOff]).  The sim-thread
 	 *    [DispatchDecisionApplier] applies them; no simulation state is mutated on
 	 *    the driver thread.
-	 * 4. **PACE** — [SimulationController.awaitIfPaused] is called first (honours
-	 *    pause/step requests), then the [tickPeriodMs] floor. The cycle applies no rate (Issue #1618): the
+	 * 4. **PACE** — the [tickPeriodMs] floor; in polling mode [SimulationController.awaitIfPaused] is called
+	 *    first. The cycle applies no rate (Issue #1618): the
 	 *    simulation thread is the only one that throttles, so the double count of #926 and the re-sleep of #1340
 	 *    cannot happen here any more.
 	 *
@@ -468,9 +465,10 @@ class AgentLoopDriver(
 			}
 		}
 
-		// 4. PACE — honour a pause, then the tickPeriodMs floor. No rate is applied on this thread (Issue #1618):
+		// 4. PACE — the tickPeriodMs floor, in polling mode after a wait for the pause. No rate is applied on this thread (Issue #1618):
 		// the simulation thread's pacing controller replaces the #926/#1340 residual-budget throttle.
-		controller.awaitIfPaused()
+		// With a signal there is no wait for the pause (Issue #1954): see awaitFreshSnapshot's KDoc.
+		if (snapshotSignal == null) controller.awaitIfPaused()
 		awaitMinimumCyclePeriod()
 		prevSimTime = snapshot.simTime
 		hasProcessedSnapshot = true

@@ -56,7 +56,9 @@ input. Stop, name the cause and ask the owner. Record a golden again only for a 
 tools or the profile, in that change's own PR. A mismatch writes the actual bodies below `build/wire-actual/`.
 
 **Freeze (Goal 9C):** the V2 cycle message and the trial corpora do not change from the acceptance run (#1829) to the
-end of the exit campaign (#1756). The V1 cycle message stays byte-equal: YOUR ROUTES (`YourRoutesBlock`) is V2 only.
+end of the exit campaign (#1756). One exception, accepted by the owner on 2026-12-31: #1923 (PR #1972) added a
+refusal line for `approve_train` to the V2 cycle message (`APPROVE_REJECTED`); a useless approval was silently
+applied before. The V1 cycle message stays byte-equal: YOUR ROUTES (`YourRoutesBlock`) is V2 only.
 
 ## How a cycle behaves
 
