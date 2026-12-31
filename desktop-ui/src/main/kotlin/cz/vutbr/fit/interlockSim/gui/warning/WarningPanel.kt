@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.gui.warning
 
 import cz.vutbr.fit.interlockSim.gui.GuiConstants
+import cz.vutbr.fit.interlockSim.gui.LAYOUT_NOTICE_KIND
 import cz.vutbr.fit.interlockSim.sim.collision.CollisionWarning
 import java.awt.BorderLayout
 import java.awt.Color
@@ -29,7 +30,7 @@ import javax.swing.event.ListDataEvent
 import javax.swing.event.ListDataListener
 
 /**
- * Warning log panel that lists collision warnings detected during simulation.
+ * Warning log panel that lists the warnings of a run and the notices about the layout.
  *
  * Each row in the list shows:
  * - A severity icon: ⚠ for a CRITICAL warning, ℹ for an advisory WARNING (a train still queued
@@ -42,7 +43,7 @@ import javax.swing.event.ListDataListener
  *
  * ```
  * ┌──────────────────────────────────────────────┐
- * │  Collision Warnings        [Clear]            │
+ * │  Warnings                  [Clear]            │
  * ├──────────────────────────────────────────────┤
  * │  ⚠ T=12.30s  [Train-A vs Train-B]            │
  * │    ReservationConflict on Block-7             │
@@ -99,7 +100,7 @@ class WarningPanel : JPanel() {
 
 	init {
 		layout = BorderLayout()
-		border = BorderFactory.createTitledBorder("Collision Warnings")
+		border = BorderFactory.createTitledBorder("Warnings")
 		preferredSize = Dimension(100, WARNING_PANEL_HEIGHT)
 
 		warningList.selectionMode = ListSelectionModel.SINGLE_SELECTION
@@ -209,7 +210,7 @@ class WarningPanel : JPanel() {
 				}
 
 				is CollisionWarning.RunNotice -> {
-					"ℹ $time  ${warning.text}"
+					if (warning.kind == LAYOUT_NOTICE_KIND) "ℹ ${warning.text}" else "ℹ $time  ${warning.text}"
 				}
 			}
 		}

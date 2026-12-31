@@ -60,6 +60,20 @@ class StatusBarTest : KoinTestBase() {
 	}
 
 	@Test
+	@DisplayName("a second temporary message does not bring the first one back (#1956)")
+	fun secondTemporaryMessageDoesNotBringTheFirstOneBack() {
+		SwingUtilities.invokeAndWait {
+			statusBar.text = "before"
+			statusBar.showTemporaryMessage("first", 60_000)
+			statusBar.showTemporaryMessage("second", 1)
+		}
+		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+		while (statusBar.text == "second" && System.nanoTime() < deadline) Thread.sleep(5)
+
+		assertThat(statusBar.text).isEqualTo("before")
+	}
+
+	@Test
 	@DisplayName("status bar has correct preferred size")
 	fun statusBarHasCorrectPreferredSize() {
 		// Verify preferred size is set

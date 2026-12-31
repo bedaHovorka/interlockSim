@@ -15,6 +15,7 @@ import cz.vutbr.fit.interlockSim.context.navigation.buildConflictingRoutesView
 import cz.vutbr.fit.interlockSim.context.navigation.throughRouteCapacityOf
 import cz.vutbr.fit.interlockSim.dispatcher.publish
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
+import cz.vutbr.fit.interlockSim.gui.entrySignalNotices
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicInOut
 import cz.vutbr.fit.interlockSim.ports.ConflictingRoutesView
 import cz.vutbr.fit.interlockSim.ports.ThroughRouteCapacity
@@ -100,7 +101,8 @@ internal object FileRunWiring {
 		}
 		// Issue #1616: the GUI run writes a run JSON, so every start of a file gets the count.
 		wireConflictOverlapCount(context)
-		context.scope.publish(FileRunFindings(fit.reasons, crossingNotices(context, conflictsOf)))
+		val notices = entrySignalNotices(context) + crossingNotices(context, conflictsOf)
+		context.scope.publish(FileRunFindings(fit.reasons, notices))
 	}
 
 	/** Why the layout does not fit the dispatcher, and how many station tracks its trains can use. */

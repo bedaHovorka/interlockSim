@@ -17,10 +17,17 @@ import assertk.assertions.isFalse
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.ContextChangeListener
+import cz.vutbr.fit.interlockSim.context.EditingContextFactory
+import cz.vutbr.fit.interlockSim.objects.cells.InOut
+import cz.vutbr.fit.interlockSim.objects.core.Cell
 import cz.vutbr.fit.interlockSim.objects.core.ContextChangeEvent
+import cz.vutbr.fit.interlockSim.objects.tracks.SimpleTrackBlock
+import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
+import cz.vutbr.fit.interlockSim.util.Point
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.koin.test.get
 import java.io.File
 
 /**
@@ -30,7 +37,7 @@ import java.io.File
  * callback invocation, and file path management.
  */
 @DisplayName("ModificationTracker")
-class ModificationTrackerTest {
+class ModificationTrackerTest : KoinTestBase() {
 	private lateinit var tracker: ModificationTracker
 	private var callbackInvoked: Boolean = false
 	private var lastCallbackValue: Boolean? = null
@@ -188,6 +195,22 @@ class ModificationTrackerTest {
 	fun propertyChangeWithJoinFailedDoesNotMarkDirty() {
 		val event = ContextChangeEvent(ContextChangeListener.JOIN_FAILED, null, "error")
 		tracker.propertyChange(event)
+		assertThat(tracker.isDirty()).isFalse()
+	}
+
+	@Test
+	@DisplayName("a refused connection in a real editing context does not mark dirty (#1962)")
+	fun refusedConnectionDoesNotMarkDirty() {
+		get<EditingContextFactory>().createEmptyContext().use { context ->
+			val first = InOut("First", false, Cell.SpatialType.HORIZONTAL)
+			val second = InOut("Second", false, Cell.SpatialType.HORIZONTAL)
+			context.putCell(Point(1, 5), first)
+			context.putCell(Point(2, 5), second)
+			context.addPropertyChangeListener(tracker)
+
+			context.joinCells(Point(1, 5), Point(2, 5), SimpleTrackBlock(first, second, 100.0, 80.0))
+		}
+
 		assertThat(tracker.isDirty()).isFalse()
 	}
 

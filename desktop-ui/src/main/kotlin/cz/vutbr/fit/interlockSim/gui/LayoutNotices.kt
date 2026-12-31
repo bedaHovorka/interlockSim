@@ -9,11 +9,16 @@
  */
 package cz.vutbr.fit.interlockSim.gui
 
+import cz.vutbr.fit.interlockSim.context.Context
+import cz.vutbr.fit.interlockSim.context.entrySignalFindings
 import cz.vutbr.fit.interlockSim.sim.collision.CollisionWarning
+import io.github.oshai.kotlinlogging.KotlinLogging
 import java.awt.Component
 import javax.swing.JOptionPane
 import javax.swing.JScrollPane
 import javax.swing.JTextArea
+
+private val logger = KotlinLogging.logger {}
 
 private const val TEXT_ROWS = 14
 private const val TEXT_COLUMNS = 60
@@ -24,6 +29,22 @@ internal const val LAYOUT_NOTICE_KIND: String = "LAYOUT"
 /** An entry of the Warnings tab about the layout (Issue #1955), at the start of the run. */
 internal fun layoutNotice(text: String): CollisionWarning.RunNotice =
 	CollisionWarning.RunNotice(trainId = null, author = null, kind = LAYOUT_NOTICE_KIND, text = text, time = 0.0)
+
+/** How long the status bar shows a [layoutNoticeSummary]. */
+internal const val LAYOUT_NOTICE_MILLIS: Long = 10_000
+
+/** The one line of the status bar for [notices]: the first one, and how many more the Warnings tab has. */
+internal fun layoutNoticeSummary(notices: List<String>): String =
+	"⚠ ${notices.first()}" + if (notices.size > 1) " (${notices.size - 1} more in the Warnings tab)" else ""
+
+/** The texts of [entrySignalFindings] (Issue #1956). A check that fails says so and blocks nothing. */
+internal fun entrySignalNotices(context: Context<*, *>): List<String> =
+	try {
+		entrySignalFindings(context).map { it.text }
+	} catch (e: Exception) {
+		logger.warn(e) { "The check for entry signals failed" }
+		listOf("The line ends could not be checked for entry signals.")
+	}
 
 /** The text of [showNoDispatcherDialog]. The 180 s is `Train.OWNERSHIP_CONFLICT_ERROR_HORIZON_SECONDS` (internal to
  * `:core`, so the number is duplicated here; keep the two in step). */
