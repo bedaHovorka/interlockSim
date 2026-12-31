@@ -29,6 +29,8 @@ remove the check, and keep the module otherwise free of AWT.
 - **`integrationTest` probes `localhost:11434` first.** With a live Ollama it includes the `ollama-test` tests. Without
   one it fails locally with instructions, and in CI it warns and skips the tag. `:dispatcher-agent:test` never runs
   that tag.
+- **`-PwithoutOllama=true`** makes `integrationTest` leave out the `ollama-test` tests with a warning and without a probe,
+  also when an Ollama answers. Only the Docker test stage uses it; it affects no other task.
 - **The model of the `ollama-test` tests** comes from `-Dinterlocksim.dispatcher.profile=<profile id>` (an id of
   `dispatcher-model-profiles.properties`); without it, the default profile runs.
 - **A new test on an LLM example must pass without Ollama,** because CI has none and every LLM run starts with

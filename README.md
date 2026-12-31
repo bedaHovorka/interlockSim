@@ -264,7 +264,7 @@ java -jar desktop-ui/build/libs/interlockSim.jar example shuntingLoop 1024
 | `prahaHlavniNadrazi` | A large through station with 8 platform tracks and a bypass, with a throat on the north and on the south side. Low traffic: at most 4 trains at once, 8 trains per run. 5 entry/exit points on the north side, 6 on the south side, 50 switches, 29 signals. | `praha-hlavni-nadrazi-station.xml` | no |
 | `shuntingLoopAI`, `cervenyUjezdAI`, `prahaHlavniNadraziAI` | The same networks, driven by the LLM dispatcher. JVM only. | same as above | **yes** |
 
-- The network of `cervenyUjezd` and `prahaHlavniNadrazi` is a simplified model. The Praha file is **not** the real station plan (the real Praha hl.n. is a terminus; the model runs it as a through station).
+- The network of `cervenyUjezd` and `prahaHlavniNadrazi` is a simplified model. The Praha file is **not** the real station plan. The real Praha hl.n. is mainly a through station: 17 of its 22 traffic tracks run through and 5 end at a buffer ([cs.wikipedia, *Praha hlavní nádraží*](https://cs.wikipedia.org/wiki/Praha_hlavn%C3%AD_n%C3%A1dra%C5%BE%C3%AD), infobox, read 2026-12-31). The model has 9 through tracks (8 platform tracks and a bypass) and no dead-end track.
   The interlocking is also simplified on purpose. See [docs/INTERLOCKING_SCOPE_LIMITATIONS.md](docs/INTERLOCKING_SCOPE_LIMITATIONS.md).
 - `prahaHlavniNadrazi` and `prahaHlavniNadraziAI` take an optional third argument: the seed of the train generator (default `0`),
   for example `example prahaHlavniNadrazi 600 42`.

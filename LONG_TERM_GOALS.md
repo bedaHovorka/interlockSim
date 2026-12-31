@@ -51,7 +51,7 @@ to be. This document therefore names a later stage only after somebody decided i
 | 5 | **Goal 3B** | Collision detection on a separate thread, feeding the dispatcher |
 | 6 | **Goal 2B** | Incremental route reservation, always after Goal 3B |
 | 7 | **Goal 12** | Inter-station tracks and several dispatcher agents |
-| open | **Goal 9C** | What Goal 9B did not deliver; its start is not decided (see Goal 9C) |
+| later | **Goal 9C** | What Goal 9B did not deliver; planned only when three conditions are true (see Goal 9C) |
 
 ## Goals Summary Table
 
@@ -760,10 +760,13 @@ the V2 tools in #1934) and drops earlier reasoning (#1831). The other limits are
 - A track closure, a switch failure and a train that stops on its route (#1491, #1492)
 - Learning from run records (#1490) and research on more than one simulation thread (#1494)
 
-**Start (open, owner ruling R133).** Two statements exist, and the owner decides when the goal is
-planned:
-- Goal 9C is planned after Goals 5, 3B and 12 (drift list of #1434);
-- Goal 9C comes after #1823, the move to JDK 25 and a new Koog version (owner, 2026-12-24).
+**Start (owner, 2026-12-31).** Goal 9C is planned only when all three are true:
+1. all goals planned before it are finished;
+2. all bugs are resolved, everywhere, also those in the milestone Goal 9C itself;
+3. the issues of Goal 9C are the majority of all open issues.
+
+This closes the open point R133 and replaces its two statements: "after Goals 5, 3B and 12" (drift list of
+#1434) and "after #1823" (owner, 2026-12-24; #1823 is closed since 2026-12-27).
 
 **Dependencies:** Goal 9B (closed)
 
@@ -959,7 +962,8 @@ Users with disabilities can fully use InterlockSim through comprehensive accessi
 ## Implementation Strategy
 
 **Order of the next goals, owner ruling of 2026-12-25:** Goal 5, then Goal 4, Goal 3B, Goal 2B and
-Goal 12. The place of Goal 9C is open. This order wins over the older order in this document.
+Goal 12. Goal 9C comes after them: it is planned only when its three start conditions are true (owner,
+2026-12-31; see the Goal 9C section). This order wins over the older order in this document.
 Goal 5 can start now (ruling of 2026-12-29; see the Goal 5 section).
 
 **Re-planned 2026-08-23.** Phase 0 is **finished**: Goal 3, Goal 9, and Goal 10's first stage are all
@@ -1013,7 +1017,7 @@ away from this phase.
 | 5 | 3B | Snapshot Collision Detection on a Separate Thread | 2 | Feeds the resolution suggestions of Goal 9C | #1497 |
 | 6 | 2B | Incremental Route Reservation | Not estimated | Always after Goal 3B | #1499 |
 | 7 | 12 | Inter-station Tracks and Multiple Dispatcher Agents | 5 | Needs the Goal 10 dispatcher seam and Goal 1B's routing cleanup | #821 |
-| open | 9C | LLM Dispatching after Goal 9B | Not estimated | Start not decided (see Goal 9C) | #1841 |
+| later | 9C | LLM Dispatching after Goal 9B | Not estimated | Planned only when three conditions are true (see Goal 9C) | #1841 |
 
 **Next Stages totals** were not recalculated after the new order of 2026-12-25. The older total of
 15 months counted Goals 1B, 9B, 12 and 3B only.
@@ -1142,7 +1146,8 @@ Critical Path B (the ONLY schedule-critical path as of 2026-08-23): Scale -> Rea
   slack. Goal 1B also owns an unbounded piece of work — the kDisco deadlock and race-condition
   review — whose findings become its own prerequisites.
   Update 2026-12-25: Goal 1B is complete and Goal 9B is closed with a limited exit. The owner set a
-  new order: Goal 5, Goal 4, Goal 3B, Goal 2B, Goal 12. The place of Goal 9C is open.
+  new order: Goal 5, Goal 4, Goal 3B, Goal 2B, Goal 12. The place of Goal 9C was open then.
+  Update 2026-12-31: Goal 9C comes after these goals, under the three start conditions in its section.
 
 Critical Path 1: Safety Chain (re-scoped to High priority, no longer schedule-critical)
   Goal 1 (multi-train, done) -> Goal 3 (collision, shared with Path A) -> Goal 4 (interlocking)
@@ -1258,7 +1263,8 @@ The following categories of goals were deferred for future consideration:
 
 **Document Version:** 1.2
 **Created:** 2026-01-09
-**Last Updated:** 2026-12-31 (#1908) — Goal 5 uses replay for now and needs no kDisco work (owner decision of 2026-12-30, #677).
+**Last Updated:** 2026-12-31 (#1916) — the three start conditions of Goal 9C (owner, 2026-12-31).
+**Previously Updated:** 2026-12-31 (#1908) — Goal 5 uses replay for now and needs no kDisco work (owner decision of 2026-12-30, #677).
 **Previously Updated:** 2026-12-30 (#1915) — Goal 5 can start (ruling of 2026-12-29); diversion and overtaking moved from #1496 to Goal 12 (#1909).
 **Previously Updated:** 2026-12-25 (#1764, #1734) — Goal 9B closed with a limited exit; Goal 9 named stage 9A; Goals 2B and 9C added; the A4, A6 and B2 rows and the text about removed classes brought up to date; the Goal 2 record added; the owner's order of the next goals (Goal 5, Goal 4, Goal 3B, Goal 2B, Goal 12; Goal 9C open) set into both tables and the strategy, resource, risk and totals texts.
 **Previously Updated:** 2026-11-25 (#659) — Goal 6 marked complete.
