@@ -56,6 +56,8 @@ import kotlin.test.assertFailsWith
  * minor of PR #1538): a completed run and a run that a process failure ended are both written, under the run
  * name `sim-<file base name>`. A run the engine-liveness trigger of the run watchdog ended exits 3 and is written
  * with the end cause ENGINE_STALLED; past the grace period the minimal run JSON is written before the exit.
+ * Issue #1776: a run that returned with a recorded end cause exits 1 with TERMINATED_EARLY, also near the
+ * horizon; when such a run also threw, the recorded end decides the exit code, so an engine stall keeps 3.
  */
 class RunSimPersistsFailedRunTest {
 	private companion object {
@@ -238,6 +240,41 @@ class RunSimPersistsFailedRunTest {
 
 		assertThat(field(writtenFile(root), "endCause"), name = "end cause")
 			.isEqualTo(RunRecordJsonWriter.END_TERMINATED_EARLY)
+	}
+
+	@Test
+	fun `a run that throws a bare cancellation while the watchdog recorded the stall exits 3 - Issue 1776`() {
+		val root = newRoot("stall-throw")
+		val ctx = NativeContextFactory().createFromXml(EmbeddedResources.VYHYBNA_XML)
+		val persistence = RunRecordPersistence(root, simRunName(FILE_NAME), END_TIME)
+		val stuck = FaultInjectionProcessFixture.stuckAt(FAULT_AT)
+		val fakeNanos = AtomicLong(0L)
+		ctx.runHarnessSettings =
+			RunHarnessSettings(
+				// The grace path is not under test here: a fake clock would race through any short grace period.
+				watchdog = WatchdogSettings.DEFAULT.copy(graceSeconds = NO_GRACE_EXPIRY_SECONDS),
+				clock = { fakeNanos.value },
+				ticker = {
+					delay(1L)
+					if (stuck.stalled) {
+						val _ = fakeNanos.addAndGet(STEP_NANOS)
+					}
+				}
+			)
+		// The escapee of the run-end delivery carries the run's own failure as suppressed (Issue #1324), so
+		// `runFailureOf` finds the stall through the thrown end as well; the pin is that an engine stall
+		// survives both routes — the catch consults the recorded one first (Issue #1776, the JVM's
+		// `recordedEndOf` before the thrown end).
+		ctx.onRunEnded { throw CancellationException("bare injected") }
+
+		val exit =
+			runSimContext(ctx, END_TIME, Verbosity.QUIET, persistence, configure = { loop ->
+				activateAtFirstControlStep(loop, stuck)
+			})
+
+		assertThat(exit, name = "exit code").isEqualTo(ENGINE_STALLED_EXIT_CODE)
+		val path = writtenFile(root)
+		assertThat(field(path, "endCause"), name = "end cause").isEqualTo(RunRecordJsonWriter.END_ENGINE_STALLED)
 	}
 
 	/** Runs [stop] at [STOP_AT] simulated seconds, as an error or a graceful end from inside the run. */

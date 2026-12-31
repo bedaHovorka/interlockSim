@@ -72,7 +72,7 @@ class ConflictResolutionPanel : JPanel() {
 	private val resolutionList = JList(listModel)
 	private val conflictLabel = JLabel(" ")
 
-	/** The **Apply** button: disabled, with [APPLY_DISABLED_TOOLTIP], until Goal 9C (Issue #1443). */
+	/** The **Apply** button: disabled, with [APPLY_DISABLED_TOOLTIP], until Goal 9C (Issue #1759). */
 	internal val applyButton = JButton("Apply")
 
 	/**
@@ -107,7 +107,7 @@ class ConflictResolutionPanel : JPanel() {
 		val scrollPane = JScrollPane(resolutionList)
 		add(scrollPane, BorderLayout.CENTER)
 
-		// Footer: Apply button, disabled until Goal 9C (Issue #1443)
+		// Footer: Apply button, disabled until Goal 9C (Issue #1759)
 		applyButton.isEnabled = false
 		applyButton.toolTipText = APPLY_DISABLED_TOOLTIP
 		val footerPanel = JPanel(FlowLayout(FlowLayout.LEFT, 4, 2))
@@ -216,7 +216,7 @@ class ConflictResolutionPanel : JPanel() {
 		/** Foreground color for conflict-label text. */
 		val CONFLICT_COLOR: Color = GuiConstants.CONFLICT_LABEL_COLOR
 
-		/** Tooltip of the disabled **Apply** button (Issue #1454). */
+		/** Tooltip of the disabled **Apply** button (Issue #1454, #1842). */
 		const val APPLY_DISABLED_TOOLTIP: String =
 			"Suggestions are advisory; this version cannot carry them out"
 	}

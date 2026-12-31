@@ -213,8 +213,9 @@ private fun parseVerbosity(args: Array<String>): Verbosity =
  *   under `sim-<file base name>`
  * - No args or unknown command → print usage to stderr, exit 2
  *
- * Exit codes: 0 = success, 1 = simulation/runtime error, 2 = invalid arguments, 3 = the run watchdog found
- * simulated time stopped (Issue #1485), 130 = interrupted (SIGINT)
+ * Exit codes: 0 = success, 1 = simulation/runtime error, also a run that returned with a recorded failure
+ * (Issue #1776), 2 = invalid arguments, 3 = the run watchdog found simulated time stopped (Issue #1485),
+ * 130 = interrupted (SIGINT)
  *
  * @since Issue #415 (fast-sim native CLI)
  */
@@ -355,9 +356,10 @@ internal fun simRunName(path: String): String = "sim-${path.substringAfterLast('
  * (Issue #1485): `null` by default, so a test never ends its process; `runSim` passes [NATIVE_PROCESS_EXIT].
  * Closes [ctx].
  *
- * @return the exit code: [ENGINE_STALLED_EXIT_CODE] for a run the engine-liveness trigger ended, 1 for a run
- *   that returned with a recorded failure (Issue #1776), [SIGINT_EXIT_CODE] for a failed run that SIGINT reached;
- *   any other thrown failure propagates.
+ * @return the exit code. A run that returned: [finishReturnedRun] decides it — 0, else [SIGINT_EXIT_CODE],
+ *   [ENGINE_STALLED_EXIT_CODE] or 1, the recorded end deciding first (Issue #1776). A run that threw:
+ *   [ENGINE_STALLED_EXIT_CODE] when the recorded or the thrown failure is an engine stall (the recorded end
+ *   deciding, Issue #1776), [SIGINT_EXIT_CODE] when only SIGINT reached the run, else the failure propagates.
  */
 internal fun runSimContext(
 	ctx: DefaultSimulationContext,
@@ -407,7 +409,8 @@ private fun finishReturnedRun(
 		return 0
 	}
 	// An errorStop records the message of its error, or an empty one, and the error itself as the cause.
-	val reason = failure.message?.ifEmpty { null } ?: (failure.cause ?: failure)::class.simpleName.orEmpty()
+	val reason =
+		failure.message?.ifEmpty { null } ?: (failure.cause ?: failure)::class.simpleName.orEmpty().ifEmpty { "unknown" }
 	eprintln("Error: the run ended early: $reason")
 	persistence?.let { persistRecordedFailure(it, ctx, failure) }
 	return if (isInterrupted()) SIGINT_EXIT_CODE else engineStalledExitCode(failure) ?: FAILED_RUN_EXIT_CODE
@@ -457,13 +460,17 @@ internal fun persistFailedRun(
 /**
  * Persists the run of [ctx] that threw [thrown]: with the failure the context recorded as the run's one end cause when
  * there is one, else with [thrown] itself (Issue #1776; the order of the JVM's `Main.runAndReport`).
+ *
+ * @return what [persistRecordedFailure] (the recorded end) or [persistFailedRun] ([thrown]) did; `null` for any
+ *   other failure in [thrown] or when the file could not be written.
  */
 private fun persistThrownRun(
 	persistence: RunRecordPersistence,
 	ctx: DefaultSimulationContext,
 	thrown: Exception
 ): PersistOutcome? {
-	// Decided by the recorded end, not by the outcome: a file that could not be written is not written again.
+	// The recorded end decides which failure the JSON holds; the persist outcome itself (AlreadyWritten, an
+	// interrupt, a write failure) is only reported on stderr and writes nothing again.
 	val recorded = ctx.runEnd.value?.failure
 	return if (recorded != null) {
 		persistRecordedFailure(persistence, ctx, recorded)
@@ -475,6 +482,9 @@ private fun persistThrownRun(
 /**
  * Persists the run of [env] with its recorded [failure]: with its own end cause when it has one ([persistFailedRun]),
  * else as a run that ended early (an `errorStop` records a plain [SimulationException]; Issue #1776).
+ *
+ * @return what [persistFailedRun] or [persistAndReport] (`endedEarly`) did; `null` when the file could not be
+ *   written.
  */
 private fun persistRecordedFailure(
 	persistence: RunRecordPersistence,
