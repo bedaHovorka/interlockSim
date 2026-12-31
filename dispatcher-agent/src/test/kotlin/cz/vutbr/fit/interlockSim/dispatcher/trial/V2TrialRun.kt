@@ -328,6 +328,7 @@ class V2TrialRun(
 					networkActuator = actuator,
 					onApproveTrain = { loop.approveQueuedTrain(it) },
 					activeTrainCountProvider = { loop.getApprovedTrains().size },
+					onApplyTimeCapacityRefusal = loop::recordCapacityRefusedEntry,
 					maxConcurrentTrains = loop.stationCapacity,
 					snapshotSource = loop::latestDispatchLoopSnapshot,
 					routed = pipeline,
