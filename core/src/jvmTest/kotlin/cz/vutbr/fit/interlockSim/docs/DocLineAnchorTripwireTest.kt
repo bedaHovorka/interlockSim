@@ -371,7 +371,7 @@ class DocLineAnchorTripwireTest {
 		const val SKIPPED_DIRECTORIES_PROPERTY = "anchorSkippedDirectories"
 
 		val SKIPPED_DIRECTORIES =
-			setOf("build", ".git", ".gradle", ".kotlin", ".idea", ".worktrees", ".claude", "node_modules")
+			setOf("build", ".git", ".gradle", ".kotlin", ".idea", ".worktrees", ".claude", ".superpowers", "node_modules")
 
 		/**
 		 * `[path/]Name.kt:12` or `[path/]Name.kt:12-30`; group 1 = path and name, 2 = first line, 3 = last line.
