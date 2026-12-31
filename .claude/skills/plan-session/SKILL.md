@@ -55,7 +55,8 @@ If the superpowers plugin is installed, this skill works together with `superpow
    were 2.5 to 10 times too high. The work before the first PR took 0.5 to 0.7 hours in
    #1879, #1891 and #1892; of the two estimates that existed (#1879 and #1892), both were 2 to 4 times too high.
    For small bug fixes and test work from an election list, start from 0.1 days per pull request: #1964, #1965,
-   #1966, #1970 and #1972 had 0.2 to 0.4 days in the plan and took about 0.1 or less to the handover.
+   #1966, #1970 and #1972 had 0.2 to 0.4 days in the plan and took about 0.1 or less to the handover. For a stack of
+   them, do not add the days of the rows: #1975 to #1984 (7 rows) had 1.0 days in the plan and took 0.2.
    Calculate run hours
    from code and measured rates (runs x cycles x seconds per cycle). If no similar past work exists, say
    so. For dispatcher or prompt work the estimate comes from the `agent-design` skill.

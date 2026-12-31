@@ -221,23 +221,16 @@ internal class ReservationTargetDiscovery(
 			return emptyList()
 		}
 		// Every candidate is evaluated (Issue #970 ruling: never report an unevaluated candidate
-		// as unavailable), so the lazy sequence is materialised. isPathAvailableFor is read-only,
+		// as unavailable), so the lazy sequence is materialised. evaluateTargets is read-only,
 		// so the extra evaluations past the first available target change no state and the pick
 		// stays byte-identical.
-		// Issue #1359: a block-free target is narrowed further to one with a route that is both
-		// block-free and switch-compatible, so the observation does not offer a target the
-		// interlocking would refuse under SI-5. Only here: evaluateTargets also serves the exit
-		// probe isAnyNextTargetAvailable, which keeps its block-only answer.
+		// Issue #1359: the one route that makes a target available must also be switch-compatible,
+		// so the observation does not offer a target the interlocking would refuse under SI-5.
+		// Only here: the exit probe isAnyNextTargetAvailable keeps its block-only answer.
 		val candidates =
-			evaluateTargets(dynamicStart, targets, ownerTrainId, failFastOverBudget = false)
-				.map { candidate ->
-					if (candidate.available) {
-						val fits = hasFreeSwitchCompatibleRoute(dynamicStart, candidate.separator, ownerTrainId)
-						candidate.copy(available = fits)
-					} else {
-						candidate
-					}
-				}.toList()
+			evaluateTargets(dynamicStart, next, targets, failFastOverBudget = false) { path ->
+				areBlocksAvailable(path, ownerTrainId) && areSwitchesCompatible(dynamicStart, path, ownerTrainId)
+			}.toList()
 		logger.debug {
 			"findReservationTargetCandidates: ${targets.size} target(s) from $start via $next, " +
 				"available = ${candidates.filter { it.available }.map { it.separator }}"
@@ -277,8 +270,9 @@ internal class ReservationTargetDiscovery(
 		// Check if ANY semaphore has an available path: the sequence is lazy, so the targets after
 		// the first available one are never evaluated. The owner is not known on this probe path.
 		val available =
-			evaluateTargets(start, semaphores, ownerTrainId = null, failFastOverBudget = true)
-				.firstOrNull { it.available }
+			evaluateTargets(start, next, semaphores, failFastOverBudget = true) { path ->
+				areBlocksAvailable(path, ownerTrainId = null)
+			}.firstOrNull { it.available }
 		if (available != null) {
 			logger.debug {
 				"isPathToAnyNextSemaphoreAvailable: Path available to ${available.separator}"
@@ -295,8 +289,11 @@ internal class ReservationTargetDiscovery(
 	/**
 	 * The shared section-level primitive behind [findReservationTargetCandidates] and
 	 * [isAnyNextTargetAvailable] (Issue #1208): pairs each of [targets] — the result of
-	 * [findNextSemaphoresVia] for [start] — with its availability from [isPathAvailableFor] under
-	 * [ownerTrainId].
+	 * [findNextSemaphoresVia] for [start] and [next] — with its availability: some route that a train
+	 * can drive to it through [next] ([isDrivableRoute]) also passes [isRouteAvailable].
+	 *
+	 * One and the same route must pass both tests (Issue #1922). On a loop the free route can be
+	 * another one than the route through [next], and the reservation refuses it.
 	 *
 	 * Takes the target list rather than the section so a caller enumerates once and can log what it
 	 * found before anything is evaluated. The sequence is lazy: a target's availability is
@@ -304,18 +301,22 @@ internal class ReservationTargetDiscovery(
 	 * A caller that needs one answer stops early; a caller that needs them all materialises it.
 	 * It does not log, so each caller keeps its own vocabulary.
 	 *
-	 * @param failFastOverBudget passed on to [isPathAvailableFor]: `true` only for the probe
+	 * @param failFastOverBudget passed on to [probeRoutes]: `true` only for the probe
 	 *   [isAnyNextTargetAvailable] (Issue #1466); `false` for the candidate query, where an over-budget
 	 *   target reads as unavailable
+	 * @param isRouteAvailable the caller's test of the live state on one route
 	 */
 	fun evaluateTargets(
 		start: PathSeparator,
+		next: TrackSection,
 		targets: List<DynamicPathSeparator>,
-		ownerTrainId: String?,
-		failFastOverBudget: Boolean
+		failFastOverBudget: Boolean,
+		isRouteAvailable: (List<TrackSection>) -> Boolean
 	): Sequence<ReservationTargetCandidate> =
 		targets.asSequence().map { target ->
-			val available = isPathAvailableFor(start, target, DEFAULT_MAX_PATH_DEPTH, ownerTrainId, failFastOverBudget)
+			val available =
+				probeRoutes(start, target, DEFAULT_MAX_PATH_DEPTH, failFastOverBudget)
+					.any { path -> isRouteAvailable(path) && isDrivableRoute(path, next, target) }
 			ReservationTargetCandidate(target, available)
 		}
 
@@ -331,8 +332,8 @@ internal class ReservationTargetDiscovery(
 	 * the free k2 + a vB reversal while k1 is occupied), a false positive that steers target
 	 * selection onto the blocked track and deadlocks opposing trains.
 	 *
-	 * @param failFastOverBudget `true` only for the availability probes `isPathAvailable` and
-	 *   `isPathToAnyNextSemaphoreAvailable` (Issue #1466): an over-budget search throws. `false` keeps
+	 * @param failFastOverBudget `true` for the availability probe `isPathAvailable`
+	 *   (Issue #1466): an over-budget search throws. `false` keeps
 	 *   the fail-closed reading, an over-budget pair is unavailable
 	 * @throws RouteSearchBudgetExceededException with [failFastOverBudget], when the search ran over its
 	 *   node budget, so no answer is known ([probeRoutes])
@@ -392,20 +393,6 @@ internal class ReservationTargetDiscovery(
 		val blocks = extractUniqueBlocks(path)
 		return blocks.areAllFree() || (ownerTrainId != null && blocks.areAllFreeOrOwnedBy(ownerTrainId))
 	}
-
-	/**
-	 * Whether some route from [start] to [target] is both block-free ([areBlocksAvailable]) and
-	 * switch-compatible ([areSwitchesCompatible]) — the availability [findReservationTargetCandidates]
-	 * reports (Issue #1359).
-	 */
-	private fun hasFreeSwitchCompatibleRoute(
-		start: PathSeparator,
-		target: PathSeparator,
-		ownerTrainId: String?
-	): Boolean =
-		navigator.findAllSwitchConstrainedPaths(start, target, DEFAULT_MAX_PATH_DEPTH).any { path ->
-			areBlocksAvailable(path, ownerTrainId) && areSwitchesCompatible(start, path, ownerTrainId)
-		}
 
 	/**
 	 * Whether every switch [path] (a route from [start]) runs through is either unlocked, locked in
@@ -683,8 +670,7 @@ internal class ReservationTargetDiscovery(
 	 * round).
 	 *
 	 * Delegation, not a re-implementation: the navigator owns route existence, the enumeration is
-	 * cached per (start, target, max depth) and is the same one [isPathAvailableFor] and the
-	 * switch-compatibility filter of [findReservationTargetCandidates] run right after the
+	 * cached per (start, target, max depth) and is the same one [evaluateTargets] reads right after the
 	 * discovery, so each route is enumerated once (routeCache shares the answers, Issue #1359).
 	 *
 	 * Fail-closed: an enumeration that exhausted the navigator's node budget answers no route
@@ -714,10 +700,8 @@ internal class ReservationTargetDiscovery(
 		}
 
 	/**
-	 * Whether a simple switch-legal route from [start] to [target] leaves through [next] and, for
-	 * a signal, ends facing the train at the route's own last section. An empty path (which the
-	 * walk answers for the start itself, see the visited-key note in [findNextSemaphoresVia])
-	 * starts no route — that is why the empty-path check refuses it.
+	 * Whether a simple switch-legal route from [start] to [target] is one that a train can drive
+	 * through [next] ([isDrivableRoute]).
 	 */
 	private fun hasSimpleSwitchLegalRoute(
 		start: PathSeparator,
@@ -726,15 +710,26 @@ internal class ReservationTargetDiscovery(
 		failFastOverBudget: Boolean
 	): Boolean =
 		probeRoutes(start, target, DEFAULT_MAX_PATH_DEPTH, failFastOverBudget)
-			.any { path ->
-				path.isNotEmpty() &&
-					path.first() == next &&
-					(
-						target is DynamicInOut ||
-							target !is OrientedPathSeparator ||
-							semaphoreFacesArrivalVia(environment, target, path.last()) == true
-					)
-			}
+			.any { path -> isDrivableRoute(path, next, target) }
+
+	/**
+	 * Whether the switch-legal route [path] to [target] leaves through [next] and, for a signal, ends
+	 * facing the train at the route's own last section. An empty path (which the walk answers for the
+	 * start itself, see the visited-key note in [findNextSemaphoresVia]) starts no route — that is why
+	 * the empty-path check refuses it.
+	 */
+	private fun isDrivableRoute(
+		path: List<TrackSection>,
+		next: TrackSection,
+		target: DynamicPathSeparator
+	): Boolean =
+		path.isNotEmpty() &&
+			path.first() == next &&
+			(
+				target is DynamicInOut ||
+					target !is OrientedPathSeparator ||
+					semaphoreFacesArrivalVia(environment, target, path.last()) == true
+			)
 
 	/**
 	 * Process a reached separator to check if it's a valid target.

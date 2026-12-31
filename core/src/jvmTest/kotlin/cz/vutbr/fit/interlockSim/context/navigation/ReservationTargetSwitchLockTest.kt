@@ -96,9 +96,9 @@ class ReservationTargetSwitchLockTest : CommonKoinTestBase() {
 	 * SW8) shares with it. Enumerated the way the availability conjunction enumerates its route paths,
 	 * so the reserved blocks fall on exactly the paths availability is evaluated over.
 	 *
-	 * The reservation must not touch a shared block: with every route block-held, the block-only first
-	 * pass rules the target out and the two-conjunct switch pass — the code under test — is never
-	 * reached; the BRANCH route must stay block-free so only its switch lock can kill it there.
+	 * The reservation must not touch a shared block: with every route block-held, the block conjunct of the
+	 * one-pass availability rules the target out and no switch lock is reached — the code under test; the
+	 * BRANCH route must stay block-free so only its switch lock can kill it there.
 	 */
 	private fun exclusiveMainRouteBlocks(
 		start: PathSeparator,

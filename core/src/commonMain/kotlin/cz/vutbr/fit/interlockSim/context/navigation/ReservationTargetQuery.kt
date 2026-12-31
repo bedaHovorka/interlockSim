@@ -18,8 +18,9 @@ import cz.vutbr.fit.interlockSim.objects.core.OrientedPathSeparator
  *
  * @property separator The reachable separator: a forward-facing semaphore, or an InOut (always a
  *   valid terminal target — see `findNextSemaphoresVia`).
- * @property available `true` when a physically legal route to [separator] exists whose blocks are
- *   all FREE, or owned by the train the query was made for (Issue #1060), and whose every switch is
+ * @property available `true` when ONE physically legal route to [separator] exists that leaves [start]
+ *   through the forward section and ends facing the train (an InOut target is exempt, Issue #1922), whose
+ *   blocks are all FREE, or owned by the train the query was made for (Issue #1060), and whose every switch is
  *   unlocked, locked in the position that route needs, or locked by that train (Issue #1359). Always
  *   the result of a real check: no candidate is reported unavailable without the check having run.
  * @since Issue #970
@@ -51,7 +52,7 @@ fun interface ReservationTargetQuery {
 	 * Selection mirrors [PathReservationService.reservePathToAnyNextSemaphore]: determine the forward
 	 * track section from [start]'s orientation, enumerate reachable separators via that section
 	 * (InOuts prioritized over semaphores), and evaluate each one's availability
-	 * ([PathReservationService.isPathAvailable], owner-aware when [ownerTrainId] is given; a target
+	 * (owner-aware when [ownerTrainId] is given; a target
 	 * whose every block-free route needs a switch another train's live route holds locked the other
 	 * way is unavailable, Issue #1359). The list
 	 * keeps the enumeration order, so the first available element is exactly what
@@ -61,9 +62,9 @@ fun interface ReservationTargetQuery {
 	 * reachable — the caller then has nothing to choose from (the train waits), matching the prior
 	 * `AllPathsBlocked`/`NoPathExists` outcome.
 	 *
-	 * Note: like [PathReservationService.findNextReservationTarget], this does not validate that the
-	 * path goes through the required `next` block (that check needs a live reservation); see that
-	 * method's KDoc for the scope of this simplification.
+	 * Only a route that leaves through the forward section and ends facing the train (an InOut target is
+	 * exempt) counts
+	 * (Issue #1922): one and the same route must have that form, free blocks and fitting switches.
 	 *
 	 * @param start Starting oriented path separator (typically a semaphore).
 	 * @param ownerTrainId The train that would reserve the path — its own blocks count as available
