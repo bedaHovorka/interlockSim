@@ -122,7 +122,6 @@ class V2ApproveTrainOutcomeLineTest {
 					"the station already holds 2 concurrent trains"
 			)
 	}
-	}
 
 	@Test
 	fun `an approved row whose train is admitted already reads as APPROVE_REJECTED`() {
