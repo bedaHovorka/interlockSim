@@ -23,8 +23,9 @@ sys.dont_write_bytecode = True  # The gate needs a clean tree.
 import rebaseline_timeouts as script
 
 RUNS = ("r1", "r2", "r3", "r4")
-SOURCES = {"core": "core/src/jvmTest/kotlin", "desktop-ui": "desktop-ui/src/test/kotlin"}
-TASKS = {"core": "jvmTest", "desktop-ui": "test"}
+SOURCES = {"core": "core/src/jvmTest/kotlin", "desktop-ui": "desktop-ui/src/test/kotlin",
+           "dispatcher-agent": "dispatcher-agent/src/test/kotlin"}
+TASKS = {"core": "jvmTest", "desktop-ui": "test", "dispatcher-agent": "test"}
 # `relative_to` gives what it gives on Windows: a path that prints with `\`.
 WINDOWS_PATHS = r"""
 import pathlib, runpy, sys
@@ -91,7 +92,7 @@ class RebaselineTest(unittest.TestCase):
         for name in script.EXCLUDED_FILES:
             members[name].append(function("stub", "@Test", timeout(60)))
         for name, method in script.BUDGET_COUPLED:
-            members[name].append(function(method, "@Test", timeout(30)))
+            members[name].append(function(method, "@Test", timeout(600)))
         for name, method in script.JOIN_GUARD:
             members[name].append(function(f"`{method}`", "@Test", timeout(600)))
         return {
@@ -255,6 +256,35 @@ class RebaselineTest(unittest.TestCase):
             "RuleTest#equal": ("20", "20", "keep"),
             "RuleTest#long": ("4800", "4800", "lower"),
         }, "proposal_s", "new_s", "action")
+
+    def test_each_module_has_its_own_floor(self):
+        floors = {"core": 10, "desktop-ui": 180, "dispatcher-agent": 10}
+        currents = {"long": 600, "short": 60}
+        for module in floors:
+            name = f"{module.title().replace('-', '')}Test"
+            functions = [function(method, "@Test", timeout(value)) for method, value in currents.items()]
+            self.source(f"{name}.kt", kclass(name, *functions), module=module)
+            for method in currents:
+                self.case(f"pkg.{name}", f"{method}()", 1, module=module)
+        rows = self.rows()
+        self.assert_rows(rows, {
+            "CoreTest#long": ("10", "10", "lower"),
+            "CoreTest#short": ("10", "10", "lower"),
+            "DesktopUiTest#long": ("180", "180", "lower"),
+            "DesktopUiTest#short": ("180", "60", "keep"),
+            "DispatcherAgentTest#long": ("10", "10", "lower"),
+            "DispatcherAgentTest#short": ("10", "10", "lower"),
+        }, "proposal_s", "new_s", "action")
+
+    def test_apply_lowers_no_desktop_ui_value_below_the_floor(self):
+        functions = [function(f"at{value}", "@Test", timeout(value)) for value in (20, 60, 180, 300)]
+        path = self.source("FloorTest.kt", kclass("FloorTest", *functions), module="desktop-ui")
+        for value in (20, 60, 180, 300):
+            self.case("pkg.FloorTest", f"at{value}()", 1, module="desktop-ui")
+        before = path.read_text(encoding="utf-8")
+        result = self.run_script("--apply")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(before.replace(timeout(300), timeout(180)), path.read_text(encoding="utf-8"))
 
     def test_p95_leaves_out_one_slow_invocation_of_twenty(self):
         self.source("RankTest.kt", kclass("RankTest", function("often", "@RepeatedTest(5)", timeout(60))))

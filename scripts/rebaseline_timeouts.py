@@ -32,8 +32,11 @@ Inputs
                branch and is ignored.
 
 Rule
-    proposal = round_up_to_GRID(max(FACTOR x p95, FLOOR_S))       (3 x p95, at least 10 s)
+    proposal = round_up_to_GRID(max(FACTOR x p95, floor_s))       (3 x p95, at least the module floor)
     new      = min(current, proposal)                              (never raise a value)
+    The floor is floor_s in MODULES: 10 s, but 180 s for desktop-ui. There a short limit fails on a
+    loaded machine although nothing is broken (Issue #1935), so no value is lowered below the default
+    timeout of its test methods, and one at or below it is never lowered.
     Method-level @Timeout: p95 over every invocation (each repetition / parameter set).
     Class-level @Timeout: the highest per-method p95 among the methods it governs (own methods,
     @Nested classes without their own value, inherited test methods); a method's sample per run is
@@ -66,10 +69,24 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
+# floor_s: the lowest value a proposal may have in that module, in seconds.
 MODULES = {
-    "core": {"src": ["core/src/jvmTest/kotlin", "core/src/commonTest/kotlin"], "tasks": ["jvmTest", "integrationTest"]},
-    "desktop-ui": {"src": ["desktop-ui/src/test/kotlin"], "tasks": ["test", "integrationTest"]},
-    "dispatcher-agent": {"src": ["dispatcher-agent/src/test/kotlin"], "tasks": ["test", "integrationTest"]},
+    "core": {
+        "src": ["core/src/jvmTest/kotlin", "core/src/commonTest/kotlin"],
+        "tasks": ["jvmTest", "integrationTest"],
+        "floor_s": 10,
+    },
+    "desktop-ui": {
+        "src": ["desktop-ui/src/test/kotlin"],
+        "tasks": ["test", "integrationTest"],
+        # junit.jupiter.execution.timeout.testable.method.default in desktop-ui/build.gradle.kts (#1935)
+        "floor_s": 180,
+    },
+    "dispatcher-agent": {
+        "src": ["dispatcher-agent/src/test/kotlin"],
+        "tasks": ["test", "integrationTest"],
+        "floor_s": 10,
+    },
 }
 
 # Files whose @Timeout values are never touched: file name -> reason.
@@ -113,7 +130,6 @@ JOIN_GUARD = {
 OLLAMA_TAG = "ollama-test"
 
 GRID = [10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600, 900, 1200, 1800, 3600]  # seconds
-FLOOR_S = 10  # lowest proposal
 FACTOR = 3  # proposal = FACTOR x p95
 MIN_SAMPLES = 4  # fewer samples: no-data, value unchanged
 MIN_RUN_SETS = 4  # fewer complete run sets: refuse to run (the baseline set counts)
@@ -969,14 +985,14 @@ def decide_row(a, index: Index, data: Samples, repo: Path, include_coupled: bool
             p = p95(worst[1])
         else:
             p = p95(samples)
-        proposal = round_up_grid(max(FACTOR * p, FLOOR_S))
+        proposal = round_up_grid(max(FACTOR * p, MODULES[a.module]["floor_s"]))
         row["p95_s"] = f"{p:.3f}"
         row["x3_p95_s"] = f"{FACTOR * p:.3f}"
         guard = JOIN_GUARD.get((a.file.name, a.method))
         if guard is not None:
-            floor = next(g for g in GRID if g > guard)
-            if floor > proposal:
-                proposal = floor
+            above_wait = next(g for g in GRID if g > guard)
+            if above_wait > proposal:
+                proposal = above_wait
                 row["reason"] = f"join guard: in-body wait {guard} s needs a timeout above it"
         row["proposal_s"] = proposal
         if proposal < a.seconds:
