@@ -93,8 +93,9 @@ steps 2 to 4 and 6.
    - **Gate status `OK`.** `NONE` means that there is no analysis, and then "0 issues" proves nothing. This
      happens when the PR did not exist yet when CI ended: `gh run rerun <run id>`, and Sonar follows.
    - **0 open issues and 0 hotspots to review.** The gate can be `OK` with an open issue.
-   - **New coverage at least 80 %, new duplication at most 3 %.** The Sonar gate of this repo checks no
-     coverage or duplication condition; these two numbers are the session's stricter rule on top of it. An
+   - **New coverage at least 80 %, new duplication at most 3 %.** The Sonar gate checks both and fails
+     (#1981: 72.9 %). A dialog or window that has only a GUI test by hand counts as not covered: write its
+     test before the push. An
      empty `measures` list means that the PR has no new code that Sonar measures: that is fine. The value is in
      `periods[0].value`.
 

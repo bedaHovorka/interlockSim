@@ -727,17 +727,17 @@ interface PathReservationService :
 	 *
 	 * Selection mirrors [reservePathToAnyNextSemaphore]: determine the forward track
 	 * section from [start]'s orientation, enumerate reachable separators via that
-	 * section (InOuts prioritized over semaphores), and return the first whose path
-	 * is currently available ([isPathAvailable]). `null` when no FREE next separator
+	 * section (InOuts prioritized over semaphores), and return the first with an available
+	 * route through that section. `null` when no FREE next separator
 	 * exists — the caller then emits [cz.vutbr.fit.interlockSim.command.HighLevelCommand.NoOp]
 	 * and the train waits, matching the prior `AllPathsBlocked` outcome.
 	 *
-	 * Note: unlike [reservePathToAnyNextSemaphore], this does not validate that the
-	 * path goes through the required `next` block (that check needs a live
-	 * reservation). For networks with backward alternative routes that bypass the
-	 * forward section, the reserving overload may still reject a candidate this
-	 * method returns — acceptable for the `vyhybna.xml` shunting loop (no such
-	 * routes) and the determinism gate; general networks are not covered by this read-only twin.
+	 * Only a route that leaves through the forward section and ends facing the train (an InOut target is
+	 * exempt) counts, so a free way that bypasses that section, for example on a loop, makes no target
+	 * available (Issue #1922). Still, `available` does not guarantee that the reserving overload reserves
+	 * exactly that route: a two-sided InOut start, or the pick ordering on a loop, can make it reserve
+	 * another route first, which the via then rejects and rolls back before the next offered target (the
+	 * bypass check in `DefaultPathReservationService`).
 	 *
 	 * The owner-aware [findNextReservationTarget] with two parameters may return a target
 	 * whose path includes blocks the reserving train already owns; this overload keeps the
@@ -785,7 +785,9 @@ interface PathReservationService :
 	 *
 	 * 1. If `next` is null, return false (no direction to search)
 	 * 2. Find ALL semaphores reachable from `start` via `next` track section
-	 * 3. For each semaphore, check `isPathAvailable(start, semaphore)`
+	 * 3. For each semaphore, look for a route through `next` that ends facing the train (an InOut target is
+	 *    exempt) and has all
+	 *    blocks FREE (Issue #1922)
 	 * 4. Return true if ANY semaphore has a free path, false otherwise
 	 *
 	 * ## Use Case: kDisco Condition Polling
@@ -809,7 +811,7 @@ interface PathReservationService :
 	 *
 	 * @param start Starting path separator
 	 * @param next First track section after start (null if none exists)
-	 * @return true if path exists and is available (all blocks FREE), false otherwise
+	 * @return true if a route through [next] that ends facing the train has all blocks FREE, false otherwise
 	 * @throws cz.vutbr.fit.interlockSim.exceptions.RouteSearchBudgetExceededException when a route search
 	 *   to a next target ran over its node budget, so the availability is unknown (Issue #1466)
 	 * @see isPathAvailable

@@ -455,7 +455,7 @@ class ReservationTargetDiscoveryTest : PathReservationServiceTestBase() {
 			// Offer validation ran inside the discovery (Issue #1390 review round) and consumed
 			// enumerations; this pin is about evaluateTargets' laziness, so counting starts after it.
 			counting.reset()
-			val candidates = discovery.evaluateTargets(start, offers, null, failFastOverBudget = false)
+			val candidates = discovery.evaluateTargets(start, next, offers, failFastOverBudget = false) { true }
 			assertThat(counting.evaluations, name = "evaluations before iterating").isEqualTo(0)
 
 			val first = candidates.first()
@@ -486,11 +486,10 @@ class ReservationTargetDiscoveryTest : PathReservationServiceTestBase() {
 			val candidates = discovery.findReservationTargetCandidates(separator("zA") as OrientedPathSeparator, null)
 
 			assertThat(candidates.map { separatorLabel(it.separator) }).containsExactly("doB1", "doB2")
-			// Two per target: the block check of evaluateTargets, then, for a block-free target, the
-			// switch-compatibility pass (Issue #1359; a route-cache hit in a simulation context).
-			// Plus one offer-validation enumeration per distinct target from the discovery call
-			// inside (Issue #1390 review round).
-			assertThat(counting.evaluations, name = "route enumerations").isEqualTo(6)
+			// One per target: evaluateTargets checks the form, the blocks and the switches on the same
+			// route (Issue #1922). Plus one offer-validation enumeration per distinct target from the
+			// discovery call inside (Issue #1390 review round).
+			assertThat(counting.evaluations, name = "route enumerations").isEqualTo(4)
 		}
 	}
 

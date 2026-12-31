@@ -103,10 +103,12 @@ class OverBudgetProbeTest : CommonKoinTestBase() {
 		// fail-closed reading, so the query cannot start throwing if its discovery ever keeps a target.
 		val ctx = context()
 		val (from, to) = ctx.getInOuts().toList()
-		val discovery = ReservationTargetDiscovery(DefaultTopologyNavigator(ctx, routeNodeBudget = TINY_BUDGET), ctx)
+		val navigator = DefaultTopologyNavigator(ctx, routeNodeBudget = TINY_BUDGET)
+		val next = checkNotNull(navigator.getNextTrackSection(from, null))
+		val discovery = ReservationTargetDiscovery(navigator, ctx)
 
 		val evaluated =
-			discovery.evaluateTargets(from, listOf(to), ownerTrainId = null, failFastOverBudget = false).toList()
+			discovery.evaluateTargets(from, next, listOf(to), failFastOverBudget = false) { true }.toList()
 
 		assertThat(evaluated.map { it.available }, name = "availability over budget").isEqualTo(listOf(false))
 	}
