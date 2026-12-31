@@ -35,6 +35,7 @@ import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -76,7 +77,7 @@ class SemiAutoRoutedRowTest {
 		DispatchDecisionApplier(
 			queue = DirectDecisionHandOff(),
 			networkActuator = actuator,
-			onApproveTrain = { admitted += it },
+			onApproveTrain = admitting { admitted += it },
 			modeState = mode,
 			semiAutoRows = rows,
 			operatorRejectionSink = events,

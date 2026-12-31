@@ -192,9 +192,13 @@ class ExampleRegistryDriverLoopWiringTest : KoinTestBase() {
 				"the captured applier instance is absent"
 			}
 
-		val callbackField = DispatchDecisionApplier::class.java.getDeclaredField("onApplyTimeCapacityRefusal")
+		// Issue #1923: the applier hands the callback to its cap check, the one reader of it.
+		val guardField = DispatchDecisionApplier::class.java.getDeclaredField("liveCapGuard")
+		guardField.isAccessible = true
+		val guard = guardField.get(applier)
+		val callbackField = guard.javaClass.getDeclaredField("onApplyTimeCapacityRefusal")
 		callbackField.isAccessible = true
-		assertThat(callbackField.get(applier), "a wired applier delegates its refusal to the loop").isNotNull()
+		assertThat(callbackField.get(guard), "a wired applier delegates its refusal to the loop").isNotNull()
 	}
 
 	@Test

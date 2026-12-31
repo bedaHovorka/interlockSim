@@ -14,12 +14,14 @@ import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
+import cz.vutbr.fit.interlockSim.ports.AdmissionOutcome
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListenerHub
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -48,7 +50,7 @@ import java.util.concurrent.atomic.AtomicReference
 class DispatchDecisionApplierDecisionListenerTest {
 	private lateinit var networkActuator: NetworkActuatorPort
 	private val approvedTrains = mutableListOf<String>()
-	private val onApproveTrain: (String) -> Unit = { approvedTrains.add(it) }
+	private val onApproveTrain: (String) -> AdmissionOutcome = admitting { approvedTrains.add(it) }
 
 	@BeforeEach
 	fun setUp() {

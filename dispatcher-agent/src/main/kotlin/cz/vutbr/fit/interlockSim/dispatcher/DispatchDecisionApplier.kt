@@ -34,6 +34,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.RefusalPoint
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedDecision
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutedPipeline
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingRun
+import cz.vutbr.fit.interlockSim.ports.AdmissionOutcome
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRelease
@@ -149,14 +150,15 @@ import java.util.concurrent.atomic.AtomicLong
  * @param onApproveTrain    Callback invoked (on the sim thread) to admit a queued train.
  *   Typically [ShuntingLoop.approveQueuedTrain][cz.vutbr.fit.interlockSim.sim.ShuntingLoop.approveQueuedTrain].
  *
- *   Kept as a `(String) -> Unit` callback for backward compatibility; a hold goes through
- *   [trainLifecyclePort] instead, the dedicated port symmetric with [NetworkActuatorPort].
+ *   It says what came of the approval (Issue #1923): only [AdmissionOutcome.Admitted] is an admission. A hold goes
+ *   through [trainLifecyclePort] instead, the dedicated port symmetric with [NetworkActuatorPort].
  * @param activeTrainCountProvider Optional callback (on the sim thread) that returns the
  *   **live** number of currently approved trains. When non-null, the applier checks
  *   `activeTrainCountProvider() >= maxConcurrentTrains` before invoking [onApproveTrain]:
  *   if the cap is already reached, [onApproveTrain] is **not** called and an
- *   [AppliedOutcome.Approved] with `admitted = false` and reason [ApplyFailureCode.CAP_EXCEEDED_APPLY]
- *   is published through [outcomeSink]. When `null` (the default), no apply-time cap check
+ *   [AppliedOutcome.Approved] with `admitted = false` is published through [outcomeSink], with the reason
+ *   [ApplyFailureCode.CAP_EXCEEDED_APPLY], or [ApplyFailureCode.APPROVE_REJECTED] when [onApplyTimeCapacityRefusal]
+ *   answers that the train is not in the queue (Issue #1923). When `null` (the default), no apply-time cap check
  *   is performed — existing callers that rely on the inner [ShuntingLoop.approveQueuedTrain]
  *   guard are unaffected. The provider **must not throw** — an exception escapes into
  *   [onControlStep] and crashes the kDisco simulation thread (the production provider
@@ -173,12 +175,12 @@ import java.util.concurrent.atomic.AtomicLong
 class DispatchDecisionApplier(
 	private val queue: DecisionSource,
 	private val networkActuator: NetworkActuatorPort,
-	private val onApproveTrain: (trainId: String) -> Unit,
+	private val onApproveTrain: (trainId: String) -> AdmissionOutcome,
 	/**
 	 * Optional provider for the live active-train count on the sim thread. When non-null,
 	 * the cap check [maxConcurrentTrains] is enforced at apply time.
 	 */
-	private val activeTrainCountProvider: (() -> Int)? = null,
+	activeTrainCountProvider: (() -> Int)? = null,
 	/**
 	 * Optional callback invoked with the train id on the kDisco simulation thread, once per refused
 	 * ask, before an apply-time capacity refusal (an `approve_train` denied with
@@ -187,11 +189,13 @@ class DispatchDecisionApplier(
 	 * — the Start side of the loop's capacity gate, which keeps the INFO line, the wait events and
 	 * the capacity-refused record — so a refusal this applier produces before its callback reaches the
 	 * gate opens the gate's wait record as if the gate had refused; the gate's admission side ends the
-	 * wait at the eventual approval. `null` (the default) changes nothing: a caller with no loop in
-	 * scope delegates nothing. The callback must not throw — an exception escapes into
-	 * [onControlStep] and crashes the simulation thread, like the provider's contract.
+	 * wait at the eventual approval. Its answer is the reason of the refusal (Issue #1923): it checks the queue, so a
+	 * repeat or an unknown train at a full station is [ApplyFailureCode.APPROVE_REJECTED]. `null` (the default) changes
+	 * nothing: a caller with no loop in scope delegates nothing, and every refusal is the capacity's.
+	 * The callback must not throw — an exception escapes into [onControlStep] and crashes the simulation
+	 * thread, like the provider's contract.
 	 */
-	private val onApplyTimeCapacityRefusal: ((trainId: String) -> Unit)? = null,
+	onApplyTimeCapacityRefusal: ((trainId: String) -> AdmissionOutcome.Refused)? = null,
 	/**
 	 * Maximum concurrent trains allowed (only consulted when [activeTrainCountProvider]
 	 * is non-null).
@@ -265,8 +269,8 @@ class DispatchDecisionApplier(
 	 * so a GUI ("Why this route?" panel) can display its rationale.
 	 *
 	 * Dropped decisions (under [DispatcherMode.MANUAL]), [HighLevelCommand.NoOp], and
-	 * apply-time refusals (an [HighLevelCommand.ApproveTrain] refused with
-	 * [ApplyFailureCode.CAP_EXCEEDED_APPLY] — see [applyApproveTrain]) do not trigger the listener:
+	 * apply-time refusals (an [HighLevelCommand.ApproveTrain] that admitted nobody
+	 * — see [applyApproveTrain]) do not trigger the listener:
 	 * it fires only for decisions that were actually applied.
 	 *
 	 * @see cz.vutbr.fit.interlockSim.sim.DispatchDecisionListener
@@ -570,7 +574,7 @@ class DispatchDecisionApplier(
 	 *
 	 * @property decisionApplied Whether [onDecisionApplied] should fire for this decision.
 	 *   `false` only for [HighLevelCommand.NoOp], an [HighLevelCommand.ApproveTrain]
-	 *   refused at apply time ([ApplyFailureCode.CAP_EXCEEDED_APPLY]) and a V1 route command refused before the
+	 *   that admitted nobody (Issue #1923) and a V1 route command refused before the
 	 *   port ([refusedV1Route], Issue #1657).
 	 * @property denial The typed refusal to report to [actionOutcomeSink] (Issue #1464), or `null`
 	 *   on success.
@@ -782,8 +786,8 @@ class DispatchDecisionApplier(
 	 *
 	 * - the port's result when the path reached the port;
 	 * - [CommitResult.Refused] with the denial the action outcome carries when the path refused it before the
-	 *   port: the apply-time cap (`CAP_EXCEEDED_APPLY`) or a bad argument (`DROPPED_INVALID`, also one thrown by
-	 *   the executor itself);
+	 *   port: the apply-time cap (`CAP_EXCEEDED_APPLY`, or `APPROVE_REJECTED` for a train that is not queued) or a
+	 *   bad argument (`DROPPED_INVALID`, also one thrown by the executor itself);
 	 * - [CommitResult.NotCarried] when the path stopped before the port: the mode gate (a MANUAL drop or a
 	 *   SEMI_AUTO rejection, no refusal, which publish no outcome, as on the inline path) or the duplicate guard of
 	 *   a route already applied (a `ROUTE_ALREADY_HELD_TO_SAME_TARGET` refusal its action outcome carries too,
@@ -906,8 +910,8 @@ class DispatchDecisionApplier(
 		}
 	}
 
-	/** The live active-train count if a provider is wired, else `null` (no live cap is in effect). */
-	private fun liveAdmissionCount(): Int? = activeTrainCountProvider?.invoke()
+	/** The apply-time cap check of both approval paths (Issue #1923). */
+	private val liveCapGuard = LiveCapGuard(activeTrainCountProvider, onApplyTimeCapacityRefusal, maxConcurrentTrains)
 
 	/**
 	 * Carries out one part of a routed [parent] of [parts] commands (Issue #1572): the mode gate is asked once for
@@ -931,22 +935,11 @@ class DispatchDecisionApplier(
 		// guard [applyApproveTrain] applies at apply time; part one's admission counts into the cap a
 		// part two of the same parent must still respect.
 		if (command is LowLevelCommand.AdmitTrain) {
-			val liveCount = liveAdmissionCount()
-			if (liveCount != null && liveCount >= maxConcurrentTrains) {
-				// Issue #1627: the refusal's Start side is the loop's gate record, delegated before refusing.
-				onApplyTimeCapacityRefusal?.invoke(command.train)
-				logger.debug {
-					"AdmitTrain CAP_EXCEEDED_APPLY at apply time (routed parent part): " +
-						"trainId=${command.train} live=$liveCount max=$maxConcurrentTrains — admission refused"
+			val refusal =
+				liveCapGuard.refusalOf(command.train) { live ->
+					"train ${command.train} would exceed the concurrent-trains cap ($live >= $maxConcurrentTrains)"
 				}
-				return CommitResult.Refused(
-					Denial.Plain(
-						DenialCode.CAP_EXCEEDED_APPLY,
-						"train ${command.train} would exceed the concurrent-trains cap " +
-							"($liveCount >= $maxConcurrentTrains)"
-					)
-				)
-			}
+			if (refusal != null) return CommitResult.Refused(refusal)
 		}
 		return try {
 			// Issue #1639 review: a part that reached the kernel is counted like a single set_route.
@@ -1025,8 +1018,8 @@ class DispatchDecisionApplier(
 			val result = applyDecision(decision, correlation)
 			// Surface applied decisions to a GUI observer so the "Why this route?"
 			// panel can display the rationale. NoAction carries no rationale, and
-			// dropped/refused decisions (under MANUAL, or an apply-time
-			// CAP_EXCEEDED_APPLY refusal — see applyApproveTrain) are not "applied",
+			// dropped/refused decisions (under MANUAL, or an approve_train that
+			// admitted nobody — see applyApproveTrain) are not "applied",
 			// so applyDecision returns decisionApplied=false and the listener is not
 			// invoked.
 			if (result.decisionApplied) {
@@ -1172,8 +1165,8 @@ class DispatchDecisionApplier(
 	}
 
 	// Returns `true` when the decision was actually applied (so [onDecisionApplied] should fire); `false`
-	// for [HighLevelCommand.NoOp] and for an [HighLevelCommand.ApproveTrain] refused at apply time
-	// (CAP_EXCEEDED_APPLY) — those are not "applied" and must not surface to the GUI "Why this route?"
+	// for [HighLevelCommand.NoOp] and for an [HighLevelCommand.ApproveTrain] that admitted nobody
+	// (Issue #1923) — those are not "applied" and must not surface to the GUI "Why this route?"
 	// observer. Every decision with a command form goes through the translator (Issue #1480).
 	private fun applyDecision(
 		decision: HighLevelCommand,
@@ -1190,8 +1183,7 @@ class DispatchDecisionApplier(
 	): ApplyResult =
 		when (command) {
 			is HighLevelCommand.ApproveTrain -> {
-				val admitted = applyApproveTrain(command.train, correlation)
-				ApplyResult(admitted, if (!admitted) capExceededDenial(command.train) else null)
+				applyApproveTrain(command, correlation)
 			}
 
 			// Same decisionApplied convention as the RequestRoute branch below: the actuator was reached
@@ -1425,9 +1417,8 @@ class DispatchDecisionApplier(
 	}
 
 	/**
-	 * Admits [train] (through the translator and the drain, Issue #1480) after checking the live active-train count (if
-	 * [activeTrainCountProvider] is wired) and either admitting the train or refusing
-	 * with [ApplyFailureCode.CAP_EXCEEDED_APPLY].
+	 * Admits the train of [command] (through the translator and the drain, Issue #1480) after checking the live
+	 * active-train count (if [activeTrainCountProvider] is wired), or refuses with the reason why nobody was admitted.
 	 *
 	 * ## Cap enforcement at apply time
 	 *
@@ -1443,45 +1434,36 @@ class DispatchDecisionApplier(
 	 * [onApproveTrain] is always invoked (the behaviour for callers that rely on
 	 * [ShuntingLoop.approveQueuedTrain]'s own inner guard).
 	 *
-	 * @return `true` when the train was admitted ([onApproveTrain] invoked); `false` when the
-	 *   cap was already reached and the admission was refused with [ApplyFailureCode.CAP_EXCEEDED_APPLY].
-	 *   The Boolean lets [onControlStep] skip [onDecisionApplied] for a refusal — a refused
-	 *   admission was not "applied" and must not surface to the GUI "Why this route?" observer.
+	 * ## A useless approval (Issue #1923)
+	 *
+	 * The commit result is read: an approval of a train that is admitted already or is not in the queue is refused
+	 * [ApplyFailureCode.APPROVE_REJECTED], also at a full station ([LiveCapGuard]), and a refusal of the translator or
+	 * of the loop's own gate keeps its reason.
+	 *
+	 * @return the denial, or `null` for an admission. A refusal is not "applied": it must not surface to the GUI
+	 *   "Why this route?" observer ([onDecisionApplied]) and does not restart the idle-work clock.
 	 */
 	private fun applyApproveTrain(
-		train: String,
+		command: HighLevelCommand.ApproveTrain,
 		correlation: CommandCorrelationMap.CommandAndTick?
-	): Boolean {
-		val liveCount = liveAdmissionCount()
-		if (liveCount != null && liveCount >= maxConcurrentTrains) {
-			// Issue #1627: the refusal's Start side is the loop's gate record, delegated before refusing.
-			onApplyTimeCapacityRefusal?.invoke(train)
-			logger.debug {
-				"ApproveTrain CAP_EXCEEDED_APPLY at apply time: trainId=$train " +
-					"live=$liveCount max=$maxConcurrentTrains — admission refused"
+	): ApplyResult {
+		val train = command.train
+		val capDenial =
+			liveCapGuard.refusalOf(train) {
+				"Admission of train $train refused at apply time: the station already holds " +
+					"$maxConcurrentTrains concurrent trains"
 			}
-			publishOutcome(correlation) {
-				AppliedOutcome.Approved(
-					trainId = train,
-					admitted = false,
-					reason = ApplyFailureCode.CAP_EXCEEDED_APPLY,
-					id = it.id,
-					tickIndex = it.tickIndex
-				)
-			}
-			return false
+		if (capDenial != null) {
+			publishOutcome(correlation) { approvalOutcome(train, capDenial, liveCapReached = true, it) }
+			return ApplyResult(false, capDenial)
 		}
 		logger.debug { "Applying ApproveTrain: trainId=$train" }
-		commit(HighLevelCommand.ApproveTrain(train), correlation)
-		publishOutcome(correlation) {
-			AppliedOutcome.Approved(
-				trainId = train,
-				admitted = true,
-				id = it.id,
-				tickIndex = it.tickIndex
-			)
-		}
-		return true
+		val denial = denialOf(commit(command, correlation))
+		val refusedAt = RefusalPoint.TRANSLATION.takeIf { refusedAtTranslation }
+		refusedAtTranslation = false
+		if (denial != null) logger.debug { "ApproveTrain refused: trainId=$train ${denial.code}: ${denial.detail}" }
+		publishOutcome(correlation) { approvalOutcome(train, denial, liveCapReached = false, it) }
+		return ApplyResult(denial == null, denial, refusedAt)
 	}
 
 	/**
@@ -1737,14 +1719,6 @@ class DispatchDecisionApplier(
 		publishOutcome(correlation) { requestRouteOutcome(command, result, it.id, it.tickIndex) }
 		return ApplyResult(true, (result as? RouteRequestResult.Denied)?.denial)
 	}
-
-	/** The `CAP_EXCEEDED_APPLY` denial of an admission refused at apply time (Issue #1464). */
-	private fun capExceededDenial(train: String): Denial =
-		Denial.Plain(
-			DenialCode.CAP_EXCEEDED_APPLY,
-			"Admission of train $train refused at apply time: the station already holds " +
-				"$maxConcurrentTrains concurrent trains"
-		)
 }
 
 /** Whether this high-level command travels on the emergency channel (Issue #1484): `cancel_route` with `emergency`. */

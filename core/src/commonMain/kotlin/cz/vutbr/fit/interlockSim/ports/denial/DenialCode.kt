@@ -112,7 +112,7 @@ enum class DenialCode(
 	/** The active-train cap was full at commit; it frees when a train exits. */
 	CAP_EXCEEDED_APPLY(DenialClass.WAIT, DenialStage.COMMIT, DenialSubtype.PLAIN),
 
-	/** An approval was refused; an active or exited train stays so. */
+	/** An approval named a train that is not in the queue: admitted already, unknown, or gone (Issue #1923). */
 	APPROVE_REJECTED(DenialClass.NEVER, DenialStage.COMMIT, DenialSubtype.PLAIN),
 
 	/** A structurally invalid command was dropped at commit. */

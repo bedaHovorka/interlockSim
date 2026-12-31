@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.command
 
 import cz.vutbr.fit.interlockSim.context.SimulationContext
+import cz.vutbr.fit.interlockSim.ports.AdmissionOutcome
 import cz.vutbr.fit.interlockSim.ports.DefaultTrainLifecyclePort
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.EnvEmergencyWorld
@@ -48,13 +49,13 @@ class ArmCommandExecution internal constructor(
  * The loop callbacks one arm's command execution is built on ([armCommandExecution]); on a `ShuntingLoop` they are
  * its own members. Grouped in one value (Issue #1580) so the factory keeps a short parameter list.
  *
- * @property admitTrain admits a queued train (`ShuntingLoop.approveQueuedTrain`)
+ * @property admitTrain admits a queued train and says what came of it (`ShuntingLoop.approveQueuedTrain`)
  * @property approvedTrains the loop's active trains (`ShuntingLoop.getApprovedTrains`)
  * @property snapshotSource the loop's published snapshot (`ShuntingLoop.latestDispatchLoopSnapshot`)
  * @property installHoldEvaluator makes the hold port the loop's hold evaluator (`loop.holdEvaluator = it`)
  */
 class ArmLoopHooks(
-	val admitTrain: (String) -> Unit,
+	val admitTrain: (String) -> AdmissionOutcome,
 	val approvedTrains: () -> List<Train>,
 	val snapshotSource: () -> DispatchLoopSnapshot,
 	val installHoldEvaluator: (TrainHoldEvaluator) -> Unit
@@ -146,6 +147,6 @@ fun armCommandExecution(
  */
 fun commandExecutorWithoutContext(
 	actuator: NetworkActuatorPort,
-	admitTrain: (String) -> Unit,
+	admitTrain: (String) -> AdmissionOutcome,
 	trainLifecyclePort: TrainLifecyclePort? = null
 ): NetworkCommandExecutor = NetworkCommandExecutor(actuator, admitTrain, trainLifecyclePort)

@@ -32,6 +32,7 @@ import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
@@ -71,7 +72,7 @@ class TypedDenialStagesTest {
 		DispatchDecisionApplier(
 			queue = DirectDecisionHandOff(),
 			networkActuator = actuator,
-			onApproveTrain = {},
+			onApproveTrain = admitting(),
 			correlationMap = CommandCorrelationMap(),
 			outcomeSink = { published += it },
 			snapshotSource = { snapshot },

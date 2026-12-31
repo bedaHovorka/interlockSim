@@ -30,6 +30,7 @@ import cz.vutbr.fit.interlockSim.command.NetworkCommandExecutor
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteIds
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import cz.vutbr.fit.interlockSim.testutil.assertReservationSuccess
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
@@ -54,7 +55,7 @@ class RerouteAfterDeferredCancelTest : PathReservationServiceTestBase() {
 		assertThat(findSemaphoreByName("zA").signal.isAllowing(), "zA after the route").isTrue()
 		val routeId = RouteIds.format(registry.heldRoutes().single().id)
 		val queue = LowLevelCommandQueue()
-		val drain = LowLevelDrain(queue, NetworkCommandExecutor(DefaultNetworkActuatorPort(simulationContext), {}))
+		val drain = LowLevelDrain(queue, NetworkCommandExecutor(DefaultNetworkActuatorPort(simulationContext), admitting()))
 		val atReroute = mutableListOf<CommandCommit>()
 		val atReissue = mutableListOf<CommandCommit>()
 		val noted = mutableListOf<Set<Long>>()

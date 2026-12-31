@@ -25,6 +25,7 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -60,7 +61,7 @@ class UnknownTrainRequestRouteApplierTest : DispatcherKoinTestBase() {
 			DispatchDecisionApplier(
 				queue = queue,
 				networkActuator = context.scope.get<NetworkActuatorPort>(),
-				onApproveTrain = {},
+				onApproveTrain = admitting(),
 				correlationMap = correlationMap,
 				outcomeSink = outcomeChannel,
 				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) },

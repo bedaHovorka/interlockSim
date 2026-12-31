@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.command
 
+import cz.vutbr.fit.interlockSim.ports.AdmissionOutcome
 import cz.vutbr.fit.interlockSim.ports.EmergencyWorld
 import cz.vutbr.fit.interlockSim.ports.HoldOutcome
 import cz.vutbr.fit.interlockSim.ports.NO_HOLD_TO_RELEASE
@@ -34,7 +35,7 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
  * | `RequestTrainRoute` (V1) | [NetworkActuatorPort.requestRoute], three arguments, as today |
  * | `ReleaseTrainRoutes` (V1) | [NetworkActuatorPort.releaseRouteDetailed]; a deferral is registered ([NetworkActuatorPort.registerDeferredTrainCancel]) |
  * | `ReleaseRoute` | [NetworkActuatorPort.releaseRouteById]; a route that went or was entered between N and D is `PRECONDITION_CHANGED`; a deferral is registered ([NetworkActuatorPort.registerDeferredRouteCancel]) |
- * | `AdmitTrain` | [admitTrain] |
+ * | `AdmitTrain` | [admitTrain]; an approval that admits nobody is refused with its reason ([AdmissionOutcome.Refused], #1923) |
  * | `Hold` | [TrainLifecyclePort.hold] with its release (#1483) |
  * | `ReleaseHold` | [TrainLifecyclePort.releaseHold] (#1483) |
  * | `RenewRoute` | [NetworkActuatorPort.renewRouteById] (#1589); a route that died between N and D is `PRECONDITION_CHANGED` |
@@ -65,7 +66,7 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
  * is latched; only a dispatcher route set from that signal (`SetRoute`, `RequestTrainRoute`) lifts it, at commit and
  * before the route is configured, or the run end clears it. A route request that is not granted latches it again.
  *
- * @param admitTrain admits a queued train (`ShuntingLoop.approveQueuedTrain`)
+ * @param admitTrain admits a queued train and says what came of it (`ShuntingLoop.approveQueuedTrain`)
  * @param trainLifecyclePort the hold port; `null` for an arm without one
  * @param switchConditions the live switch reading `SetSwitch` is refused on. Every arm wiring builds
  *   [EnvironmentSwitchConditions]; without a reader `SetSwitch` is refused (the port alone checks only the
@@ -76,7 +77,7 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
  */
 class NetworkCommandExecutor(
 	private val actuator: NetworkActuatorPort,
-	private val admitTrain: (String) -> Unit,
+	private val admitTrain: (String) -> AdmissionOutcome,
 	private val trainLifecyclePort: TrainLifecyclePort? = null,
 	private val switchConditions: SwitchConditionReader? = null,
 	private val emergencyWorld: EmergencyWorld? = null
@@ -121,8 +122,10 @@ class NetworkCommandExecutor(
 			}
 
 			is LowLevelCommand.AdmitTrain -> {
-				admitTrain(command.train)
-				CommitResult.Admitted
+				when (val outcome = admitTrain(command.train)) {
+					AdmissionOutcome.Admitted -> CommitResult.Admitted
+					is AdmissionOutcome.Refused -> CommitResult.Refused(outcome.denial)
+				}
 			}
 
 			is LowLevelCommand.Hold -> {

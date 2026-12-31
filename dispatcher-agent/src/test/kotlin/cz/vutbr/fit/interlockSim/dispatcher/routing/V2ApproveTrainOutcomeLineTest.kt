@@ -19,12 +19,14 @@ import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.LowLevelBatch
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
+import cz.vutbr.fit.interlockSim.dispatcher.ApplyFailureCode
 import cz.vutbr.fit.interlockSim.dispatcher.CommandCorrelationMap
 import cz.vutbr.fit.interlockSim.dispatcher.CommandId
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.NoDecisionChannel
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CommandOutcomeText
 import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
+import cz.vutbr.fit.interlockSim.ports.AdmissionOutcome
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteTable
@@ -58,12 +60,12 @@ class V2ApproveTrainOutcomeLineTest {
 			modeState = mode
 		)
 	private val published = mutableListOf<AppliedOutcome>()
-	private val admitted = mutableListOf<String>()
+	private var admission: AdmissionOutcome = AdmissionOutcome.Admitted
 	private val applier =
 		DispatchDecisionApplier(
 			queue = NoDecisionChannel,
 			networkActuator = mockk<NetworkActuatorPort>(relaxed = true),
-			onApproveTrain = { admitted += it },
+			onApproveTrain = { admission },
 			activeTrainCountProvider = { activeTrains },
 			maxConcurrentTrains = CAPACITY,
 			modeState = mode,
@@ -115,6 +117,18 @@ class V2ApproveTrainOutcomeLineTest {
 		val outcome = published.single() as AppliedOutcome.CommandOutcome
 		assertThat(outcome.call).isEqualTo("approve_train(T1)")
 		assertThat(CommandOutcomeText.of(outcome)).startsWith("REFUSED (CAP_EXCEEDED_APPLY")
+	}
+
+	@Test
+	fun `an approved row whose train is admitted already reads as APPROVE_REJECTED`() {
+		admission = AdmissionOutcome.Refused.ALREADY_ADMITTED
+
+		approveRow("approve_train(T1)")
+		approveRow(v2Call = null)
+
+		assertThat(CommandOutcomeText.of(published[0] as AppliedOutcome.CommandOutcome))
+			.isEqualTo("REFUSED (APPROVE_REJECTED, NEVER) — already admitted, no call needed")
+		assertThat((published[1] as AppliedOutcome.Approved).reason).isEqualTo(ApplyFailureCode.APPROVE_REJECTED)
 	}
 
 	@Test

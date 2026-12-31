@@ -23,6 +23,7 @@ import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
 import cz.vutbr.fit.interlockSim.ports.denial.ConflictKind
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import kotlin.test.Test
 
 /**
@@ -64,11 +65,11 @@ class SetSwitchRefusalsTest {
 		}
 
 	private fun setSwitch(condition: SwitchCondition): CommitResult =
-		NetworkCommandExecutor(port, {}, null, switchConditions = { condition })
+		NetworkCommandExecutor(port, admitting(), null, switchConditions = { condition })
 			.execute(LowLevelCommand.SetSwitch("v1", RailSwitch.Conf.BRANCH, ActionAuthor.OPERATOR, 0L), 1L, 1L)
 
 	private fun setSwitchWithoutReader(): CommitResult =
-		NetworkCommandExecutor(port, {}, null)
+		NetworkCommandExecutor(port, admitting(), null)
 			.execute(LowLevelCommand.SetSwitch("v1", RailSwitch.Conf.BRANCH, ActionAuthor.OPERATOR, 0L), 1L, 1L)
 
 	private fun assertContention(result: CommitResult) {

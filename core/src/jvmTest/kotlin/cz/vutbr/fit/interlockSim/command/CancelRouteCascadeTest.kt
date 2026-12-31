@@ -30,6 +30,7 @@ import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.testutil.FakeTrackOccupant
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import cz.vutbr.fit.interlockSim.testutil.assertReservationSuccess
 import org.junit.jupiter.api.Test
 
@@ -106,8 +107,7 @@ class CancelRouteCascadeTest : PathReservationServiceTestBase() {
 					simulationContext,
 					service
 				),
-				{
-				}
+				admitting()
 			)
 		).run(planning, listOf(HighLevelCommand.CancelRoute(routeId)), ActionAuthor.LLM, cycleId = 1L)
 

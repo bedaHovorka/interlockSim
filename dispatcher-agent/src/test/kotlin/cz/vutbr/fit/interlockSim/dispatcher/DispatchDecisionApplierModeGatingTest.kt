@@ -16,12 +16,14 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
 import cz.vutbr.fit.interlockSim.command.SemiAutoRowState
+import cz.vutbr.fit.interlockSim.ports.AdmissionOutcome
 import cz.vutbr.fit.interlockSim.ports.HoldOutcome
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -52,7 +54,7 @@ class DispatchDecisionApplierModeGatingTest {
 	private lateinit var networkActuator: NetworkActuatorPort
 	private lateinit var trainLifecyclePort: TrainLifecyclePort
 	private val approvedTrains = mutableListOf<String>()
-	private val onApproveTrain: (String) -> Unit = { approvedTrains.add(it) }
+	private val onApproveTrain: (String) -> AdmissionOutcome = admitting { approvedTrains.add(it) }
 
 	@BeforeEach
 	fun setUp() {

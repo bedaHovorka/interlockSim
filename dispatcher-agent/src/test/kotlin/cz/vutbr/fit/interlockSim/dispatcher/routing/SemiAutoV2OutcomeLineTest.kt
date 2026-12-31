@@ -33,6 +33,7 @@ import cz.vutbr.fit.interlockSim.ports.RouteRelease
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.DisplayName
@@ -68,7 +69,7 @@ class SemiAutoV2OutcomeLineTest {
 		DispatchDecisionApplier(
 			queue = DirectDecisionHandOff(),
 			networkActuator = actuator,
-			onApproveTrain = {},
+			onApproveTrain = admitting(),
 			modeState = mode,
 			semiAutoRows = rows,
 			operatorRejectionSink = { rejections += it },

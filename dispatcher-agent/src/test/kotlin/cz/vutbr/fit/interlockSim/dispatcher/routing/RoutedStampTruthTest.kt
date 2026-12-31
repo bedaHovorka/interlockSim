@@ -24,6 +24,7 @@ import cz.vutbr.fit.interlockSim.command.LowLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.DirectDecisionHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.DispatchDecisionApplier
 import cz.vutbr.fit.interlockSim.dispatcher.isDecisionFamily
+import cz.vutbr.fit.interlockSim.ports.AdmissionOutcome
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.RouteTable
@@ -31,6 +32,7 @@ import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.Test
@@ -46,7 +48,7 @@ class RoutedStampTruthTest {
 
 	private fun applier(
 		actuator: NetworkActuatorPort = mockk(relaxed = true),
-		onApproveTrain: (String) -> Unit = { admitted += it },
+		onApproveTrain: (String) -> AdmissionOutcome = admitting { admitted += it },
 		activeTrains: (() -> Int)? = null,
 		maxConcurrentTrains: Int = 1,
 		modeState: DispatcherModeState? = null
@@ -87,7 +89,7 @@ class RoutedStampTruthTest {
 
 	@Test
 	fun `a routed command dropped for a bad argument is stamped with the same DROPPED_INVALID refusal`() {
-		val applier = applier(onApproveTrain = { throw IllegalArgumentException("blank train") })
+		val applier = applier(onApproveTrain = admitting { throw IllegalArgumentException("blank train") })
 		fixture.post(admit("T1"))
 
 		fixture.drain(applier)

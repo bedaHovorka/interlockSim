@@ -25,6 +25,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.TickRecord
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.RouteTable
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.DisplayName
@@ -83,7 +84,7 @@ class ReservePathApplyFailureCodeTest {
 			DispatchDecisionApplier(
 				queue = queue,
 				networkActuator = networkActuator,
-				onApproveTrain = {},
+				onApproveTrain = admitting(),
 				onDecisionApplied = { decisionAppliedCount++ },
 				correlationMap = correlationMap,
 				actionOutcomeSink =

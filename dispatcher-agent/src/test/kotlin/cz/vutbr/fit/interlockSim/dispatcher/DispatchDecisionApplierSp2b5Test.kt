@@ -22,6 +22,7 @@ import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.toRationaleLogSuffix
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import io.mockk.mockk
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
@@ -130,7 +131,7 @@ class DispatchDecisionApplierSp2b5Test {
 		private fun makeApplier(): Pair<DirectDecisionHandOff, DispatchDecisionApplier> {
 			val queue = DirectDecisionHandOff()
 			val networkActuator: NetworkActuatorPort = mockk(relaxed = true)
-			val applier = DispatchDecisionApplier(queue, networkActuator, { }, routeTable = RouteTable.EMPTY)
+			val applier = DispatchDecisionApplier(queue, networkActuator, admitting(), routeTable = RouteTable.EMPTY)
 			return queue to applier
 		}
 

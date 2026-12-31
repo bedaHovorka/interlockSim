@@ -18,6 +18,7 @@ import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRecheck
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import kotlin.test.Test
 
 /**
@@ -62,7 +63,7 @@ class EmergencyChannelRestrictingOnlyTest {
 				return true
 			}
 		}
-	private val executor = NetworkCommandExecutor(actuator, admitTrain = { calls += "admit $it" })
+	private val executor = NetworkCommandExecutor(actuator, admitTrain = admitting { calls += "admit $it" })
 	private val author = ActionAuthor.LLM
 
 	private val notRestricting: List<LowLevelCommand> =

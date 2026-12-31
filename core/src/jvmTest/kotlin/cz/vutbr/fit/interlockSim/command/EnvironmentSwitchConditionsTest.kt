@@ -18,6 +18,7 @@ import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.testutil.FakeTrackOccupant
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import cz.vutbr.fit.interlockSim.testutil.assertReservationSuccess
 import org.junit.jupiter.api.Test
 
@@ -56,7 +57,7 @@ class EnvironmentSwitchConditionsTest : PathReservationServiceTestBase() {
 
 		assertThat(conditions().conditionOf("swY")).isEqualTo(SwitchCondition.OCCUPIED)
 		val result =
-			NetworkCommandExecutor(DefaultNetworkActuatorPort(simulationContext, service), {}, null, conditions())
+			NetworkCommandExecutor(DefaultNetworkActuatorPort(simulationContext, service), admitting(), null, conditions())
 				.execute(LowLevelCommand.SetSwitch("swY", other, ActionAuthor.OPERATOR, 0L), 1L, 1L)
 
 		assertThat((result as CommitResult.Refused).denial.code).isEqualTo(DenialCode.CONFLICT)

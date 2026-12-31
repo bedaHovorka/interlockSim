@@ -80,17 +80,14 @@ enum class ApplyFailureCode {
 	UNRESOLVED_ENDPOINT,
 
 	/**
-	 * The `approve_train` command was applied but the admission callback rejected the train
-	 * (e.g. the train was already active, had already exited, or was otherwise invalid).
-	 * Distinct from [CAP_EXCEEDED_APPLY], which fires when the capacity ceiling is hit before
-	 * the callback is invoked.
+	 * The `approve_train` command named a train that is not in the queue: it is admitted already
+	 * (a repeated approval), it has left, or the station does not know it. A repeat of the call does not help.
+	 * Distinct from [CAP_EXCEEDED_APPLY], which refuses a **queued** train at a full station: the
+	 * queue is checked first.
 	 *
-	 * **Not currently emitted in production** — `applyApproveTrain` only ever refuses with
-	 * [CAP_EXCEEDED_APPLY]; surfacing a richer refusal reason here requires a wider
-	 * `onApproveTrain` callback-signature change (the callback is `(String) -> Unit`, kept
-	 * that way for backward compatibility — see the [DispatchDecisionApplier] constructor
-	 * KDoc). The [ActionOutcomeAggregator] pre-populates it with a zero count so it stays
-	 * present in summaries.
+	 * Emitted since Issue #1923; before it such an approval was reported as applied, so an older run
+	 * always counts zero here. The V1 cycle message still does not show it (see
+	 * [cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome.Approved]).
 	 */
 	APPROVE_REJECTED,
 

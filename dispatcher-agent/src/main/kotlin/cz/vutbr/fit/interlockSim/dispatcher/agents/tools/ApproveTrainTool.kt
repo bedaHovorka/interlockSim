@@ -59,8 +59,8 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  *
  * The check matters because the alternatives do not catch a bad id. `ActionValidator`'s
  * `UNKNOWN_TRAIN` rejection does not run on the live wiring path, and at the sim thread
- * `ShuntingLoop.approveQueuedTrain` returns silently on an unknown name — so a hallucinated id was
- * simply a lost turn, with nothing anywhere telling the model it had misnamed the train.
+ * `ShuntingLoop.approveQueuedTrain` refuses an unknown name (`APPROVE_REJECTED`, Issue #1923) only after the turn is
+ * lost, and the V1 message does not name that refusal.
  *
  * [sensorPort] is optional and defaults to `null` (no pre-check, matching the prior behavior) so
  * existing callers and tests that wire no port are unaffected.

@@ -20,6 +20,7 @@ import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.core.DynamicPathSeparator
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.testutil.FakeTrackOccupant
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import cz.vutbr.fit.interlockSim.testutil.assertReservationSuccess
 import org.junit.jupiter.api.BeforeEach
 
@@ -53,7 +54,7 @@ abstract class EmergencyChannelFixture : PathReservationServiceTestBase() {
 		executor =
 			NetworkCommandExecutor(
 				actuator,
-				admitTrain = {},
+				admitTrain = admitting(),
 				trainLifecyclePort = holdPort,
 				emergencyWorld = EnvEmergencyWorld(simulationContext, world)
 			)

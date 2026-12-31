@@ -28,6 +28,7 @@ import cz.vutbr.fit.interlockSim.ports.RouteRelease
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.DisplayName
@@ -62,7 +63,7 @@ class ReleaseRefusedApplierTest {
 			DispatchDecisionApplier(
 				queue = queue,
 				networkActuator = actuator,
-				onApproveTrain = {},
+				onApproveTrain = admitting(),
 				correlationMap = correlationMap,
 				outcomeSink = outcomeSink,
 				actionOutcomeSink = ActionOutcomeSink { actionOutcomes += it },

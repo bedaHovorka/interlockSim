@@ -23,6 +23,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.testutil.loadShuntingLoopContext
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.DefaultNetworkPerceptionPort
 import cz.vutbr.fit.interlockSim.ports.RouteTable
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
@@ -77,7 +78,7 @@ class ActuatorToolMarshallingIntegrationTest : DispatcherKoinTestBase() {
 			DispatchDecisionApplier(
 				queue = queue,
 				networkActuator = actuatorPort,
-				onApproveTrain = {},
+				onApproveTrain = admitting(),
 				onBlockTransition = {},
 				onFailedReservation = { _, _ -> },
 				routeTable = RouteTable.EMPTY

@@ -32,6 +32,7 @@ import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.ports.TrainPerceptionReading
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.Test
@@ -60,7 +61,7 @@ class V2SetRouteBookkeepingTest {
 		DispatchDecisionApplier(
 			queue = DirectDecisionHandOff(),
 			networkActuator = actuator,
-			onApproveTrain = {},
+			onApproveTrain = admitting(),
 			routeTable = routeTable(),
 			snapshotSource = snapshot,
 			onBlockTransition = { transitions += it },

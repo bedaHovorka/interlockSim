@@ -24,6 +24,7 @@ import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import cz.vutbr.fit.interlockSim.util.BlockIdentity
 import org.junit.jupiter.api.Test
 
@@ -79,8 +80,7 @@ class V1RequestRouteEndpointTranslationTest : PathReservationServiceTestBase() {
 						simulationContext,
 						service
 					),
-					{
-					}
+					admitting()
 				)
 			).run(DispatchLoopSnapshot.EMPTY, listOf(HighLevelCommand.RequestRoute(TRAIN, "A", "s3")), ActionAuthor.LLM, 1L)
 				.commits

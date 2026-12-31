@@ -28,6 +28,7 @@ import cz.vutbr.fit.interlockSim.ports.RouteRelease
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -45,7 +46,7 @@ class RoutedDrainSeamTest {
 		DispatchDecisionApplier(
 			queue = DirectDecisionHandOff(),
 			networkActuator = actuator,
-			onApproveTrain = { admitted += it },
+			onApproveTrain = admitting { admitted += it },
 			actionOutcomeSink = { fixture.actionOutcomes += it },
 			snapshotSource = fixture::published,
 			routed = fixture.pipeline,

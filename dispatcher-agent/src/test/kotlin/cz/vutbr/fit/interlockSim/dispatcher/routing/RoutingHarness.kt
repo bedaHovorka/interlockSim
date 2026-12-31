@@ -19,6 +19,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteTable
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import io.mockk.mockk
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -86,7 +87,7 @@ class RoutingHarness(
 		DispatchDecisionApplier(
 			queue = DirectDecisionHandOff(),
 			networkActuator = mockk<NetworkActuatorPort>(relaxed = true),
-			onApproveTrain = { admitted += it },
+			onApproveTrain = admitting { admitted += it },
 			outcomeSink = outcomes,
 			actionOutcomeSink = { actionOutcomes += it },
 			snapshotSource = ::published,

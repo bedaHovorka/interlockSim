@@ -25,6 +25,7 @@ import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import cz.vutbr.fit.interlockSim.objects.core.TrackOccupant
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.objects.tracks.TrackSection
+import cz.vutbr.fit.interlockSim.ports.AdmissionOutcome
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
@@ -1192,16 +1193,18 @@ class ShuntingLoop(
 	 *
 	 * **Idempotency (SP0.11):** if no unapproved train named [trainId] exists (e.g. the
 	 * async driver posted a duplicate [cz.vutbr.fit.interlockSim.command.HighLevelCommand.ApproveTrain]
-	 * command), the call is silently ignored. The train was already approved by an earlier decision in the same drain.
+	 * command), the call changes nothing. The answer says so (Issue #1923): the caller reports a refusal, not an
+	 * admission. The queue is checked before the capacity, so a repeat at a full station is not told to wait.
 	 *
 	 * Must be called on the kDisco simulation thread (typically from
 	 * [ControlStepListener.onControlStep]).
 	 *
 	 * @param trainId The name/identifier of the train to approve.
+	 * @return [AdmissionOutcome.Admitted], or why nobody was admitted.
 	 * @since Issue #731 (SP0.9 — Goal 10); idempotency added in SP0.11
 	 */
-	fun approveQueuedTrain(trainId: String) {
-		val train = unapprowedTrains.firstOrNull { it.name == trainId } ?: return
+	fun approveQueuedTrain(trainId: String): AdmissionOutcome {
+		val train = unapprowedTrains.firstOrNull { it.name == trainId } ?: return refusalOfNotQueued(trainId)
 		// SP2b.9 review follow-up (PR #811): hard capacity gate. approwedTrains is the single
 		// source of truth for the number of currently-admitted trains, owned by this sim-thread
 		// method. The LLM `approve_train` tool reads an off-thread approved-count snapshot that can
@@ -1218,8 +1221,7 @@ class ShuntingLoop(
 		if (approwedTrains.size >= stationCapacity) {
 			// Issue #1627: a refused entry is a normal retry, not an error: recordCapacityRefusedEntry
 			// keeps the INFO line, the wait events and the capacity-refused record.
-			recordCapacityRefusedEntry(trainId)
-			return
+			return recordCapacityRefusedEntry(trainId)
 		}
 		unapprowedTrains.remove(train)
 		approwedTrains = approwedTrains + train
@@ -1227,7 +1229,16 @@ class ShuntingLoop(
 			emitRunAccountingEvent(RunAccountingEvent.RefusedEntryWaitEnded(trainId, currentSimulationTime()))
 		}
 		activate(train)
+		return AdmissionOutcome.Admitted
 	}
+
+	/** Why a train that is not queued cannot be admitted (Issue #1923). */
+	private fun refusalOfNotQueued(trainId: String): AdmissionOutcome.Refused =
+		if (approwedTrains.any { it.name == trainId }) {
+			AdmissionOutcome.Refused.ALREADY_ADMITTED
+		} else {
+			AdmissionOutcome.Refused.NOT_QUEUED
+		}
 
 	/**
 	 * The Start side of [approveQueuedTrain]'s capacity gate (Issue #1627): records the capacity refusal of
@@ -1240,16 +1251,17 @@ class ShuntingLoop(
 	 * refuses before its callback reaches [approveQueuedTrain], so the gate itself would never fire and the
 	 * wait would never open. The wait's End stays the delegation's pair: at the gate's admission side, the
 	 * eventual approval of the train. Only a train this loop still queues is recorded, so an applier ask for
-	 * an unknown or already-approved train records nothing.
+	 * an unknown or already-approved train records nothing and gets that reason as the answer (Issue #1923).
 	 *
 	 * Must be called on the kDisco simulation thread, like the gate it delegates from. The kernel does not
 	 * re-issue the refused approval by itself (Issue #1627): the train stays queued until the dispatcher
 	 * asks again.
 	 *
+	 * @return the refusal to report: [AdmissionOutcome.Refused.CAPACITY_FULL] for a queued train
 	 * @since Issue #1627 (Goal 9B SP10.5)
 	 */
-	fun recordCapacityRefusedEntry(trainId: String) {
-		if (unapprowedTrains.none { queuedTrain -> queuedTrain.name == trainId }) return
+	fun recordCapacityRefusedEntry(trainId: String): AdmissionOutcome.Refused {
+		if (unapprowedTrains.none { queuedTrain -> queuedTrain.name == trainId }) return refusalOfNotQueued(trainId)
 		// SP2b.9 review follow-up (PR #811): `approwedTrains` is the single source of truth for the number
 		// of currently-admitted trains, owned by this sim-thread method; a full station refuses the ask.
 		if (capacityRefusedTrains.add(trainId)) {
@@ -1260,6 +1272,7 @@ class ShuntingLoop(
 			}
 			emitRunAccountingEvent(RunAccountingEvent.RefusedEntryWaitStarted(trainId, currentSimulationTime()))
 		}
+		return AdmissionOutcome.Refused.CAPACITY_FULL
 	}
 
 	/**

@@ -371,13 +371,16 @@ sealed interface AppliedOutcome {
 	/**
 	 * `approve_train` was processed at apply time on the simulation thread.
 	 *
-	 * - [admitted] = `true`, [reason] = `null`: the cap check passed and the admission callback
-	 *   (`ShuntingLoop.approveQueuedTrain`) was invoked. The callback itself is idempotent — an
-	 *   absent or already-active train is silently ignored — so `admitted = true` means the
-	 *   command was applied, not necessarily that a new train entered the sim.
-	 * - [admitted] = `false`, [reason] = [ApplyFailureCode.CAP_EXCEEDED_APPLY]: the station was
-	 *   already at full capacity when this command was drained.  The callback was **not**
-	 *   invoked.  The agent should wait for an active train to exit before retrying.
+	 * - [admitted] = `true`, [reason] = `null`: the train left the queue and was admitted
+	 *   (`ShuntingLoop.approveQueuedTrain`).
+	 * - [admitted] = `false`, [reason] = [ApplyFailureCode.CAP_EXCEEDED_APPLY]: the train is queued and the
+	 *   station was at full capacity when this command was drained. The agent should wait for an active
+	 *   train to exit before retrying.
+	 * - [admitted] = `false`, [reason] = [ApplyFailureCode.APPROVE_REJECTED]: the train is admitted already or is
+	 *   not in the queue (Issue #1923), also at a full station. A retry does not help.
+	 *
+	 * **The V1 cycle message is frozen** (owner ruling on Issue #1923): it does not show this outcome's reason. It keeps
+	 * the line of the time before #1923, which depended only on [liveCapReached].
 	 *
 	 * The authoritative cap check runs on the sim thread, so two commands posted in the same
 	 * driver tick that both passed the stale-snapshot [ActionValidator] check are resolved
@@ -388,12 +391,17 @@ sealed interface AppliedOutcome {
 		val trainId: String,
 		val admitted: Boolean,
 		/**
-		 * Non-null when [admitted] is `false`, carries the machine-readable reason.
-		 * Always `null` when [admitted] is `true`.
+		 * The machine-readable reason when [admitted] is `false`; `null` only for a refusal whose code has no
+		 * [ApplyFailureCode]. Always `null` when [admitted] is `true`.
 		 */
 		val reason: ApplyFailureCode? = null,
 		override val id: CommandId,
-		override val tickIndex: Long
+		override val tickIndex: Long,
+		/**
+		 * Whether the applier refused because the live train count was at the cap, whatever the [reason]. `false` for a
+		 * refusal of the loop itself, also of its capacity gate. Read by the frozen V1 line only.
+		 */
+		val liveCapReached: Boolean = reason == ApplyFailureCode.CAP_EXCEEDED_APPLY
 	) : AppliedOutcome
 
 	/**
