@@ -21,7 +21,8 @@ Blocked:
   - a heredoc without an end line whose text holds such a word
 
 In a text of an inner shell that the guard cannot read (`sh -c`, `eval`, `env -S`) and that holds no such
-word, a word such as commit or checkout (or a pair such as `stack add`) counts as a step that ran. After
+word, a word such as commit or checkout (or a pair such as `stack add`) counts as a step that ran; the
+counting also applies to a text of `cmd` or PowerShell, which reaches the same unreadable path. After
 such an `eval` that holds a `cd` or the like, the directory is unknown.
 
 Limits: the guard reads the command text. It follows `cd`, `git -C`, `rtk`, `sh -c`, `eval`, `$(...)`,
@@ -37,8 +38,8 @@ It does not see:
   - arguments that xargs adds, or an option with a value at the end of a bundle (`sudo -Eu x`)
   - a gh api payload that comes through a pipe or `<` from another file, or is copied from one
   - the folder a `cd` inside `iex` moves to, and a command behind a title of `start` plus one more word
-  - the lines behind a shift outside the recognised arithmetic forms (`${y:1<<n}`, `unset a[1<<n]`): it is
-    read as a heredoc, and they pass when a later line equals the delimiter
+  - the lines behind a shift outside the recognised arithmetic forms (`${y:1<<n}`, `unset a[1<<n]` and
+    similar forms): it is read as a heredoc, and they pass when a later line equals the delimiter
 A quoted or escaped `&&`, `;` or `|` of its own is read as an operator of Bash, not as a word for cmd.
 It does not run for the PowerShell tool on Windows, and it does not know if a row is the top of a stack (a
 `--row` pass is enough for it). It is a safety net for mistakes, not a security boundary. Branch protection
@@ -228,14 +229,21 @@ def arithmetic_end(command, index):
     """Where the arithmetic that starts at `index` ends: `((...))`, `$((...))`, `$[...]` or an array
     subscript. `index` itself when none starts there. A `<<` before that end is a shift, not a heredoc."""
     if command.startswith("((", index):
-        # Only `((` with a matching `))` is arithmetic; `((a); (b))` is two subshells.
+        # `((` with the tail `))` is arithmetic; `((a); (b))` is two subshells. In both cases the region
+        # ends at the first inner close and the tail is read on. Without any `)` behind, the `((` never
+        # closes (a bash parse error): the region runs to the end, so a shift there hides no heredoc.
+        # An unmatched quote that hides the parens of balanced subshells keeps the region off as before.
         end = closing_bracket(command, index + 1)
-        return end if command.startswith("))", end) else index
+        return end if end < len(command) or ")" not in command[index:] else index
     match = SUBSCRIPT.match(command, index)
     if not match:
         return index
     end = closing_bracket(command, match.end() - 1)
-    # `name[...]` alone is an argument of a command; only an assignment makes it a subscript.
+    # `name[...]` alone is an argument of a command; only an assignment makes it a subscript. A `$`
+    # form counts without one, but only while its `[` closes before the end of the command: a `$[1<<n`
+    # with no `]` behind is not recognized. That is harmless: an unclosed `$[` is a bash parse error,
+    # and leaving the region off keeps the heredoc check alive, which refuses the body of risky words
+    # that has no end line instead of trusting the whole tail.
     assigned = command.startswith(("]=", "]+="), end)
     return end if assigned or match[0].startswith("$") and end < len(command) else index
 
@@ -301,7 +309,7 @@ def closing_paren(command, start):
     arithmetic = start
     while index < size:
         char = command[index]
-        if not quote:
+        if not quote and arithmetic <= index:
             arithmetic = max(arithmetic, arithmetic_end(command, index))
         if quote:
             if quote == '"' and char == "\\":
@@ -349,7 +357,7 @@ def scan(command):
     arithmetic = 0
     while index < size:
         char = command[index]
-        if not quote:
+        if not quote and arithmetic <= index:
             arithmetic = max(arithmetic, arithmetic_end(command, index))
         if quote != "'" and (char == "`" or command.startswith("$(", index) and not command.startswith("$((", index)):
             if char == "`":
@@ -991,8 +999,11 @@ def unreadable(text, error, line):
     refuse_if_risky(text, error)
     words = re.findall(r"[\w-]+", text)
     pairs = set(itertools.pairwise(words))  # the gh steps are two words, such as `stack add`
-    line.tip_moved = line.tip_moved or bool(GIT_MOVES_TIP.intersection(words) or pairs & GH_MOVES_TIP)
-    line.head_moved = line.head_moved or bool(GIT_MOVES_HEAD.intersection(words) or pairs & GH_MOVES_HEAD)
+    # `git-commit` runs the step of `commit`: check_program strips the prefix of a readable `git-`
+    # program, so the count reads the stripped words too. The gh pairs keep their own words.
+    stripped = [word.removeprefix("git-") for word in words]
+    line.tip_moved = line.tip_moved or bool(GIT_MOVES_TIP.intersection(stripped) or pairs & GH_MOVES_TIP)
+    line.head_moved = line.head_moved or bool(GIT_MOVES_HEAD.intersection(stripped) or pairs & GH_MOVES_HEAD)
 
 
 def check_inner(text, line, depth):

@@ -474,6 +474,15 @@ class GuardTest(unittest.TestCase):
         finally:
             sh(["git", "checkout", "-q", "feature"], self.repo)
 
+    def test_an_unreadable_hyphenated_git_word_counts_as_a_commit(self):
+        # A `git-` program of a text that cannot be read counts as its git step, like the readable
+        # `git-commit` form does (check_program strips the prefix there the same way).
+        commit = "git-commit -m it's"
+        self.assert_blocked(f'bash -c "{commit}" && git push origin passed')
+        self.assertIn("moves the branch", self.reason)
+        # A `git-` word that moves no branch does not stop the stamped push.
+        self.assert_allowed(f'bash -c "git-log --oneline it\'s" && git push origin passed')
+
     def test_a_cd_in_an_unreadable_eval_leaves_the_directory_unknown(self):
         text = "cd elsewhere; cat <<'A B'\nit's\nA B"
         self.assert_blocked(f'eval "{text}"; git push origin passed')
@@ -490,6 +499,21 @@ class GuardTest(unittest.TestCase):
             with self.subTest(shift=shift):
                 self.assert_blocked(f"{shift}\ngit push origin develop")
                 self.assert_allowed(f"{shift}\ngit push origin passed")
+
+    def test_an_unbalanced_double_paren_checks_the_line_behind_it(self):
+        # `x=((1<<n` never closes with `))` and has no `)` behind: the whole tail counts as arithmetic
+        # (a `<<` there hides no heredoc), so the following lines are read as commands again.
+        for shift in ("x=((1<<n", "((1<<n"):
+            with self.subTest(shift=shift):
+                self.assert_blocked(f"{shift}\ngit push origin develop")
+                self.assert_allowed(f"{shift}\ngit push origin passed")
+
+    def test_a_region_with_a_paren_behind_it_pins_the_owner_reason(self):
+        # A `)` behind end opens the region too (`((a); (b))` is one region now, not two subshells), so the
+        # reason is the owner one and not the heredoc one: this fails on the old `))`-adjacency check.
+        self.assert_blocked("(( 1<<n ); (3))\ngit push origin develop")
+        self.assertIn("belongs to the owner", self.reason)
+        self.assert_allowed("(( 1<<n ); (3))\ngit push origin passed")
 
     def test_a_heredoc_without_an_end_line_hides_no_command(self):
         self.assert_blocked("cat <<EOF\ngit push origin develop")

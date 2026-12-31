@@ -453,8 +453,9 @@ class RebaselineTest(unittest.TestCase):
                 expected = before.replace(b"value = 10,", b"value = 30,").replace(b"MINUTES", b"SECONDS")
                 self.assertEqual(expected.replace(b"(60,", b"(10,"), path.read_bytes())
 
-    def test_apply_reports_a_rewrite_that_it_cannot_place(self):
-        # The first "@Timeout" of this line stands in a string.
+    def test_apply_skips_a_string_that_names_a_timeout(self):
+        # The first "@Timeout" of this line stands in a string: the rewrite must land on the
+        # annotation of the line, never on the word inside the string.
         value = f'@DisplayName("no @Timeout here") {timeout(60)}'
         odd = self.source("OddTest.kt", kclass("OddTest", function("odd", "@Test", value)))
         fine = self.source("ZFineTest.kt", kclass("ZFineTest", function("fine", "@Test", timeout(60))))
@@ -462,11 +463,29 @@ class RebaselineTest(unittest.TestCase):
         self.case("pkg.ZFineTest", "fine()", 1)
         before = odd.read_bytes()
         result = self.run_script("--apply")
-        self.assertEqual(1, result.returncode, result.stderr)
-        self.assertIn("OddTest.kt:", result.stderr)
-        self.assertIn("applied 1 rewrites in 1 files", result.stdout)
-        self.assertEqual(before, odd.read_bytes())
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("applied 2 rewrites in 2 files", result.stdout)
+        self.assertEqual(before.replace(b"(60,", b"(10,"), odd.read_bytes())
         self.assertIn(timeout(10), fine.read_text(encoding="utf-8"))
+
+    def test_a_string_timeout_before_the_annotation_is_no_value(self):
+        # A same-line string can hold a valid-looking @Timeout: the run reads the value of the
+        # annotation of the line, never the one inside the string.
+        value = f'@DisplayName("skip @Timeout(60) here") {timeout(30)}'
+        self.source("StrTest.kt", kclass("StrTest", function("timed", "@Test", value)))
+        self.case("pkg.StrTest", "skip @Timeout(60) here", 1)
+        self.assert_rows(self.rows(), {"StrTest#timed": ("30", "10")}, "current_s", "new_s")
+
+    def test_apply_rewrites_only_the_annotation_of_the_line(self):
+        # This string holds a unit-complete @Timeout too: the rewrite must still reach the annotation
+        # of the line and leave the string alone.
+        value = f'@DisplayName("note @Timeout(60, unit = TimeUnit.SECONDS) here") {timeout(30)}'
+        path = self.source("StrTest.kt", kclass("StrTest", function("timed", "@Test", value)))
+        self.case("pkg.StrTest", "note @Timeout(60, unit = TimeUnit.SECONDS) here", 1)
+        before = path.read_text(encoding="utf-8")
+        result = self.run_script("--apply")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(before.replace(timeout(30), timeout(10)), path.read_text(encoding="utf-8"))
 
     def test_annotation_on_the_line_of_its_declaration(self):
         value = timeout(60)
@@ -597,6 +616,14 @@ class RebaselineTest(unittest.TestCase):
         result = self.run_script()
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn((self.out / "rebaseline.csv").as_posix(), result.stdout)
+
+    def test_an_error_name_is_printed_outside_cp1252_too(self):
+        # The refusal names the baseline set on stderr: a console that cannot encode it must not crash.
+        self.write_timings()
+        result = self.run_python(SCRIPT, *self.arguments("ř-set"), "--apply", PYTHONIOENCODING="cp1252")
+        self.assertEqual(2, result.returncode, result.stderr)
+        # The stderr is reconfigured like the stdout (utf-8), so the name prints literally.
+        self.assertIn("ř-set", result.stderr)
 
     def test_refuses_a_missing_timings_folder_by_its_path(self):
         self.lowered_source()

@@ -785,9 +785,18 @@ def rewrite(content: str, line_no: int, new_seconds: int, unit: str) -> str | No
     """The content with the new value in the @Timeout that starts at or behind line_no, or None when it
     cannot be placed there."""
     line_start = sum(len(line) + 1 for line in content.split("\n")[: line_no - 1])
-    found = content.find("@Timeout", line_start)
-    m = TIMEOUT_RE.match(content, found) if found >= 0 else None
-    if not m or not m["value"].isdecimal():
+    # The first "@Timeout" at or behind line_no can also stand in a string or a comment of these lines;
+    # mask_code blanks both, so only an occurrence that reads "@" there is code and can be the real one.
+    mask = mask_code(content)
+    m = None
+    start = line_start
+    while m is None:
+        found = content.find("@Timeout", start)
+        if found < 0:
+            return None
+        m = TIMEOUT_RE.match(content, found) if mask[found] == "@" else None
+        start = found + 1
+    if not m["value"].isdecimal():
         return None
     new_unit = m["unit"]
     if unit == "MINUTES":
@@ -809,6 +818,8 @@ def rewrite(content: str, line_no: int, new_seconds: int, unit: str) -> str | No
 def drop_unused_minutes_import(content: str) -> str:
     """Without the static import of MINUTES when no code line uses the bare name any more (ktlint)."""
     without = MINUTES_IMPORT_RE.sub("", content)
+    # Conservative: a MINUTES inside a string on a code line counts as used as well, so a rewritten
+    # file only loses the import when no code line can name the unit any more.
     used = any(
         re.search(r"(?<![\w.])MINUTES\b", line)
         for line in without.split("\n")
@@ -1015,9 +1026,6 @@ def arguments() -> argparse.Namespace:
 
 
 def run(args: argparse.Namespace) -> int:
-    # Output to a pipe or a file on Windows is not UTF-8 by default, and test names hold any character.
-    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
-
     index = Index(args.repo)
     if not index.annotations:
         raise Refused(f"no @Timeout found in the test sources under --repo {args.repo}")
@@ -1070,12 +1078,16 @@ def run(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
+    # Output to a pipe or a file on Windows is not UTF-8 by default, and test names hold any character;
+    # above arguments() too, so a refusal about a non-ASCII argument exits 64 and never a traceback.
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
     args = arguments()
     try:
         return run(args)
     except Refused as error:
         print(error, file=sys.stderr)
-    except Exception as error:  # noqa: BLE001 - a crash must not end with 1: that code means "a rewrite is undone".
+    except Exception as error:  # a crash must not end with 1: that code means "a rewrite is undone".
         print(f"No result, the script failed: {type(error).__name__}: {error}", file=sys.stderr)
     return 2
 
