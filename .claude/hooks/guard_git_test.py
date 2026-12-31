@@ -447,6 +447,71 @@ class GuardTest(unittest.TestCase):
         self.assert_blocked("PR=42; gh stack link 7 $PR")
         self.assertIn("shell variable", self.reason)
 
+    def test_an_unreadable_text_still_counts_as_a_commit_or_a_switch(self):
+        # A delimiter with a space, and `<<1`: the guard cannot split the quoted text of the inner shell.
+        for tag, end in (("<<'END MSG'", "END MSG"), ("<<1", "1")):
+            commit = f"git commit -F - {tag}\nit's fixed\n{end}"
+            with self.subTest(tag=tag):
+                self.assert_blocked(f'bash -c "{commit}" && git push origin passed')
+                self.assert_blocked(f'eval "{commit}" && git push origin passed')
+                self.assert_blocked(f'env -S "{commit}" && git push origin passed')
+                self.assert_blocked(f'bash -c "{commit}"; gh stack push')
+        switch = "git checkout develop <<'A B'\nit's\nA B"
+        self.assert_blocked(f'bash -c "{switch}" && git push')
+        self.assert_allowed(f'bash -c "{switch}" && git push origin passed')
+        self.assert_allowed("bash -c \"cat <<'A B'\nit's\nA B\" && git push origin passed")
+
+    def test_an_unreadable_text_still_counts_as_a_gh_step_that_moves_the_branch(self):
+        add = "gh stack add x -m foo <<'A B'\nit's\nA B"
+        self.assert_blocked(f'bash -c "{add}" && git push origin passed')
+        sh(["git", "checkout", "-q", "passed"], self.repo)
+        try:
+            self.assert_allowed("git push")
+            up = "gh stack up <<'A B'\nit's\nA B"
+            self.assert_blocked(f'bash -c "{up}" && git push')
+            self.assertIn("moves the branch", self.reason)
+            self.assert_allowed(f'bash -c "{up}" && git push origin passed')
+        finally:
+            sh(["git", "checkout", "-q", "feature"], self.repo)
+
+    def test_a_cd_in_an_unreadable_eval_leaves_the_directory_unknown(self):
+        text = "cd elsewhere; cat <<'A B'\nit's\nA B"
+        self.assert_blocked(f'eval "{text}"; git push origin passed')
+        self.assertIn("cannot follow the directory", self.reason)
+        self.assert_allowed(f'bash -c "{text}"; git push origin passed')
+
+    def test_a_shift_in_arithmetic_is_no_heredoc(self):
+        shifts = (
+            "x=$((1<<n))", "((x=1<<n))", "(( x = (1<<n) + 1 ))", "x=$(((1<<n)+1))", "x=$[1<<n]", "a[1<<n]=2",
+            "a[1<<n]+=2", "echo ${a[1<<n]}", "y=$(echo $((1<<n)))", "for ((i=0; i<(1<<n); i++)); do :; done",
+            "cat <<EOF\n$(echo $((1<<n)))\nEOF",
+        )
+        for shift in shifts:
+            with self.subTest(shift=shift):
+                self.assert_blocked(f"{shift}\ngit push origin develop")
+                self.assert_allowed(f"{shift}\ngit push origin passed")
+
+    def test_a_heredoc_without_an_end_line_hides_no_command(self):
+        self.assert_blocked("cat <<EOF\ngit push origin develop")
+        self.assertIn("no end line", self.reason)
+        self.assert_blocked('cat <<E"O"F\nx\nEOF\ngit push origin develop')
+        self.assert_blocked("x=$(cat <<EOF\nhi\nEOF)\ngit push origin develop")
+        self.assert_allowed("cat <<EOF\nhello")
+
+    def test_normal_heredocs_still_pass(self):
+        for command in (
+            "git commit -F - <<'EOF'\nExplain git push origin develop\nit's done\nEOF",
+            'git commit -F - <<"EOF"\nit\'s a push\nEOF',
+            "git commit -F - <<-EOF\n\tit's a push\n\tEOF\ngit status",
+            "x=$(cat <<'EOF'\nit's a push\nEOF\n)",
+            "git commit -m \"$(cat <<'EOF'\nit's a push\nEOF\n)\"",
+            "((cat <<'EOF'\nit's a push\nEOF\n); ls)",
+            "cat <<A <<B\npush\nA\nmerge\nB",
+            "git commit -m 'push, merge and close'",
+        ):
+            with self.subTest(command=command):
+                self.assert_allowed(command)
+
     def test_stack_sync_names_the_way_out(self):
         self.assert_blocked("gh stack sync")
         self.assertIn("--force-with-lease", self.reason)
