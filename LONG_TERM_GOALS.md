@@ -222,25 +222,24 @@ Users can automatically validate that their interlocking configuration prevents 
 **Development Estimate:** 3 months
 
 **User Value:**
-Users can save the complete state of a running simulation at any point and restore it later to continue from that exact moment. This enables debugging, educational checkpoints, and analysis of specific scenarios without re-running entire simulations.
+Users can save the complete state of a running simulation at any point and restore it later to continue from that exact moment. This enables debugging, educational checkpoints, and analysis of specific scenarios.
 
 **Success Criteria:**
-- Complete serialization of all simulation state (trains, signals, time, events)
-- Exact restoration to saved state with identical future behavior
+- A save holds the settings, the seed, the commands and the step number, with the network content and a state checksum
+- Exact restoration to the saved state with identical future behavior; a load runs the simulation again up to the saved step
 - Multiple save slots supported
 - Save/load completes in under 5 seconds for typical scenarios
 
 **Dependencies:** Goal 7 (speed control), Goal 8 (pause)
 
 **Upstream status:** Dependencies (Goals 7, 8) complete. The goal can start now (owner ruling of
-2026-12-29, #1908); a kDisco release is not a precondition. The first orders build these kDisco features and
-test them together with interlockSim before the release (SP1 #677):
-- `bedaHovorka/kdisco#42` — read-only enumeration of the pending event queue
-- `bedaHovorka/kdisco#43` — capturable / restorable live RNG state
-- `bedaHovorka/kdisco#44` — public resume entry point from captured state
+2026-12-29, #1908). It uses replay for now (owner decision of 2026-12-30, #677), so it needs no kDisco work:
+`bedaHovorka/kdisco#42`, `#43` and `#44` (event queue, RNG state, resume entry point) are not a precondition.
+Limit of replay: a save opens only in the same build, kDisco version, network file and platform.
 
 **Implementation Notes:**
-- Requires serialization of kDisco process state
+- Every input must be deterministic or recorded: the GUI dispatcher, operator commands with their step number, and the
+  LLM record during the run
 - Consider versioning for save file compatibility
 - Foundation for Goals 15 and 18
 
@@ -650,8 +649,8 @@ the 20-train stress case livelocks. The plan must cover:
 - During the work, write the realistic demands on Goal 9B into an extra `.md` file as part of each
   task — at least a revision, as a retrospective
 
-kDisco prerequisites known today: the package rename (kdisco#53) is consumed. kdisco#42/#43/#44 are Goal 5's
-kDisco work now (ruling of 2026-12-29), not this goal's. kdisco#83 (filed from #1112: unhandled process
+kDisco prerequisites known today: the package rename (kdisco#53) is consumed. kdisco#42/#43/#44 are not
+this goal's work, and Goal 5 does not need them for now (replay, #677). kdisco#83 (filed from #1112: unhandled process
 exceptions are absorbed instead of reaching the embedder) was classified by SP9 (#1156); see section 4 of
 [SP9-kdisco-review.md](https://github.com/bedaHovorka/interlockSim/blob/4b2dcd625c06cce8a284ab3f5bda3bdf3d6417eb/docs/goal9b-demands/SP9-kdisco-review.md).
 
@@ -1009,7 +1008,7 @@ away from this phase.
 |-------|------|-------|--------|-----------|----------|
 | 1 | 1B | Scale and Routing Test Scenarios | 4 | ✅ **Complete 2026-11-21.** Closed #591; produced the routing cleanup and the kDisco review everything else needs | #1147 (parent), #591 (exit condition), milestone *Goal 1B* |
 | 2 | 9B | Realistic Conflict Resolution and Command Threading | 4 | Closed with a limited exit (replan of 2026-12-25) | #1434 |
-| 3 | 5 | Save and Restore Simulation State | 3 | Can start (ruling of 2026-12-29); needs kdisco#42, kdisco#43, kdisco#44, built in its first orders | #666 |
+| 3 | 5 | Save and Restore Simulation State | 3 | Can start (ruling of 2026-12-29); uses replay, so it needs no kDisco work for now (#677) | #666 |
 | 4 | 4 | Interlocking Validation and Generation | 4 | Also holds #1741–#1744 and #1808 from Goal 9B | #660 |
 | 5 | 3B | Snapshot Collision Detection on a Separate Thread | 2 | Feeds the resolution suggestions of Goal 9C | #1497 |
 | 6 | 2B | Incremental Route Reservation | Not estimated | Always after Goal 3B | #1499 |
@@ -1026,7 +1025,7 @@ away from this phase.
 | Goal | Title | Months | Rationale | Tracking |
 |------|-------|--------|-----------|----------|
 | 6 | Performance Metrics | 2 | ✅ **Complete 2026-11-25.** Replanned 2026-10-31: parallel with Goal 1B (branch `goal-6` on `goal-1B`, #1180), no kDisco changes, SP2+SP4 -> SP6+SP5 -> SP7+SP8 -> SP3, critical path SP2 -> SP6 -> SP5 -> SP8; SP2, SP4, SP5, SP6, SP7, SP8 must merge before Goal 9B starts; foundation for Goals 13, 17, 18 | #659 |
-| 5 | Save/Restore State | 3 | **Now row 3 of the Next Stages order (ruling of 2026-12-25), out of this parallel table.** Dependencies (Goals 7, 8) complete; needs kdisco#42/#43/#44 (SP1 #677), built in its first orders (ruling of 2026-12-29); foundation for Goals 15, 18 | #666 |
+| 5 | Save/Restore State | 3 | **Now row 3 of the Next Stages order (ruling of 2026-12-25), out of this parallel table.** Dependencies (Goals 7, 8) complete; uses replay, so it needs no kDisco work for now (#677, decision of 2026-12-30); foundation for Goals 15, 18 | #666 |
 | 4 | Interlocking Validation | 4 | **Now row 4 of the Next Stages order (ruling of 2026-12-25), out of this parallel table.** Depends on Goal 2 (done) + Goal 3 (Phase 0) | #660 |
 | 11 | Track Physics: Gradients and Curves | 3 | No dependencies. **Very Low priority** — kept because the differential-equation solver must stay in the application | #664, #665 |
 | 14 | Custom Train Types | 2 | No dependencies | #667 |
@@ -1072,7 +1071,7 @@ away from this phase.
 
 **Re-scoped 2026-08-23:** Goal 10's critical path is closed, so risk priority now follows
 **Next Stages** (estimate of 2026-08-23): Goal 1B → Goal 9B → Goal 12 → Goal 3B; the order of 2026-12-25
-(Goal 5, Goal 4, Goal 3B, Goal 2B, Goal 12) replaces it, and the schedule risk now lives first in Goal 5's kDisco work (kdisco#42/#43/#44). Goal 1B inherited the highest
+(Goal 5, Goal 4, Goal 3B, Goal 2B, Goal 12) replaces it, and Goal 5 uses replay, so its schedule does not depend on kDisco work for now (#677). Goal 1B inherited the highest
 schedule risk, because it owns the kDisco deadlock and race-condition review that everything after it depends on.
 Goal 11 is Very Low priority and carries no schedule risk.
 
@@ -1259,7 +1258,8 @@ The following categories of goals were deferred for future consideration:
 
 **Document Version:** 1.2
 **Created:** 2026-01-09
-**Last Updated:** 2026-12-30 (#1915) — Goal 5 can start (ruling of 2026-12-29); diversion and overtaking moved from #1496 to Goal 12 (#1909).
+**Last Updated:** 2026-12-31 (#1908) — Goal 5 uses replay for now and needs no kDisco work (owner decision of 2026-12-30, #677).
+**Previously Updated:** 2026-12-30 (#1915) — Goal 5 can start (ruling of 2026-12-29); diversion and overtaking moved from #1496 to Goal 12 (#1909).
 **Previously Updated:** 2026-12-25 (#1764, #1734) — Goal 9B closed with a limited exit; Goal 9 named stage 9A; Goals 2B and 9C added; the A4, A6 and B2 rows and the text about removed classes brought up to date; the Goal 2 record added; the owner's order of the next goals (Goal 5, Goal 4, Goal 3B, Goal 2B, Goal 12; Goal 9C open) set into both tables and the strategy, resource, risk and totals texts.
 **Previously Updated:** 2026-11-25 (#659) — Goal 6 marked complete.
 **Previously Updated:** 2026-10-31 (#659) — Goal 6 replanned: parallel with Goal 1B on branch `goal-6`, finishes before Goal 9B, no kDisco changes, measuring demands moved from `docs/goal9b-demands/` into Goal 6.

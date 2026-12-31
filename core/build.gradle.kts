@@ -505,7 +505,7 @@ tasks.named("jvmTest") {
 // root by walking up from there.
 
 val anchorSkippedDirectories =
-    listOf("build", ".git", ".gradle", ".kotlin", ".idea", ".worktrees", ".claude", "node_modules")
+    listOf("build", ".git", ".gradle", ".kotlin", ".idea", ".worktrees", ".claude", ".superpowers", "node_modules")
 
 val docLineAnchorCheck by tasks.registering(Test::class) {
     group = "verification"

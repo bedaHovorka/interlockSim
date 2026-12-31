@@ -121,6 +121,17 @@ class DemandIndexTripwireTest {
 	}
 
 	@Test
+	fun `a citation in a git-ignored tool folder is not read - Issue 1847`() {
+		write(".superpowers/sdd/brief.md", "see $FOLDER/SP1-a.md\n")
+		write("docs/page.md", "see $FOLDER/SP1-a.md\n")
+
+		val problems = deadCitations(tmp)
+
+		assertThat(problems).hasSize(1)
+		assertThat(problems[0]).contains("docs/page.md:1")
+	}
+
+	@Test
 	fun `a not needed row with only a dash as its ruling is reported`() {
 		val section = Section("SP1-a.md", 1, listOf(Row("SP1-1", "words", "not needed", "-")))
 
@@ -376,7 +387,7 @@ class DemandIndexTripwireTest {
 			).mapValues { it.value.split(" ") }
 
 		val SKIPPED_DIRECTORIES =
-			setOf("build", ".git", ".gradle", ".kotlin", ".idea", ".worktrees", ".claude", "node_modules")
+			setOf("build", ".git", ".gradle", ".kotlin", ".idea", ".worktrees", ".claude", ".superpowers", "node_modules")
 		val CITING_EXTENSIONS = setOf("kt", "kts", "md", "xml", "yml", "yaml", "properties", "sh")
 		val SECTION = Regex("""^## \[([^\]]+\.md)]\([^)]*\) \((\d+) demands?\)""")
 		val ISSUE = Regex("""#\d+""")

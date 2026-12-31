@@ -233,17 +233,17 @@ class ConflictResolutionPanelTest {
 		assertThat(panel.listModel.hasNoResolutions).isTrue()
 	}
 
-	// ── Apply is disabled until Goal 9B SP9 (Issue #1454) ────────────────────
+	// ── Apply is disabled (Issues #1454, #1842) ─────────────────────────────
 	//
 	// Apply used to hand the operator's choice to the in-run preference learning of Goal 9
 	// SC3/SC4, which changed nothing in the simulation. #1454 removed that learning, so Apply
 	// stays disabled, with a tooltip; the work that would have given it its real meaning (SP9) moved out
-	// of Goal 9B to Goal 9C (#1443), and R134/#1842 keep the tooltip text as it is. The three former
+	// of Goal 9B to Goal 9C (#1443), and #1842 made the tooltip name no goal. The three former
 	// Apply cases (callback receives conflict and resolution, null callback, no selection) are
 	// converted below to the disabled button.
 
 	@Test
-	@DisplayName("Apply is disabled with the SP9 tooltip while suggestions are shown")
+	@DisplayName("Apply is disabled with the advisory tooltip while suggestions are shown")
 	fun applyIsDisabledWithTooltipWhileSuggestionsAreShown() {
 		SwingUtilities.invokeAndWait {
 			panel.showResolutions(conflict, listOf(holdResolution, speedResolution))
@@ -255,7 +255,7 @@ class ConflictResolutionPanelTest {
 		assertThat(panel.applyButton.isEnabled).isFalse()
 		assertThat(panel.applyButton.toolTipText).isEqualTo(ConflictResolutionPanel.APPLY_DISABLED_TOOLTIP)
 		assertThat(ConflictResolutionPanel.APPLY_DISABLED_TOOLTIP)
-			.isEqualTo("Suggestions are advisory; carrying them out arrives with Goal 9B SP9")
+			.isEqualTo("Suggestions are advisory; this version cannot carry them out")
 	}
 
 	@Test

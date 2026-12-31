@@ -11,9 +11,11 @@ package cz.vutbr.fit.interlockSim.fastsim
 
 import assertk.assertThat
 import assertk.assertions.contains
+import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
+import cz.ksimulantenbande.kdisco.Process
 import cz.vutbr.fit.interlockSim.ExampleNames
 import cz.vutbr.fit.interlockSim.context.RunHarnessSettings
 import cz.vutbr.fit.interlockSim.context.watchdog.ENGINE_STALLED_EXIT_CODE
@@ -23,7 +25,9 @@ import cz.vutbr.fit.interlockSim.di.coreModule
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
 import cz.vutbr.fit.interlockSim.persistence.RunRecordJsonWriter
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
+import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.Verbosity
+import cz.vutbr.fit.interlockSim.sim.onRunEnded
 import cz.vutbr.fit.interlockSim.testutil.FaultInjectionProcessFixture
 import cz.vutbr.fit.interlockSim.util.currentTimeMillisKMP
 import cz.vutbr.fit.interlockSim.util.deleteFile
@@ -41,6 +45,7 @@ import platform.posix.closedir
 import platform.posix.opendir
 import platform.posix.readdir
 import kotlin.concurrent.AtomicLong
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -51,6 +56,8 @@ import kotlin.test.assertFailsWith
  * minor of PR #1538): a completed run and a run that a process failure ended are both written, under the run
  * name `sim-<file base name>`. A run the engine-liveness trigger of the run watchdog ended exits 3 and is written
  * with the end cause ENGINE_STALLED; past the grace period the minimal run JSON is written before the exit.
+ * Issue #1776: a run that returned with a recorded end cause exits 1 with TERMINATED_EARLY, also near the
+ * horizon; when such a run also threw, the recorded end decides the exit code, so an engine stall keeps 3.
  */
 class RunSimPersistsFailedRunTest {
 	private companion object {
@@ -59,6 +66,9 @@ class RunSimPersistsFailedRunTest {
 		const val FILE_NAME = "vyhybna.xml"
 		const val STEP_NANOS = 10_000_000_000L
 		const val NO_GRACE_EXPIRY_SECONDS = 1.0e9
+
+		/** Inside the horizon tolerance of [END_TIME], so the stop time alone does not make the run an early end. */
+		const val STOP_AT = 119.0
 	}
 
 	private var previousLogLevel: Level = KotlinLoggingConfiguration.direct.logLevel
@@ -73,6 +83,7 @@ class RunSimPersistsFailedRunTest {
 
 	@AfterTest
 	fun tearDown() {
+		SignalState.INTERRUPTED.value = 0
 		stopKoin()
 		KotlinLoggingConfiguration.direct.logLevel = previousLogLevel
 		createdPaths.reversed().forEach { deleteFile(it) }
@@ -126,23 +137,170 @@ class RunSimPersistsFailedRunTest {
 
 		assertFailsWith<ProcessFailedException> {
 			runSimContext(ctx, END_TIME, Verbosity.QUIET, persistence) { loop ->
-				val wired = checkNotNull(loop.controlStepListener) { "the synchronous dispatcher's step" }
-				var activated = false
-				loop.controlStepListener =
-					ControlStepListener {
-						if (!activated) {
-							activated = true
-							cz.ksimulantenbande.kdisco.Process
-								.activate(FaultInjectionProcessFixture(failAt = FAULT_AT))
-						}
-						wired.onControlStep()
-					}
+				activateAtFirstControlStep(loop, FaultInjectionProcessFixture(failAt = FAULT_AT))
 			}
 		}
 
 		val path = writtenFile(root)
 		assertThat(field(path, "endCause"), name = "end cause").isEqualTo(RunRecordJsonWriter.END_PROCESS_FAILED)
 		assertThat(field(path, "example"), name = "example").isEqualTo("sim-$FILE_NAME")
+	}
+
+	@Test
+	fun `an errorStop near the horizon exits 1 and is persisted as terminated early - Issue 1776`() {
+		val root = newRoot("error-stop")
+		val ctx = NativeContextFactory().createFromXml(EmbeddedResources.VYHYBNA_XML)
+		val persistence = RunRecordPersistence(root, simRunName(FILE_NAME), END_TIME)
+
+		val exit =
+			runSimContext(ctx, END_TIME, Verbosity.QUIET, persistence) { loop ->
+				activateAtFirstControlStep(loop, StoppingProcess { ctx.errorStop(IllegalStateException("injected")) })
+			}
+
+		assertThat(exit, name = "exit code").isEqualTo(1)
+		assertThat(ctx.runEnd.value?.failure, name = "recorded end failure").isNotNull()
+		assertThat(field(writtenFile(root), "endCause"), name = "end cause")
+			.isEqualTo(RunRecordJsonWriter.END_TERMINATED_EARLY)
+	}
+
+	@Test
+	fun `an errorStop exits 1 also without a runs root - Issue 1776`() {
+		val ctx = NativeContextFactory().createFromXml(EmbeddedResources.VYHYBNA_XML)
+
+		val exit =
+			runSimContext(ctx, END_TIME, Verbosity.QUIET, persistence = null) { loop ->
+				activateAtFirstControlStep(loop, StoppingProcess { ctx.errorStop(IllegalStateException("injected")) })
+			}
+
+		assertThat(exit, name = "exit code").isEqualTo(1)
+	}
+
+	@Test
+	fun `a graceful stop near the horizon still exits 0 and is no early end - Issue 1776`() {
+		val root = newRoot("graceful-stop")
+		val ctx = NativeContextFactory().createFromXml(EmbeddedResources.VYHYBNA_XML)
+		val persistence = RunRecordPersistence(root, simRunName(FILE_NAME), END_TIME)
+
+		val exit =
+			runSimContext(ctx, END_TIME, Verbosity.QUIET, persistence) { loop ->
+				activateAtFirstControlStep(loop, StoppingProcess { ctx.stop() })
+			}
+
+		assertThat(exit, name = "exit code").isEqualTo(0)
+		assertThat(field(writtenFile(root), "endCause"), name = "end cause")
+			.isEqualTo(RunRecordJsonWriter.END_NATURAL_COMPLETION)
+	}
+
+	@Test
+	fun `an errorStop of a run that received SIGINT exits 130 and is not persisted - Issue 1776`() {
+		val root = newRoot("error-stop-sigint")
+		val ctx = NativeContextFactory().createFromXml(EmbeddedResources.VYHYBNA_XML)
+		val persistence = RunRecordPersistence(root, simRunName(FILE_NAME), END_TIME)
+
+		val exit =
+			runSimContext(ctx, END_TIME, Verbosity.QUIET, persistence) { loop ->
+				activateAtFirstControlStep(
+					loop,
+					StoppingProcess {
+						SignalState.INTERRUPTED.value = 1
+						ctx.errorStop(IllegalStateException("injected"))
+					}
+				)
+			}
+
+		assertThat(exit, name = "exit code").isEqualTo(SIGINT_EXIT_CODE)
+		assertThat(listRunFiles("$root/rule_based"), name = "written files").isEmpty()
+	}
+
+	@Test
+	fun `an errorStop whose run JSON cannot be written still exits 1 - Issue 1776`() {
+		val ctx = NativeContextFactory().createFromXml(EmbeddedResources.VYHYBNA_XML)
+		val persistence = RunRecordPersistence("/dev/null/runs", simRunName(FILE_NAME), END_TIME)
+
+		val exit =
+			runSimContext(ctx, END_TIME, Verbosity.QUIET, persistence) { loop ->
+				activateAtFirstControlStep(loop, StoppingProcess { ctx.errorStop(IllegalStateException("injected")) })
+			}
+
+		assertThat(exit, name = "exit code").isEqualTo(1)
+	}
+
+	@Test
+	fun `a run that throws after an errorStop is persisted with the recorded end - Issue 1776`() {
+		val root = newRoot("error-stop-throw")
+		val ctx = NativeContextFactory().createFromXml(EmbeddedResources.VYHYBNA_XML)
+		val persistence = RunRecordPersistence(root, simRunName(FILE_NAME), END_TIME)
+		ctx.onRunEnded { throw CancellationException("injected at the run end") }
+
+		assertFailsWith<CancellationException> {
+			runSimContext(ctx, END_TIME, Verbosity.QUIET, persistence) { loop ->
+				activateAtFirstControlStep(loop, StoppingProcess { ctx.errorStop(IllegalStateException("injected")) })
+			}
+		}
+
+		assertThat(field(writtenFile(root), "endCause"), name = "end cause")
+			.isEqualTo(RunRecordJsonWriter.END_TERMINATED_EARLY)
+	}
+
+	@Test
+	fun `a run that throws a bare cancellation while the watchdog recorded the stall exits 3 - Issue 1776`() {
+		val root = newRoot("stall-throw")
+		val ctx = NativeContextFactory().createFromXml(EmbeddedResources.VYHYBNA_XML)
+		val persistence = RunRecordPersistence(root, simRunName(FILE_NAME), END_TIME)
+		val stuck = FaultInjectionProcessFixture.stuckAt(FAULT_AT)
+		val fakeNanos = AtomicLong(0L)
+		ctx.runHarnessSettings =
+			RunHarnessSettings(
+				// The grace path is not under test here: a fake clock would race through any short grace period.
+				watchdog = WatchdogSettings.DEFAULT.copy(graceSeconds = NO_GRACE_EXPIRY_SECONDS),
+				clock = { fakeNanos.value },
+				ticker = {
+					delay(1L)
+					if (stuck.stalled) {
+						val _ = fakeNanos.addAndGet(STEP_NANOS)
+					}
+				}
+			)
+		// The escapee of the run-end delivery carries the run's own failure as suppressed (Issue #1324), so
+		// `runFailureOf` finds the stall through the thrown end as well; the pin is that an engine stall
+		// survives both routes — the catch consults the recorded one first (Issue #1776, the JVM's
+		// `recordedEndOf` before the thrown end).
+		ctx.onRunEnded { throw CancellationException("bare injected") }
+
+		val exit =
+			runSimContext(ctx, END_TIME, Verbosity.QUIET, persistence, configure = { loop ->
+				activateAtFirstControlStep(loop, stuck)
+			})
+
+		assertThat(exit, name = "exit code").isEqualTo(ENGINE_STALLED_EXIT_CODE)
+		val path = writtenFile(root)
+		assertThat(field(path, "endCause"), name = "end cause").isEqualTo(RunRecordJsonWriter.END_ENGINE_STALLED)
+	}
+
+	/** Runs [stop] at [STOP_AT] simulated seconds, as an error or a graceful end from inside the run. */
+	private class StoppingProcess(
+		private val stop: () -> Unit
+	) : Process() {
+		override suspend fun actions() {
+			hold(STOP_AT)
+			stop()
+		}
+	}
+
+	private fun activateAtFirstControlStep(
+		loop: ShuntingLoop,
+		process: Process
+	) {
+		val wired = checkNotNull(loop.controlStepListener) { "the synchronous dispatcher's step" }
+		var activated = false
+		loop.controlStepListener =
+			ControlStepListener {
+				if (!activated) {
+					activated = true
+					Process.activate(process)
+				}
+				wired.onControlStep()
+			}
 	}
 
 	@Test
@@ -168,17 +326,7 @@ class RunSimPersistsFailedRunTest {
 
 		val exit =
 			runSimContext(ctx, END_TIME, Verbosity.QUIET, persistence, configure = { loop ->
-				val wired = checkNotNull(loop.controlStepListener) { "the synchronous dispatcher's step" }
-				var activated = false
-				loop.controlStepListener =
-					ControlStepListener {
-						if (!activated) {
-							activated = true
-							cz.ksimulantenbande.kdisco.Process
-								.activate(stuck)
-						}
-						wired.onControlStep()
-					}
+				activateAtFirstControlStep(loop, stuck)
 			}, exitAction = { exits += it })
 
 		assertThat(exit, name = "exit code").isEqualTo(ENGINE_STALLED_EXIT_CODE)

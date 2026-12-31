@@ -42,7 +42,7 @@ import java.io.File
  * ## What is checked
  *
  * 1. **The file exists.** The name is resolved over every `*.kt` file in the repository (build,
- *    `.git`, `.gradle`, `.kotlin`, `.idea`, `.worktrees`, `.claude` and `node_modules` directories
+ *    `.git`, `.gradle`, `.kotlin`, `.idea`, `.worktrees`, `.claude`, `.superpowers` and `node_modules` directories
  *    are not searched; `.claude/worktrees/` holds full agent checkouts). A qualified anchor
  *    (`core/.../Foo.kt:12`) is resolved by its path suffix, where everything up to the first `...`
  *    is ignored. A name that matches several files is reported as
@@ -371,7 +371,7 @@ class DocLineAnchorTripwireTest {
 		const val SKIPPED_DIRECTORIES_PROPERTY = "anchorSkippedDirectories"
 
 		val SKIPPED_DIRECTORIES =
-			setOf("build", ".git", ".gradle", ".kotlin", ".idea", ".worktrees", ".claude", "node_modules")
+			setOf("build", ".git", ".gradle", ".kotlin", ".idea", ".worktrees", ".claude", ".superpowers", "node_modules")
 
 		/**
 		 * `[path/]Name.kt:12` or `[path/]Name.kt:12-30`; group 1 = path and name, 2 = first line, 3 = last line.

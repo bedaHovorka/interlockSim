@@ -88,7 +88,8 @@ internal fun localTimestamp(): String =
  *   `-Dinterlocksim.dispatcher.runId`;
  * - **file name**: `<runsRoot>/<arm>/<local yyyyMMdd-HHmmss>-<run id>.json` ([localTimestamp]);
  * - **end cause, completedNaturally, arm, params**: decided by the writer from the record, [endTime] and
- *   whether the main process died, by the JVM's rules;
+ *   whether the main process died, by the JVM's rules, and from the host's `endedEarly` for a recorded failure
+ *   with no cause of its own (an `errorStop`, Issue #1776);
  * - **example**: the JVM example the native one equals ([NativeExampleRegistry.jvmTwinOf]), so the
  *   report files the run with its JVM twin and not with the dispatcher-agent runs of the plain name;
  * - **SIGINT**: an interrupted run is not persisted ([PersistOutcome.Interrupted]): it is not a measured
@@ -122,6 +123,8 @@ internal class RunRecordPersistence(
 	 * @param processFailure The process failure that ended the run (Issue #1112), `null` when none did.
 	 * @param engineRetryBound Whether the kernel's integration retry bound ended the run (Issue #1112).
 	 * @param watchdogStop The run watchdog's cause when it ended the run (Issue #1485), `null` when it did not.
+	 * @param endedEarly Whether a failure that none of the causes above names ended the run (an `errorStop`,
+	 *   Issue #1776): the run is then `TERMINATED_EARLY`, also near its horizon.
 	 * @return what was done: the path written, or why nothing was ([PersistOutcome.AlreadyWritten] when the watchdog
 	 *   thread wrote the minimal run JSON of this run first).
 	 * @throws IllegalStateException if a directory or the file cannot be written.
@@ -131,6 +134,7 @@ internal class RunRecordPersistence(
 		processFailure: ProcessFailure? = null,
 		engineRetryBound: Boolean = false,
 		watchdogStop: WatchdogStopCause? = null,
+		endedEarly: Boolean = false,
 		runId: String = RunRecordJsonWriter.newRunId(),
 		timestamp: String = localTimestamp()
 	): PersistOutcome {
@@ -159,7 +163,8 @@ internal class RunRecordPersistence(
 						processFailure = processFailure,
 						engineRetryBound = engineRetryBound,
 						watchdogStop = watchdogStop,
-						traffic = NATIVE_TRAFFIC
+						traffic = NATIVE_TRAFFIC,
+						endedEarly = endedEarly
 					)
 				PersistOutcome.Written(RunRecordJsonWriter.write(runsRoot, run, timestamp))
 			}
