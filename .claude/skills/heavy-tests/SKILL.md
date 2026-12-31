@@ -37,14 +37,18 @@ Not for `all`, `<module> all` and `kdisco`. The check works on any tree, also wi
    `git diff --name-only <sha>^ <sha>`.
 
 2. Read the cases: root `CLAUDE.md`, "Tests", and "When heavy tests are needed" in `core/CLAUDE.md`,
-   `desktop-ui/CLAUDE.md` and `dispatcher-agent/CLAUDE.md`. Read the diff too, not only the paths:
-   a change of only comments, or only the fixed words of an existing log message, needs no run. A new or removed log call,
+   `desktop-ui/CLAUDE.md` and `dispatcher-agent/CLAUDE.md`. Read the diff too, not only the paths.
+   A case of a module guide needs a change of behaviour. In `sim` and `context/navigation` each change counts, but one
+   of only comments, or only the fixed words of an existing log message, needs no run. A new or removed log call,
    level or argument does. `PrahaRetryCapMeasurementTest` parses `sim` log lines and passes with zeros if the words change:
    update its patterns.
-3. A change only in documents, scripts, `.claude/` or `fast-sim/` hits no case. A root case needs all three modules. A case of a module guide needs the modules that the guide names there. A changed
-   heavy test, or a helper it uses, needs its module: nothing else runs it.
+3. A change only in documents, scripts, `.claude/` or `fast-sim/` hits no case. A root case needs all three modules. A
+   case of a module guide needs the modules that the guide names there, also if a root case could cover the class with
+   a wider word such as "concurrency". A changed heavy test, or a helper it uses, needs its module: nothing else runs
+   it.
 4. Not every case is in a diff. If you chase an intermittent failure, say so when you call the skill.
-5. Answer with one line per module: needed or not, the case, and the file that hit it. If you are not sure, it is needed.
+5. Answer with one line per module: needed (the case and the file that hit it) or not needed. If you are not sure, it
+   is needed.
 
 ## 2. Conditions for a run
 

@@ -221,8 +221,8 @@ The skill `heavy-tests` runs them. The root cases (root `CLAUDE.md`, "Tests") ne
 places needs `:desktop-ui` only:
 
 - the stop and the end cause of a GUI run (`SimulationController`);
-- the Praha examples in `ExampleRegistry`, their timetable and their wiring;
-- the fields of the run record: the desktop wiring.
+- the Praha examples in `ExampleRegistry`: their timetable and wiring, also wiring that all examples share;
+- how this module fills the fields of the run record (`DispatcherRunSnapshot`).
 
 The guide of `:dispatcher-agent` names more cases that need this module.
 
