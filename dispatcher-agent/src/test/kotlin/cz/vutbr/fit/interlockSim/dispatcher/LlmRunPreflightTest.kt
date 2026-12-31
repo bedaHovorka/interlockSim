@@ -97,7 +97,8 @@ class LlmRunPreflightTest {
 		MockWebServer().use { server ->
 			server.enqueue(showReply("""["completion","tools"]"""))
 			val endpoint = server.url("/").toString().trimEnd('/')
-			val holder = ModelProfileHolder().also { it.start(TAG, OllamaModelfileHashSource(endpoint)) }
+			val source = OllamaModelfileHashSource(endpoint, SHOW_READ_GUARD)
+			val holder = ModelProfileHolder(SHOW_READ_GUARD).also { it.start(TAG, source) }
 
 			val verdict = LlmRunPreflight.check(holder, null, endpoint)
 			// The recorder's read of the same run comes later and must not ask again.

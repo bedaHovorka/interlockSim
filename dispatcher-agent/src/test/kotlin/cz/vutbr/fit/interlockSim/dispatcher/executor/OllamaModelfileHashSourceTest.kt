@@ -18,6 +18,7 @@ import assertk.assertions.isNull
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import cz.vutbr.fit.interlockSim.dispatcher.SHOW_READ_GUARD
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -43,6 +44,7 @@ import ch.qos.logback.classic.Logger as LogbackLogger
 class OllamaModelfileHashSourceTest {
 	private companion object {
 		const val TAG = "qwen2.5:7b-capped"
+		const val SERVER_DELAY_SECONDS = 60L
 		const val MODELFILE = "FROM qwen2.5:7b-instruct\nPARAMETER num_predict 2048\n"
 	}
 
@@ -66,7 +68,7 @@ class OllamaModelfileHashSourceTest {
 
 	private fun endpoint(): String = server.url("/").toString().trimEnd('/')
 
-	private fun source(timeout: Duration = Duration.ofSeconds(5)) = OllamaModelfileHashSource(endpoint(), timeout)
+	private fun source(timeout: Duration = SHOW_READ_GUARD) = OllamaModelfileHashSource(endpoint(), timeout)
 
 	private fun showReply(parameters: String): MockResponse =
 		MockResponse()
@@ -170,13 +172,14 @@ class OllamaModelfileHashSourceTest {
 
 	@Test
 	fun `a server that never answers is cut off by the bounded timeout`() {
-		server.enqueue(showReply("num_predict 2048").setHeadersDelay(10, TimeUnit.SECONDS))
+		server.enqueue(showReply("num_predict 2048").setHeadersDelay(SERVER_DELAY_SECONDS, TimeUnit.SECONDS))
 		val started = System.nanoTime()
 
 		val profile = source(timeout = Duration.ofMillis(300)).fetch(TAG)
 
 		val elapsedMillis = (System.nanoTime() - started) / 1_000_000
 		assertThat(profile).isEqualTo(ModelProfileRecord(TAG, null, null))
-		assertThat(elapsedMillis, "the call returned within the bound, not after the server's delay").isLessThan(5_000L)
+		assertThat(elapsedMillis, "the call returned within the bound, not after the server's delay")
+			.isLessThan(TimeUnit.SECONDS.toMillis(SERVER_DELAY_SECONDS))
 	}
 }

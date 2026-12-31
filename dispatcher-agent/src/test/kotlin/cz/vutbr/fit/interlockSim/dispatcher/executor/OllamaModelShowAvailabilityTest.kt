@@ -13,6 +13,7 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
+import cz.vutbr.fit.interlockSim.dispatcher.SHOW_READ_GUARD
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.jupiter.api.AfterEach
@@ -35,7 +36,7 @@ class OllamaModelShowAvailabilityTest {
 		server.shutdown()
 	}
 
-	private fun source() = OllamaModelfileHashSource(server.url("/").toString().trimEnd('/'))
+	private fun source() = OllamaModelfileHashSource(server.url("/").toString().trimEnd('/'), SHOW_READ_GUARD)
 
 	private fun json(
 		code: Int,

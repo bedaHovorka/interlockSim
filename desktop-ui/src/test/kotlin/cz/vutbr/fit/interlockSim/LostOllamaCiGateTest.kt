@@ -29,6 +29,7 @@ import cz.vutbr.fit.interlockSim.context.ThrottlingSimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfile
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherModelProfiles
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
+import cz.vutbr.fit.interlockSim.dispatcher.ModelProfileHolder
 import cz.vutbr.fit.interlockSim.dispatcher.OrphanReservationSweeper
 import cz.vutbr.fit.interlockSim.dispatcher.PacingSimulationController
 import cz.vutbr.fit.interlockSim.dispatcher.agents.SkippedTrainsNote
@@ -52,6 +53,7 @@ import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.testutil.CycleTickHistory
 import cz.vutbr.fit.interlockSim.testutil.DispatcherCycleLatch
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.MockOllamaServer
 import cz.vutbr.fit.interlockSim.testutil.ScriptedOllamaModel
@@ -66,6 +68,7 @@ import org.koin.core.module.Module
 import org.koin.dsl.module
 import org.koin.test.get
 import java.nio.file.Path
+import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 
@@ -147,7 +150,8 @@ class LostOllamaCiGateTest : KoinTestBase() {
 			listOf(
 				module {
 					single<OllamaExecutorConfig> { OllamaExecutorConfig(ollamaEndpoint = endpoint) }
-					single<ModelfileHashSource> { OllamaModelfileHashSource(endpoint) }
+					single<ModelfileHashSource> { OllamaModelfileHashSource(endpoint, SHOW_TIMEOUT) }
+					scope<DefaultSimulationContext> { scoped { ModelProfileHolder(awaitBound = SHOW_TIMEOUT) } }
 					single<DispatcherRunConfig> { DispatcherRunConfig(idleBoundSimSeconds = SHORT_IDLE_BOUND) }
 					// A live LLM run takes its idle bound from its model profile (Issue #1587).
 					single<DispatcherModelProfile> {
@@ -406,6 +410,9 @@ class LostOllamaCiGateTest : KoinTestBase() {
 	}
 
 	private companion object {
+		/** The bound of the `/api/show` read and of the wait for it: a guard against a hang, longer than in production. */
+		val SHOW_TIMEOUT: Duration = Duration.ofSeconds(HANG_GUARD_SECONDS)
+
 		/** The first dropped `/api/chat` request (open point 1, qa-engineer): see the PR for the choice. */
 		const val K_CHAT_REQUEST = 17
 
