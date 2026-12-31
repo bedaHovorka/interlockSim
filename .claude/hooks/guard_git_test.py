@@ -447,6 +447,108 @@ class GuardTest(unittest.TestCase):
         self.assert_blocked("PR=42; gh stack link 7 $PR")
         self.assertIn("shell variable", self.reason)
 
+    def test_an_unreadable_text_still_counts_as_a_commit_or_a_switch(self):
+        # A delimiter with a space, and `<<1`: the guard cannot split the quoted text of the inner shell.
+        for tag, end in (("<<'END MSG'", "END MSG"), ("<<1", "1")):
+            commit = f"git commit -F - {tag}\nit's fixed\n{end}"
+            with self.subTest(tag=tag):
+                self.assert_blocked(f'bash -c "{commit}" && git push origin passed')
+                self.assert_blocked(f'eval "{commit}" && git push origin passed')
+                self.assert_blocked(f'env -S "{commit}" && git push origin passed')
+                self.assert_blocked(f'bash -c "{commit}"; gh stack push')
+        switch = "git checkout develop <<'A B'\nit's\nA B"
+        self.assert_blocked(f'bash -c "{switch}" && git push')
+        self.assert_allowed(f'bash -c "{switch}" && git push origin passed')
+        self.assert_allowed("bash -c \"cat <<'A B'\nit's\nA B\" && git push origin passed")
+
+    def test_an_unreadable_text_still_counts_as_a_gh_step_that_moves_the_branch(self):
+        add = "gh stack add x -m foo <<'A B'\nit's\nA B"
+        self.assert_blocked(f'bash -c "{add}" && git push origin passed')
+        sh(["git", "checkout", "-q", "passed"], self.repo)
+        try:
+            self.assert_allowed("git push")
+            up = "gh stack up <<'A B'\nit's\nA B"
+            self.assert_blocked(f'bash -c "{up}" && git push')
+            self.assertIn("moves the branch", self.reason)
+            self.assert_allowed(f'bash -c "{up}" && git push origin passed')
+        finally:
+            sh(["git", "checkout", "-q", "feature"], self.repo)
+
+    def test_an_unreadable_hyphenated_git_word_counts_as_a_commit(self):
+        # A `git-` program of a text that cannot be read counts as its git step, like the readable
+        # `git-commit` form does (check_program strips the prefix there the same way).
+        commit = "git-commit -m it's"
+        self.assert_blocked(f'bash -c "{commit}" && git push origin passed')
+        self.assertIn("moves the branch", self.reason)
+        # A `git-` word that moves no branch does not stop the stamped push.
+        self.assert_allowed(f'bash -c "git-log --oneline it\'s" && git push origin passed')
+
+    def test_a_cd_in_an_unreadable_eval_leaves_the_directory_unknown(self):
+        text = "cd elsewhere; cat <<'A B'\nit's\nA B"
+        self.assert_blocked(f'eval "{text}"; git push origin passed')
+        self.assertIn("cannot follow the directory", self.reason)
+        self.assert_allowed(f'bash -c "{text}"; git push origin passed')
+
+    def test_a_shift_in_arithmetic_is_no_heredoc(self):
+        shifts = (
+            "x=$((1<<n))", "((x=1<<n))", "(( x = (1<<n) + 1 ))", "x=$(((1<<n)+1))", "x=$[1<<n]", "a[1<<n]=2",
+            "a[1<<n]+=2", "echo ${a[1<<n]}", "y=$(echo $((1<<n)))", "for ((i=0; i<(1<<n); i++)); do :; done",
+            "cat <<EOF\n$(echo $((1<<n)))\nEOF",
+        )
+        for shift in shifts:
+            with self.subTest(shift=shift):
+                self.assert_blocked(f"{shift}\ngit push origin develop")
+                self.assert_allowed(f"{shift}\ngit push origin passed")
+
+    def test_an_unbalanced_double_paren_checks_the_line_behind_it(self):
+        # `x=((1<<n` never closes with `))` and has no `)` behind: the whole tail counts as arithmetic
+        # (a `<<` there hides no heredoc), so the following lines are read as commands again.
+        for shift in ("x=((1<<n", "((1<<n"):
+            with self.subTest(shift=shift):
+                self.assert_blocked(f"{shift}\ngit push origin develop")
+                self.assert_allowed(f"{shift}\ngit push origin passed")
+
+    def test_a_region_with_a_paren_behind_it_pins_the_owner_reason(self):
+        # A `)` behind end opens the region too (`((a); (b))` is one region now, not two subshells), so the
+        # reason is the owner one and not the heredoc one: this fails on the old `))`-adjacency check.
+        self.assert_blocked("(( 1<<n ); (3))\ngit push origin develop")
+        self.assertIn("belongs to the owner", self.reason)
+        self.assert_allowed("(( 1<<n ); (3))\ngit push origin passed")
+
+    def test_a_heredoc_without_an_end_line_hides_no_command(self):
+        self.assert_blocked("cat <<EOF\ngit push origin develop")
+        self.assertIn("no end line", self.reason)
+        self.assert_blocked('cat <<E"O"F\nx\nEOF\ngit push origin develop')
+        self.assert_blocked("x=$(cat <<EOF\nhi\nEOF)\ngit push origin develop")
+        self.assert_allowed("cat <<EOF\nhello")
+
+    def test_normal_heredocs_still_pass(self):
+        for command in (
+            "git commit -F - <<'EOF'\nExplain git push origin develop\nit's done\nEOF",
+            'git commit -F - <<"EOF"\nit\'s a push\nEOF',
+            "git commit -F - <<-EOF\n\tit's a push\n\tEOF\ngit status",
+            "x=$(cat <<'EOF'\nit's a push\nEOF\n)",
+            "git commit -m \"$(cat <<'EOF'\nit's a push\nEOF\n)\"",
+            "((cat <<'EOF'\nit's a push\nEOF\n); ls)",
+            "cat <<A <<B\npush\nA\nmerge\nB",
+            "git commit -m 'push, merge and close'",
+        ):
+            with self.subTest(command=command):
+                self.assert_allowed(command)
+
+    def test_a_missing_folder_is_named_as_a_cause(self):
+        commands = (
+            "eval 'cd gone-folder-here'; git push origin passed",
+            "git -C gone-folder-here push origin passed",
+            "cd gone-folder-here; gh stack push",
+            "cd gone-folder-here; gh stack link 41 42",
+            "cd gone-folder-here; gh api -X PATCH repos/o/r/issues/1 --input payload.json",
+        )
+        for command in commands:
+            with self.subTest(command=command):
+                self.assert_blocked(command)
+                self.assertIn("a folder that is not there", self.reason)
+
     def test_stack_sync_names_the_way_out(self):
         self.assert_blocked("gh stack sync")
         self.assertIn("--force-with-lease", self.reason)

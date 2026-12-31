@@ -6,12 +6,13 @@ Purpose
     script reads the JUnit XML of at least MIN_RUN_SETS complete gate runs, maps every <testcase>
     back to the @Timeout annotation that governs it, and proposes (or applies) a tighter value. It
     was written for Issue #753; docs/KOTLIN_STYLE_GUIDE.md ("Test Timeouts") states the rule for
-    humans. Today it stops on the real tree, because it does not parse a @Timeout with a constant
-    (a later issue).
+    humans.
 
 Exit codes
-    0 done. 1 the run refused. 2 wrong arguments (argparse). This script does not use 64, unlike
-    memory_check.py and project_data.py.
+    0 done. 1 --apply left a planned rewrite undone and names it; the other rewrites are written.
+    2 no result: the run refused or crashed. 64 wrong arguments, nothing was done.
+    --apply writes all its files or none: it writes nothing when one of them cannot be written, and
+    puts the old content back when a write fails. A file that cannot be restored is named.
 
 Inputs
     --repo     the checkout whose @Timeout lines are read and, with --apply, rewritten. Kotlin test
@@ -41,8 +42,10 @@ Rule
     added as one more sample: deliberate extra margin.
     Actions: lower (new < current), keep, would-raise (3 x p95 > current; left unchanged),
     no-data (< MIN_SAMPLES samples, or an ambiguous testcase-to-method mapping), excluded (tables
-    below). Rewrites change only the number, plus the unit when a MINUTES value is no longer a
-    whole number of minutes.
+    below), constant (the value is a name or an expression with a name: never rewritten, but it
+    still governs its tests). Rewrites change only the number, plus the unit when a MINUTES value
+    is no longer a whole number of minutes; a statically imported MINUTES that is then unused loses
+    its import.
 
 Usage
     python3 scripts/rebaseline_timeouts.py --repo . --timings /path/to/timings \\
@@ -116,9 +119,23 @@ MIN_SAMPLES = 4  # fewer samples: no-data, value unchanged
 MIN_RUN_SETS = 4  # fewer complete run sets: refuse to run (the baseline set counts)
 
 TIMEOUT_RE = re.compile(
-    r"@Timeout\(\s*(?:value\s*=\s*)?(?P<num>\d+)\s*,\s*unit\s*=\s*(?P<unit>(?:TimeUnit\.)?(?:SECONDS|MINUTES))"
+    # No comment may stand in the value: a comment in front of a number would make it look like a name.
+    r"@Timeout\(\s*(?:value\s*=\s*)?(?P<value>(?:[^,()=/]|/(?![/*]))+?)\s*,"
+    r"\s*unit\s*=\s*(?P<unit>(?:(?:java\.util\.concurrent\.)?TimeUnit\.)?(?:SECONDS|MINUTES))\b"
     r"(?P<rest>[^)]*)\)"
 )
+# A name in a value, not the suffix of a literal such as 60L or 0x3C.
+NAME_RE = re.compile(r"(?<!\w)[A-Za-z_]")
+ANNOTATION_NAME_RE = re.compile(r"@[\w.:]+")
+SPACE_RE = re.compile(r"\s*")
+# Strings, character literals and comments: their parens, quotes and '@' are no code. The first
+# alternative that starts wins, so a "//" inside a string stays a string. An open raw string or
+# block comment reaches to the end.
+NOT_CODE_RE = re.compile(
+    r'''"""(?:.*?"""|.*)|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)+'|//[^\n]*|/\*.*?(?:\*/|\Z)''',
+    re.DOTALL,
+)
+MINUTES_IMPORT_RE = re.compile(r"^import java\.util\.concurrent\.TimeUnit\.MINUTES[ \t]*\r?\n", re.MULTILINE)
 DECL_CLASS_RE = re.compile(
     r"^(?P<mods>(?:(?:public|private|internal|protected|abstract|open|inner|data|sealed|enum|annotation|final|companion)\s+)*)"
     r"(?P<kind>class|object|interface)\s+(?P<name>`[^`]+`|\w+)(?P<rest>.*)$"
@@ -141,7 +158,7 @@ TEMPLATE_ESCAPED_RE = re.compile(r"\\\$(?:\\\{[^}]*\\\}|[A-Za-z_]\w*)")
 class Annotation:
     file: Path
     line_no: int  # 1-based
-    seconds: int
+    seconds: int | None  # None: the value is a constant or an expression
     unit: str  # "SECONDS" | "MINUTES" (the TimeUnit. prefix is stripped once, at parse time)
     module: str
     owner: str  # JVM class name
@@ -244,19 +261,19 @@ def ann_named(anns: list[str], name: str) -> list[str]:
     return [a for a in anns if re.match(rf"@{name}\b", a)]
 
 
-def collect_annotation(lines: list[str], i: int, ln: int, stripped: str, pending: list[tuple[int, str]]) -> int:
-    """Consume an annotation (joined with its continuation lines); returns the advanced line index."""
+def collect_annotation(lines: list[str], i: int, stripped: str) -> tuple[int, list[str], str]:
+    """Consume the annotations that start a line, joined with their continuation lines.
+
+    Returns the advanced line index, the annotations and the code behind them.
+    """
     text = stripped
     depth = paren_delta(text)
     while depth > 0 and i < len(lines):
         nxt = lines[i].strip()
         i += 1
-        text += " " + nxt
-        depth += paren_delta(nxt)
-    # several annotations on one line: split at top-level '@'
-    for part in split_annotations(text):
-        pending.append((ln, part))
-    return i
+        text += "\n" + nxt  # the line end closes a "//" comment
+        depth = paren_delta(text)
+    return i, *split_annotations(text)
 
 
 def build_class(module, path, package, parent, stripped, i, pending, lines) -> KClass:
@@ -302,7 +319,7 @@ def build_method(module, path, owner: KClass, fm, pending) -> Method:
 
 
 def parse_file(module: str, path: Path) -> list[KClass]:
-    lines = path.read_text(encoding="utf-8").split("\n")
+    lines = path.read_text(encoding="utf-8-sig").split("\n")  # a BOM would hide the package line
     package = ""
     classes: list[KClass] = []
     stack: list[tuple[int, KClass]] = []
@@ -339,8 +356,13 @@ def parse_file(module: str, path: Path) -> list[KClass]:
         ):
             stack.pop()
         if stripped.startswith("@"):
-            i = collect_annotation(lines, i, ln, stripped, pending)
-            continue
+            i, annotations, stripped = collect_annotation(lines, i, stripped)
+            pending += [(ln, a) for a in annotations]
+            if not stripped:
+                continue
+            # A declaration stands behind the annotations: read it like any other. All their lines count for
+            # the quotes of a raw string.
+            line = " ".join(lines[ln - 1 : i])
         cm = DECL_CLASS_RE.match(stripped)
         fm = DECL_FUN_RE.match(stripped)
         if cm:
@@ -363,36 +385,51 @@ def parse_file(module: str, path: Path) -> list[KClass]:
     return classes
 
 
+def mask_code(text: str) -> str:
+    """The text with blanks in place of its strings, character literals and comments, at the same length."""
+    return NOT_CODE_RE.sub(lambda m: " " * len(m[0]), text)
+
+
 def paren_delta(text: str) -> int:
-    """Net '(' minus ')' outside string literals."""
-    return sum(1 if c == "(" else -1 for c in STRING_LIT_RE.sub('""', text) if c in "()")
+    """Net '(' minus ')' of the code."""
+    code = mask_code(text)
+    return code.count("(") - code.count(")")
 
 
-def split_annotations(text: str) -> list[str]:
-    # mask string literals so a quote or paren inside one cannot flip the scan state
-    mask = STRING_LIT_RE.sub('""', text)
-    parts: list[str] = []
+def closing_paren(mask: str, start: int) -> int:
+    """The index behind the ")" that closes the "(" at start, or the length of the text."""
     depth = 0
-    start = 0
-    for k, c in enumerate(mask):
-        if c == "(":
-            depth += 1
-        elif c == ")":
-            depth -= 1
-        elif c == "@" and depth == 0 and k > start:
-            parts.append(text[start:k].strip())
-            start = k
-    parts.append(text[start:].strip())
-    return [p for p in parts if p]
+    for k in range(start, len(mask)):
+        depth += {"(": 1, ")": -1}.get(mask[k], 0)
+        if depth == 0:
+            return k + 1
+    return len(mask)
+
+
+def split_annotations(text: str) -> tuple[list[str], str]:
+    """The annotations at the start of the text, and the code behind them ("" when only a comment follows)."""
+    mask = mask_code(text)
+    parts: list[str] = []
+    pos = 0
+    while name := ANNOTATION_NAME_RE.match(mask, pos):
+        end = closing_paren(mask, name.end()) if mask.startswith("(", name.end()) else name.end()
+        parts.append(text[pos:end])
+        pos = SPACE_RE.match(mask, end).end()  # also over a comment, which is blank in the mask
+    return parts, text[pos:]
 
 
 def make_annotation(path, ln, text, module, owner, method) -> Annotation:
     m = TIMEOUT_RE.search(text)
     if not m:
-        raise SystemExit(f"Unparsed @Timeout form at {path}:{ln}: {text}")
-    num = int(m.group("num"))
-    unit = m.group("unit").removeprefix("TimeUnit.")
-    seconds = num * 60 if unit == "MINUTES" else num
+        raise Refused(f"Unparsed @Timeout form at {path}:{ln}: {text}")
+    value = m.group("value")
+    unit = m.group("unit").rsplit(".", 1)[-1]
+    if value.isdecimal():
+        seconds = int(value) * 60 if unit == "MINUTES" else int(value)
+    elif NAME_RE.search(value):
+        seconds = None
+    else:
+        raise Refused(f"Unparsed @Timeout form at {path}:{ln}: {text}")
     return Annotation(file=path, line_no=ln, seconds=seconds, unit=unit, module=module, owner=owner, method=method)
 
 
@@ -400,7 +437,7 @@ def pending_timeout(pending, path, module, owner_jvm, method) -> Annotation | No
     """The @Timeout of a pending annotation block, or None; fail-loud on duplicates and unparsed forms."""
     hits = [(ln, a) for ln, a in pending if ann_named([a], "Timeout")]
     if len(hits) > 1:
-        raise SystemExit(f"Duplicate @Timeout at {path}: lines {hits[0][0]} and {hits[1][0]}")
+        raise Refused(f"Duplicate @Timeout at {path}: lines {hits[0][0]} and {hits[1][0]}")
     if not hits:
         return None
     return make_annotation(path, hits[0][0], hits[0][1], module, owner_jvm, method)
@@ -679,15 +716,24 @@ class Samples:
         return kc
 
 
+def parse_xml(path: Path) -> ET.Element:
+    try:
+        return ET.parse(path).getroot()
+    except ET.ParseError as error:
+        raise Refused(f"not readable as XML: {path.as_posix()}: {error}") from error
+
+
 def collect(index: Index, timings: Path, baseline_set: str) -> tuple[list[Path], Samples]:
+    if not timings.is_dir():
+        raise Refused(f"no folder of run sets at --timings {timings.as_posix()}")
     sets = sorted(p for p in timings.iterdir() if p.is_dir())
     if baseline_set not in {s.name for s in sets}:
-        raise SystemExit(
+        raise Refused(
             f"baseline set '{baseline_set}' is not one of the run sets in {timings}: "
             + (", ".join(s.name for s in sets) or "none found")
         )
     if len(sets) < MIN_RUN_SETS:
-        raise SystemExit(
+        raise Refused(
             f"need at least {MIN_RUN_SETS} run sets in {timings} (the baseline set counts), "
             f"found {len(sets)}: " + (", ".join(s.name for s in sets) or "none found")
         )
@@ -697,10 +743,10 @@ def collect(index: Index, timings: Path, baseline_set: str) -> tuple[list[Path],
     for module, cfg in MODULES.items():
         for task in cfg["tasks"]:
             for xf in (timings / baseline_set / module / "build" / "test-results" / task).glob("TEST-*.xml"):
-                for tc in ET.parse(xf).getroot().iter("testcase"):
+                for tc in parse_xml(xf).iter("testcase"):
                     baseline.add((module, tc.get("classname"), canonical_name(tc.get("name"))))
     if not baseline:
-        raise SystemExit(
+        raise Refused(
             f"no <testcase> found in the baseline set '{baseline_set}': expected "
             f"{timings / baseline_set}/<module>/build/test-results/<task>/TEST-*.xml"
         )
@@ -709,7 +755,7 @@ def collect(index: Index, timings: Path, baseline_set: str) -> tuple[list[Path],
             for task in cfg["tasks"]:
                 d = s / module / "build" / "test-results" / task
                 for xf in sorted(d.glob("TEST-*.xml")):
-                    root = ET.parse(xf).getroot()
+                    root = parse_xml(xf)
                     suite_time = float(root.get("time") or 0)
                     case_sum = 0.0
                     suite_cls = None
@@ -735,19 +781,121 @@ def collect(index: Index, timings: Path, baseline_set: str) -> tuple[list[Path],
 # --------------------------------------------------------------------------- rewrite
 
 
-def rewrite(text: str, new_seconds: int, unit: str) -> str:
-    m = TIMEOUT_RE.search(text)
-    assert m
+def rewrite(content: str, line_no: int, new_seconds: int, unit: str) -> str | None:
+    """The content with the new value in the @Timeout that starts at or behind line_no, or None when it
+    cannot be placed there."""
+    line_start = sum(len(line) + 1 for line in content.split("\n")[: line_no - 1])
+    # The first "@Timeout" at or behind line_no can also stand in a string or a comment of these lines;
+    # mask_code blanks both, so only an occurrence that reads "@" there is code and can be the real one.
+    mask = mask_code(content)
+    m = None
+    start = line_start
+    while m is None:
+        found = content.find("@Timeout", start)
+        if found < 0:
+            return None
+        m = TIMEOUT_RE.match(content, found) if mask[found] == "@" else None
+        start = found + 1
+    if not m["value"].isdecimal():
+        return None
+    new_unit = m["unit"]
     if unit == "MINUTES":
         if new_seconds % 60 == 0:
             new_seconds //= 60
         else:
-            # the number sits left of the unit span, so replace the unit first and keep the number span valid
-            text = text[: m.start("unit")] + "TimeUnit.SECONDS" + text[m.end("unit") :]
-    return text[: m.start("num")] + str(new_seconds) + text[m.end("num") :]
+            # A bare unit comes from a static import, which may not cover SECONDS.
+            prefix = new_unit.removesuffix("MINUTES") or "java.util.concurrent.TimeUnit."
+            new_unit = prefix + "SECONDS"
+    return (
+        content[: m.start("value")]
+        + str(new_seconds)
+        + content[m.end("value") : m.start("unit")]
+        + new_unit
+        + content[m.end("unit") :]
+    )
 
 
-def fmt_unit(seconds: int, unit: str) -> str:
+def drop_unused_minutes_import(content: str) -> str:
+    """Without the static import of MINUTES when no code line uses the bare name any more (ktlint)."""
+    without = MINUTES_IMPORT_RE.sub("", content)
+    # Conservative: a MINUTES inside a string on a code line counts as used as well, so a rewritten
+    # file only loses the import when no code line can name the unit any more.
+    used = any(
+        re.search(r"(?<![\w.])MINUTES\b", line)
+        for line in without.split("\n")
+        if not line.lstrip().startswith(("//", "/*", "*"))
+    )
+    return content if used else without
+
+
+def restore(changes: dict[Path, tuple[bytes, bytes]], paths: list[Path]) -> list[str]:
+    """Put the old content back; returns the files where that failed."""
+    lost = []
+    for path in paths:
+        try:
+            path.write_bytes(changes[path][0])
+        except OSError:
+            lost.append(path.as_posix())
+    return lost
+
+
+def write_all(changes: dict[Path, tuple[bytes, bytes]]) -> None:
+    """Change every file from its old to its new content, or none."""
+    blocked = []
+    for path in changes:
+        try:
+            with open(path, "r+b"):  # opens for writing and changes nothing
+                pass
+        except OSError as error:
+            blocked.append(f"{path.as_posix()} ({error.strerror})")
+    if blocked:
+        raise Refused("nothing was written, these files cannot be written: " + ", ".join(blocked))
+    started: list[Path] = []
+    try:
+        for path, (_, new) in changes.items():
+            started.append(path)
+            path.write_bytes(new)
+    except (OSError, KeyboardInterrupt) as error:
+        lost = restore(changes, started)
+        outcome = "NOT restored, restore by hand: " + ", ".join(lost) if lost else "all files are as before"
+        raise Refused(f"writing {started[-1].as_posix()} failed ({error!r}); {outcome}") from error
+
+
+def apply_rewrites(rows: list[dict]) -> int:
+    """Write every lowered value into its file; exit code 1 when one of them cannot be placed.
+
+    All files are worked out before the first write, and they are written all or not at all.
+    """
+    by_file = defaultdict(list)
+    for r in rows:
+        if r["action"] == "lower":
+            by_file[r["_ann"].file].append(r)
+    changes: dict[Path, tuple[bytes, bytes]] = {}
+    undone: list[str] = []
+    applied = 0
+    for f, rs in by_file.items():
+        old = f.read_bytes()  # bytes both ways: the file keeps its line ends, also on Windows
+        before = content = old.decode("utf-8")
+        for r in rs:
+            a = r["_ann"]
+            new = rewrite(content, a.line_no, r["new_s"], a.unit)
+            if new is None:
+                undone.append(f"{f.as_posix()}:{a.line_no}")
+            else:
+                content = new
+                applied += 1
+        if content != before:
+            changes[f] = old, drop_unused_minutes_import(content).encode("utf-8")
+    write_all(changes)
+    print(f"\napplied {applied} rewrites in {len(changes)} files")
+    for place in undone:
+        print(f"not rewritten, change it by hand: {place}", file=sys.stderr)
+    return 1 if undone else 0
+
+
+def fmt_unit(seconds: int | str, unit: str) -> str:
+    if seconds == "":
+        return "constant"
     if unit == "MINUTES" and seconds % 60 == 0:
         return f"{seconds // 60} min"
     return f"{seconds} s"
@@ -782,7 +930,9 @@ def decide_row(a, index: Index, data: Samples, repo: Path, include_coupled: bool
     action = "excluded" if reason is not None else None
     if action is None:
         samples = list(data.cls_samples.get(key, {}).values()) if a.scope == "class" else data.inv_samples.get(key, [])
-        if a.scope == "method" and m is not None and m.kind not in ("test", "param", "repeated"):
+        if a.seconds is None:
+            action, reason = "constant", "the value is no literal: never rewritten"
+        elif a.scope == "method" and m is not None and m.kind not in ("test", "param", "repeated"):
             action, reason = "no-data", f"method kind {m.kind}"
         elif key in data.tainted:
             action, reason = "no-data", "ambiguous mapping: " + data.tainted[key]
@@ -795,7 +945,7 @@ def decide_row(a, index: Index, data: Samples, repo: Path, include_coupled: bool
         "scope": a.scope,
         "target": a.owner.split(".")[-1] + (f"#{a.method}" if a.method else ""),
         "kind": (m.kind if m else "class"),
-        "current_s": a.seconds,
+        "current_s": "" if a.seconds is None else a.seconds,
         "unit": a.unit,
         "samples": len(samples),
         "max_s": f"{max(samples):.3f}" if samples else "",
@@ -804,7 +954,7 @@ def decide_row(a, index: Index, data: Samples, repo: Path, include_coupled: bool
         "proposal_s": "",
         "pooled_p95_s": "",
         "slowest": "",
-        "new_s": a.seconds,
+        "new_s": "" if a.seconds is None else a.seconds,
         "action": action,
         "reason": reason or "",
     }
@@ -839,8 +989,20 @@ def decide_row(a, index: Index, data: Samples, repo: Path, include_coupled: bool
     return row
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(
+class Refused(Exception):
+    """The run has no result; the message says why."""
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        print(f"{self.prog}: {message}", file=sys.stderr)
+        sys.exit(64)
+
+
+def arguments() -> argparse.Namespace:
+    ap = Parser(
+        allow_abbrev=False,  # "--appl" must not write
         description="Re-baseline JUnit @Timeout values from measured JUnit XML runtimes (Issue #753).",
         epilog="Without --apply this is a dry run: it writes <out>/rebaseline.csv and prints the summary.",
     )
@@ -860,13 +1022,13 @@ def main() -> int:
     ap.add_argument("--apply", action="store_true", help="rewrite the lowered @Timeout values in --repo")
     ap.add_argument("--include-coupled", action="store_true", help="also re-baseline BUDGET_COUPLED annotations")
     ap.add_argument("--include-ollama", action="store_true", help=f'also re-baseline @Tag("{OLLAMA_TAG}") scopes')
-    args = ap.parse_args()
-    # Output to a pipe or a file on Windows is not UTF-8 by default, and test names hold any character.
-    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
+    return ap.parse_args()
 
+
+def run(args: argparse.Namespace) -> int:
     index = Index(args.repo)
     if not index.annotations:
-        raise SystemExit(f"no @Timeout found in the test sources under --repo {args.repo}")
+        raise Refused(f"no @Timeout found in the test sources under --repo {args.repo}")
     sets, data = collect(index, args.timings, args.baseline_set)
     print(f"run sets: {', '.join(s.name for s in sets)}")
     print(f"annotations parsed: {len(index.annotations)}")
@@ -881,11 +1043,13 @@ def main() -> int:
 
     args.out.mkdir(parents=True, exist_ok=True)
     fields = [k for k in rows[0] if not k.startswith("_")]
-    with open(args.out / "rebaseline.csv", "w", newline="", encoding="utf-8") as fh:
+    report = args.out / "rebaseline.csv"
+    with open(report, "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=fields)
         w.writeheader()
         for r in rows:
             w.writerow({k: r[k] for k in fields})
+    print(f"wrote {report.as_posix()}")
 
     # every exclusion-table entry must bind to a parsed annotation, or a rename has silently
     # orphaned it (the JOIN_GUARD convention)
@@ -893,42 +1057,39 @@ def main() -> int:
     files = {r["_ann"].file.name for r in rows}
     for k in JOIN_GUARD:
         if k not in used:
-            raise SystemExit(f"JOIN_GUARD entry matches no annotation: {k}")
+            raise Refused(f"JOIN_GUARD entry matches no annotation: {k}")
     for k in BUDGET_COUPLED:
         if k not in used:
-            raise SystemExit(f"BUDGET_COUPLED entry matches no annotation: {k}")
+            raise Refused(f"BUDGET_COUPLED entry matches no annotation: {k}")
     for f in EXCLUDED_FILES:
         if f not in files:
-            raise SystemExit(f"EXCLUDED_FILES entry matches no annotation: {f}")
+            raise Refused(f"EXCLUDED_FILES entry matches no annotation: {f}")
     print("\naction counts:", dict(Counter(r["action"] for r in rows)))
     for mod in MODULES:
         mr = [r for r in rows if r["module"] == mod]
         print(f"\n{mod}: {len(mr)} annotations; actions {dict(Counter(r['action'] for r in mr))}")
         before = Counter(fmt_unit(r["current_s"], r["unit"]) for r in mr)
         after = Counter(fmt_unit(r["new_s"], r["unit"]) for r in mr)
-        key = lambda s: int(s.split()[0]) * (60 if s.endswith("min") else 1)
+        key = lambda s: math.inf if s == "constant" else int(s.split()[0]) * (60 if s.endswith("min") else 1)
         print("  before:", ", ".join(f"{k} x{v}" for k, v in sorted(before.items(), key=lambda kv: key(kv[0]))))
         print("  after: ", ", ".join(f"{k} x{v}" for k, v in sorted(after.items(), key=lambda kv: key(kv[0]))))
 
-    if args.apply:
-        by_file = defaultdict(list)
-        for r in rows:
-            if r["action"] == "lower":
-                by_file[r["_ann"].file].append(r)
-        for f, rs in by_file.items():
-            # newline="" both ways: the file keeps its line ends, also on Windows
-            lines = f.read_text(encoding="utf-8", newline="").split("\n")
-            for r in rs:
-                a = r["_ann"]
-                idx = a.line_no - 1
-                old = lines[idx]
-                new = rewrite(old, r["new_s"], a.unit)
-                if new == old:
-                    raise SystemExit(f"rewrite did nothing at {f}:{a.line_no}")
-                lines[idx] = new
-            f.write_text("\n".join(lines), encoding="utf-8", newline="")
-        print(f"\napplied {sum(len(v) for v in by_file.values())} rewrites in {len(by_file)} files")
-    return 0
+    return apply_rewrites(rows) if args.apply else 0
+
+
+def main() -> int:
+    # Output to a pipe or a file on Windows is not UTF-8 by default, and test names hold any character;
+    # above arguments() too, so a refusal about a non-ASCII argument exits 64 and never a traceback.
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
+    args = arguments()
+    try:
+        return run(args)
+    except Refused as error:
+        print(error, file=sys.stderr)
+    except Exception as error:  # a crash must not end with 1: that code means "a rewrite is undone".
+        print(f"No result, the script failed: {type(error).__name__}: {error}", file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":

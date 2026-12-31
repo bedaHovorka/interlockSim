@@ -18,6 +18,12 @@ Blocked:
     payload after a `cd` that the guard cannot follow
   - pkill or killall on Gradle by pattern
   - a call on stdin that the guard cannot read, when its text holds a word such as push or merge
+  - a heredoc without an end line whose text holds such a word
+
+In a text of an inner shell that the guard cannot read (`sh -c`, `eval`, `env -S`) and that holds no such
+word, a word such as commit or checkout (or a pair such as `stack add`) counts as a step that ran; the
+counting also applies to a text of `cmd` or PowerShell, which reaches the same unreadable path. After
+such an `eval` that holds a `cd` or the like, the directory is unknown.
 
 Limits: the guard reads the command text. It follows `cd`, `git -C`, `rtk`, `sh -c`, `eval`, `$(...)`,
 subshells, `env -S`, `winpty`, `start`, `cmd /c`, `powershell -c` and `gh -R`, and it blocks a push whose
@@ -32,6 +38,8 @@ It does not see:
   - arguments that xargs adds, or an option with a value at the end of a bundle (`sudo -Eu x`)
   - a gh api payload that comes through a pipe or `<` from another file, or is copied from one
   - the folder a `cd` inside `iex` moves to, and a command behind a title of `start` plus one more word
+  - the lines behind a shift outside the recognised arithmetic forms (`${y:1<<n}`, `unset a[1<<n]` and
+    similar forms): it is read as a heredoc, and they pass when a later line equals the delimiter
 A quoted or escaped `&&`, `;` or `|` of its own is read as an operator of Bash, not as a word for cmd.
 It does not run for the PowerShell tool on Windows, and it does not know if a row is the top of a stack (a
 `--row` pass is enough for it). It is a safety net for mistakes, not a security boundary. Branch protection
@@ -40,6 +48,7 @@ On Windows a rooted Git Bash path such as /tmp/x is read against the current dri
 another folder if C:\\tmp\\x exists.
 """
 
+import itertools
 import json
 import os
 import re
@@ -85,6 +94,8 @@ WRAPPERS = {
 PUNCTUATION = re.compile(r"^[();<>|&]+$")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 HEREDOC = re.compile(r"<<-?[ \t]*\\?(['\"]?)([A-Za-z_][A-Za-z0-9_.\-]*)\1")
+# The start of an array subscript or of `$[...]`: the `<<` in it is a shift.
+SUBSCRIPT = re.compile(r"(?:(?<![^\s;&|()])[A-Za-z_]\w*|\$\{[#!]?[A-Za-z_]\w*|\$)\[")
 PUSH_OPTIONS_WITH_VALUE = {"-o", "--push-option", "--receive-pack", "--exec"}
 GIT_OPTIONS_WITH_VALUE = {"-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix"}
 # Steps that give a branch a new tip: after one of them in the same line, no push can be checked,
@@ -113,6 +124,10 @@ GRAPHQL_OWNER_ONLY = re.compile(
     r"|markPullRequestReadyForReview|deleteRef)\s*\(|\bstate\s*:\s*CLOSED\b"
 )
 OWNER_ONLY = "This action belongs to the owner. Tell the owner that it is ready; do not try another route."
+UNKNOWN_DIRECTORY = (
+    "a variable in `cd` or `git -C`, `cd -`, a folder that is not there, or a `cd` in an `eval` text that "
+    "the guard cannot read"
+)
 # What scan() leaves in place of `$(...)` or backticks, with a number. It has a `$`, so a path or a
 # refspec that holds it counts as "cannot read".
 SUBSTITUTION = "$GUARD_SUBSTITUTION_"
@@ -184,6 +199,55 @@ def heredoc_at(command, index):
     return None
 
 
+def closing_bracket(command, start):
+    """The index of the bracket that closes the `(` or `[` at `start`, or the length of the command.
+    Quoted text does not count."""
+    opening = command[start]
+    closing = {"(": ")", "[": "]"}[opening]
+    depth = 0
+    quote = None
+    index = start
+    while index < len(command):
+        char = command[index]
+        if char == "\\" and quote != "'":
+            index += 1
+        elif quote:
+            quote = None if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char == opening:
+            depth += 1
+        elif char == closing:
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    return len(command)
+
+
+def arithmetic_end(command, index):
+    """Where the arithmetic that starts at `index` ends: `((...))`, `$((...))`, `$[...]` or an array
+    subscript. `index` itself when none starts there. A `<<` before that end is a shift, not a heredoc."""
+    if command.startswith("((", index):
+        # `((` with the tail `))` is arithmetic; `((a); (b))` is two subshells. In both cases the region
+        # ends at the first inner close and the tail is read on. Without any `)` behind, the `((` never
+        # closes (a bash parse error): the region runs to the end, so a shift there hides no heredoc.
+        # An unmatched quote that hides the parens of balanced subshells keeps the region off as before.
+        end = closing_bracket(command, index + 1)
+        return end if end < len(command) or ")" not in command[index:] else index
+    match = SUBSCRIPT.match(command, index)
+    if not match:
+        return index
+    end = closing_bracket(command, match.end() - 1)
+    # `name[...]` alone is an argument of a command; only an assignment makes it a subscript. A `$`
+    # form counts without one, but only while its `[` closes before the end of the command: a `$[1<<n`
+    # with no `]` behind is not recognized. That is harmless: an unclosed `$[` is a bash parse error,
+    # and leaving the region off keeps the heredoc check alive, which refuses the body of risky words
+    # that has no end line instead of trusting the whole tail.
+    assigned = command.startswith(("]=", "]+="), end)
+    return end if assigned or match[0].startswith("$") and end < len(command) else index
+
+
 def heredoc_tag(match):
     """(delimiter, quoted) of a heredoc operator. The shell expands the body only when it is not quoted."""
     return match.group(2), bool(match.group(1)) or "\\" in match.group(0)
@@ -195,14 +259,21 @@ def skip_heredocs(command, index, tags):
     size = len(command)
     for tag, _ in tags:
         body = []
-        while index < size:
+        ended = False
+        while index < size and not ended:
             end = command.find("\n", index)
             line = command[index:] if end == -1 else command[index:end]
             index = size if end == -1 else end + 1
-            if line.strip() == tag:
-                break
-            body.append(line)
+            ended = line.strip() == tag
+            if not ended:
+                body.append(line)
         bodies.append("\n".join(body))
+        # A misread operator or end line would drop real commands as heredoc text.
+        if not ended and RISKY_WORDS.search(bodies[-1]):
+            raise Block(
+                f"the heredoc `<<{tag}` has no end line, so the guard cannot tell which of the following lines "
+                "Bash runs. Close it with a line that holds only the delimiter."
+            )
     return index, bodies
 
 
@@ -235,8 +306,11 @@ def closing_paren(command, start):
     pending = []
     index = start
     size = len(command)
+    arithmetic = start
     while index < size:
         char = command[index]
+        if not quote and arithmetic <= index:
+            arithmetic = max(arithmetic, arithmetic_end(command, index))
         if quote:
             if quote == '"' and char == "\\":
                 index += 1
@@ -246,7 +320,7 @@ def closing_paren(command, start):
             index += 1
         elif char in "'\"":
             quote = char
-        elif heredoc_at(command, index):
+        elif index >= arithmetic and heredoc_at(command, index):
             match = heredoc_at(command, index)
             pending.append(heredoc_tag(match))
             index = match.end() - 1
@@ -280,8 +354,11 @@ def scan(command):
     word_start = True
     index = 0
     size = len(command)
+    arithmetic = 0
     while index < size:
         char = command[index]
+        if not quote and arithmetic <= index:
+            arithmetic = max(arithmetic, arithmetic_end(command, index))
         if quote != "'" and (char == "`" or command.startswith("$(", index) and not command.startswith("$((", index)):
             if char == "`":
                 end = command.find("`", index + 1)
@@ -331,7 +408,7 @@ def scan(command):
             while index < size and command[index] != "\n":
                 index += 1
             continue
-        match = heredoc_at(command, index)
+        match = heredoc_at(command, index) if index >= arithmetic else None
         if match:
             pending.append(heredoc_tag(match))
             out.append(" ")
@@ -400,16 +477,16 @@ def program_name(word):
     return EXECUTABLE_SUFFIX.sub("", re.split(r"[/\\]", word)[-1].lower())
 
 
-def split_string(text):
+def split_string(text, line):
     """The words of the text of `env -S`."""
     try:
         return shlex.split(text)
     except ValueError as error:
-        refuse_if_risky(text, error)
+        unreadable(text, error, line)
         return []
 
 
-def strip_prefix(words):
+def strip_prefix(words, line):
     """Drop variable assignments, shell keywords and wrapper commands in front of the real command.
 
     Return (words, apart, directory): apart is True when a wrapper runs the command as a program of its own,
@@ -435,7 +512,7 @@ def strip_prefix(words):
                 if split:
                     # `env -S 'git push'` is the words of that text, which may start with options again.
                     value = split[1] or " ".join(words[index + 1:index + 2])
-                    words = words[:index] + split_string(value) + words[index + (1 if split[1] else 2):]
+                    words = words[:index] + split_string(value, line) + words[index + (1 if split[1] else 2):]
                     continue
                 chdir = name in CHDIR_OPTIONS and CHDIR_OPTIONS[name].match(words[index])
                 if chdir:
@@ -488,7 +565,7 @@ def check_push(args, line):
         return
     if line.cwd is None:
         raise Block(
-            "the guard cannot follow the directory of this push (a variable in `cd` or `git -C`, or `cd -`). "
+            f"the guard cannot follow the directory of this push ({UNKNOWN_DIRECTORY}). "
             "Write the path out, and push in a command of its own."
         )
     cwd = line.cwd
@@ -605,7 +682,7 @@ def check_ref(cwd, source, target):
 def check_stack_push(line):
     if line.cwd is None:
         raise Block(
-            "the guard cannot follow the directory of this stack push (a variable in `cd`, or `cd -`). "
+            f"the guard cannot follow the directory of this stack push ({UNKNOWN_DIRECTORY}). "
             "Write the path out, and push in a command of its own."
         )
     if not same_repo(line.cwd):
@@ -642,7 +719,7 @@ def check_stack_link(rows, line):
             continue
         if line.cwd is None:
             raise Block(
-                "the guard cannot follow the directory of 'gh stack link' (a variable in `cd`, or `cd -`). "
+                f"the guard cannot follow the directory of 'gh stack link' ({UNKNOWN_DIRECTORY}). "
                 "Write the path out, and name the pull requests by number."
             )
         if not same_repo(line.cwd):
@@ -682,7 +759,7 @@ def read_payload(value, line):
     path = native_path(path)
     if line.cwd is None and not os.path.isabs(path):
         raise Block(
-            "the guard cannot follow the directory of this payload file (a variable in `cd`, or `cd -`). "
+            f"the guard cannot follow the directory of this payload file ({UNKNOWN_DIRECTORY}). "
             "Write the directory and the path out."
         )
     written = line.raw.count(os.path.basename(path)) > 1
@@ -916,17 +993,33 @@ def refuse_if_risky(text, error):
         ) from error
 
 
+def unreadable(text, error, line):
+    """A text that the guard cannot split into commands: block it when a word is risky, else count each
+    word that moves a branch as a step that ran."""
+    refuse_if_risky(text, error)
+    words = re.findall(r"[\w-]+", text)
+    pairs = set(itertools.pairwise(words))  # the gh steps are two words, such as `stack add`
+    # `git-commit` runs the step of `commit`: check_program strips the prefix of a readable `git-`
+    # program, so the count reads the stripped words too. The gh pairs keep their own words.
+    stripped = [word.removeprefix("git-") for word in words]
+    line.tip_moved = line.tip_moved or bool(GIT_MOVES_TIP.intersection(stripped) or pairs & GH_MOVES_TIP)
+    line.head_moved = line.head_moved or bool(GIT_MOVES_HEAD.intersection(stripped) or pairs & GH_MOVES_HEAD)
+
+
 def check_inner(text, line, depth):
-    """The command line that a shell of its own runs: `sh -c`, eval, cmd, PowerShell."""
+    """The command line that a shell of its own runs: `sh -c`, eval, cmd, PowerShell.
+    False when the guard cannot read it."""
     try:
         check_command(text, line, depth)
     except ValueError as error:
-        refuse_if_risky(text, error)
+        unreadable(text, error, line)
+        return False
+    return True
 
 
 def check_words(words, line, bodies, depth):
     """One simple command. `bodies` are the heredocs of its code, which a shell can read as its script."""
-    words, apart, directory = strip_prefix(words)
+    words, apart, directory = strip_prefix(words, line)
     if not words:
         return
     if not apart:
@@ -982,9 +1075,11 @@ def check_program(words, line, bodies, depth):
     elif builtin == "eval" and depth < 3:
         # eval runs in this shell: a cd inside moves the directory that the rest of the line is checked in.
         nested = line.child()
-        check_inner(" ".join(args), nested, depth + 1)
+        text = " ".join(args)
+        readable = check_inner(text, nested, depth + 1)
         line.take(nested)
-        line.cwd = nested.cwd
+        # A `cd` in a text that the guard cannot read is not followed.
+        line.cwd = nested.cwd if readable or not DIRECTORY_CHANGE.search(text) else None
     elif name == "iex" and depth < 3:
         # At the Bash level there is no iex program, so its cd is not followed (see the Limits).
         nested = line.child()
