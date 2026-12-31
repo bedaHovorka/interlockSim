@@ -27,7 +27,7 @@ sealed interface AdmissionOutcome {
 		private val detail: String
 	) : AdmissionOutcome {
 		/** The train was admitted before and has not left: the approval repeats an earlier one. */
-		ALREADY_ADMITTED(DenialCode.APPROVE_REJECTED, "already admitted, no call needed"),
+		ALREADY_ADMITTED(DenialCode.APPROVE_REJECTED, "already admitted; approve only queued trains"),
 
 		/** No train of that name is queued or admitted: an unknown train, or one that has left. */
 		NOT_QUEUED(DenialCode.APPROVE_REJECTED, "not in the queue"),

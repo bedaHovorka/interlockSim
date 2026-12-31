@@ -197,7 +197,7 @@ class DispatchDecisionApplier(
 	 */
 	onApplyTimeCapacityRefusal: ((trainId: String) -> AdmissionOutcome.Refused)? = null,
 	/**
-	 * Maximum concurrent trains allowed (only consulted when [activeTrainCountProvider]
+	 * Maximum concurrent trains allowed (only consulted when `activeTrainCountProvider`
 	 * is non-null).
 	 */
 	private val maxConcurrentTrains: Int = RuleBasedDispatcher.DEFAULT_MAX_CONCURRENT_TRAINS,
@@ -341,7 +341,7 @@ class DispatchDecisionApplier(
 
 	/*
 	 * Fails fast at wiring time when the apply-time cap is misconfigured. With a non-null
-	 * [activeTrainCountProvider], a `maxConcurrentTrains <= 0` would silently refuse every
+	 * `activeTrainCountProvider`, a `maxConcurrentTrains <= 0` would silently refuse every
 	 * `approve_train` (live count `>= 0` is always true) with only a debug log — mirroring
 	 * [RuleBasedDispatcher]'s own `require(maxConcurrentTrains > 0)` guard.
 	 */
@@ -1418,11 +1418,11 @@ class DispatchDecisionApplier(
 
 	/**
 	 * Admits the train of [command] (through the translator and the drain, Issue #1480) after checking the live
-	 * active-train count (if [activeTrainCountProvider] is wired), or refuses with the reason why nobody was admitted.
+	 * active-train count (if `activeTrainCountProvider` is wired), or refuses with the reason why nobody was admitted.
 	 *
 	 * ## Cap enforcement at apply time
 	 *
-	 * When [activeTrainCountProvider] is non-null, this method reads the **live** count
+	 * When `activeTrainCountProvider` is non-null, this method reads the **live** count
 	 * from the sim thread before invoking [onApproveTrain].  Because both the read and
 	 * the admission callback are on the same kDisco thread, two `ApproveTrain` commands
 	 * drained in the same tick see the updated count after the first admission: the first
@@ -1430,7 +1430,7 @@ class DispatchDecisionApplier(
 	 * the second command receives [ApplyFailureCode.CAP_EXCEEDED_APPLY] — the stale-snapshot race
 	 * that was possible with [ActionValidator]'s pre-queue check alone is closed.
 	 *
-	 * When [activeTrainCountProvider] is `null`, no apply-time cap check is performed and
+	 * When `activeTrainCountProvider` is `null`, no apply-time cap check is performed and
 	 * [onApproveTrain] is always invoked (the behaviour for callers that rely on
 	 * [ShuntingLoop.approveQueuedTrain]'s own inner guard).
 	 *
@@ -1734,6 +1734,21 @@ internal fun denialOf(result: CommitResult): Denial? =
 		is CommitResult.RouteReleased -> result.release.refused
 		CommitResult.Admitted, CommitResult.Done, CommitResult.Held, CommitResult.NoTrainLifecyclePort -> null
 	}
+
+/** What came of the approval of [train] for the next cycle message: refused with [denial], or admitted for `null`. */
+private fun approvalOutcome(
+	train: String,
+	denial: Denial?,
+	liveCapReached: Boolean,
+	correlation: CommandCorrelationMap.CommandAndTick
+) = AppliedOutcome.Approved(
+	trainId = train,
+	admitted = denial == null,
+	reason = denial?.let { ApplyFailureCode.of(it.code) },
+	id = correlation.id,
+	tickIndex = correlation.tickIndex,
+	liveCapReached = liveCapReached
+)
 
 /**
  * Whether the run bookkeeping counts this parent's low-level `SetRoute` parts (Issue #1639 review): only the V2

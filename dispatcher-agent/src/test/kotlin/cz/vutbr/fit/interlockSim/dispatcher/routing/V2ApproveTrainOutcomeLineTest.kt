@@ -127,7 +127,7 @@ class V2ApproveTrainOutcomeLineTest {
 		approveRow(v2Call = null)
 
 		assertThat(CommandOutcomeText.of(published[0] as AppliedOutcome.CommandOutcome))
-			.isEqualTo("REFUSED (APPROVE_REJECTED, NEVER) — already admitted, no call needed")
+			.isEqualTo("REFUSED (APPROVE_REJECTED, NEVER) — already admitted; approve only queued trains")
 		assertThat((published[1] as AppliedOutcome.Approved).reason).isEqualTo(ApplyFailureCode.APPROVE_REJECTED)
 	}
 

@@ -91,7 +91,7 @@ class UselessApprovalReportedTest : DispatcherKoinTestBase() {
 		val outcomes = run(ApprovalPath.ROUTED_V2).outcomes.map { step -> step.map { it as AppliedOutcome.CommandOutcome } }
 
 		assertThat(outcomes[1].map(CommandOutcomeText::of)).containsExactly(
-			"REFUSED (APPROVE_REJECTED, NEVER) — already admitted, no call needed",
+			"REFUSED (APPROVE_REJECTED, NEVER) — already admitted; approve only queued trains",
 			"REFUSED (APPROVE_REJECTED, NEVER) — not in the queue"
 		)
 		assertThat(outcomes[3].map(CommandOutcomeText::of).take(2)).isEqualTo(outcomes[1].map(CommandOutcomeText::of))

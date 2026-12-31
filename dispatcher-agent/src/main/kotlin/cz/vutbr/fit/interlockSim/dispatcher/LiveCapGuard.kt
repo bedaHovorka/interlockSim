@@ -9,7 +9,6 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher
 
-import cz.vutbr.fit.interlockSim.dispatcher.observation.AppliedOutcome
 import cz.vutbr.fit.interlockSim.ports.AdmissionOutcome
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
@@ -52,18 +51,3 @@ internal class LiveCapGuard(
 		}
 	}
 }
-
-/** What came of the approval of [train] for the next cycle message: refused with [denial], or admitted for `null`. */
-internal fun approvalOutcome(
-	train: String,
-	denial: Denial?,
-	liveCapReached: Boolean,
-	correlation: CommandCorrelationMap.CommandAndTick
-) = AppliedOutcome.Approved(
-	trainId = train,
-	admitted = denial == null,
-	reason = denial?.let { ApplyFailureCode.of(it.code) },
-	id = correlation.id,
-	tickIndex = correlation.tickIndex,
-	liveCapReached = liveCapReached
-)
