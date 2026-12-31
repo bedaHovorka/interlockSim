@@ -122,7 +122,7 @@ import java.util.concurrent.Semaphore
  */
 class ExampleRegistry {
 	companion object {
-		private const val END_TIME_NOT_SPECIFIED = "End time of simulation not specified"
+		internal const val END_TIME_NOT_SPECIFIED = "End time of simulation not specified"
 
 		/**
 		 * Praha low traffic (Goal 1B SP10.2, Issue #1366; traffic-simulation-expert ruling): at most
