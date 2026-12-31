@@ -51,7 +51,7 @@ to be. This document therefore names a later stage only after somebody decided i
 | 5 | **Goal 3B** | Collision detection on a separate thread, feeding the dispatcher |
 | 6 | **Goal 2B** | Incremental route reservation, always after Goal 3B |
 | 7 | **Goal 12** | Inter-station tracks and several dispatcher agents |
-| last | **Goal 9C** | What Goal 9B did not deliver; planned only when three conditions are true (see Goal 9C) |
+| later | **Goal 9C** | What Goal 9B did not deliver; planned only when three conditions are true (see Goal 9C) |
 
 ## Goals Summary Table
 
@@ -1017,7 +1017,7 @@ away from this phase.
 | 5 | 3B | Snapshot Collision Detection on a Separate Thread | 2 | Feeds the resolution suggestions of Goal 9C | #1497 |
 | 6 | 2B | Incremental Route Reservation | Not estimated | Always after Goal 3B | #1499 |
 | 7 | 12 | Inter-station Tracks and Multiple Dispatcher Agents | 5 | Needs the Goal 10 dispatcher seam and Goal 1B's routing cleanup | #821 |
-| last | 9C | LLM Dispatching after Goal 9B | Not estimated | Planned only when three conditions are true (see Goal 9C) | #1841 |
+| later | 9C | LLM Dispatching after Goal 9B | Not estimated | Planned only when three conditions are true (see Goal 9C) | #1841 |
 
 **Next Stages totals** were not recalculated after the new order of 2026-12-25. The older total of
 15 months counted Goals 1B, 9B, 12 and 3B only.
