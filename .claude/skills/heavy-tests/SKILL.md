@@ -66,7 +66,8 @@ They hold for every call.
 
 ## 3. Run
 
-In the background, with a log file. `<folder>` is a folder of your own outside the worktree, because Git must stay clean. About 15 minutes for all three modules, about 14 for `:core` alone.
+In the background, with a log file. `<folder>` is a folder of your own outside the worktree, because Git must stay clean. All three modules together take about 16 minutes; alone, `:core`
+takes about 14, `:desktop-ui` about 15 and `:dispatcher-agent` 2 to 3.
 
 ```bash
 export JAVA_HOME=/usr/lib/jvm/java-25-openjdk
