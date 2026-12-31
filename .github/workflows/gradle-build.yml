@@ -69,8 +69,9 @@ jobs:
     - name: Make Gradle wrapper executable
       run: chmod +x gradlew
 
-    # xvfb and the X11 client libraries (the same ones the Dockerfile installs) are for the GUI tests
-    # of the step "Run integration tests" (#1927).
+    # xvfb and the X11 client libraries (libxext6, libxrender1, libxtst6, libxi6 of the Dockerfile's list; the
+    # runtime stage of the Dockerfile adds libxrandr2, libxcursor1, libxinerama1 and fontconfig) are for the
+    # GUI tests of the step "Run integration tests" (#1927).
     - name: Install libxml2 development headers and the virtual display
       run: |
         sudo apt-get update && sudo apt-get install -y --no-install-recommends libxml2-dev libicu-dev \
@@ -243,6 +244,9 @@ jobs:
           # Count failures
           FAILURES=$(find desktop-ui/build/test-results -name "TEST-*.xml" -exec grep -h 'failures="' {} \; | awk -F'failures="' '{sum+=$2; gsub(/".*/, "", sum)}' | awk '{s+=$1} END {print s}')
           echo "**Failures**: $FAILURES" >> $GITHUB_STEP_SUMMARY
+        # The by-design skips of the build job (the parity tests of job fast-sim; Issue #1926) stay visible
+        SKIPPED=$(find desktop-ui/build/test-results -name "TEST-*.xml" -exec grep -h 'skipped="' {} \; | awk -F'skipped="' '{sum+=$2; gsub(/".*/, "", sum)}' | awk '{s+=$1} END {print s}')
+        echo "**Skipped**: $SKIPPED" >> $GITHUB_STEP_SUMMARY
           echo "**Status**: ✓ All tests passed" >> $GITHUB_STEP_SUMMARY
         fi
 

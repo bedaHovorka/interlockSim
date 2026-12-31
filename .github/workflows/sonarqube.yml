@@ -112,7 +112,9 @@ jobs:
       run: |
         sudo apt-get update && sudo apt-get install -y --no-install-recommends \
           xvfb libxext6 libxrender1 libxtst6 libxi6
-        Xvfb :99 -screen 0 1600x1000x24 -nolisten tcp > /dev/null 2>&1 &
+        # The server's output stays in the log, so a failed start is readable there; with
+        # INTERLOCKSIM_REQUIRE_DISPLAY=true set below, a dead server turns into GUI test failures that name the cause.
+        Xvfb :99 -screen 0 1600x1000x24 -nolisten tcp &
         echo "DISPLAY=:99" >> "$GITHUB_ENV"
         echo "INTERLOCKSIM_REQUIRE_DISPLAY=true" >> "$GITHUB_ENV"
 

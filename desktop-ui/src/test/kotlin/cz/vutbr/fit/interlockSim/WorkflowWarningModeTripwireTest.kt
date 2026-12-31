@@ -24,6 +24,10 @@ import java.io.File
  *
  * The Docker build context has no `.github/`, so the scan is skipped there and nowhere else: every checkout, CI
  * included, has the workflows. The scan is not vacuous: it fails when it finds fewer than [MIN_CALLS] calls.
+ *
+ * Boundary: a comment line inside a `\` continuation is dropped before the join, so a call that spans the
+ * comment reads its flag although the shell would run the call without it. No workflow of this repository
+ * nests a comment inside a continuation; write the comment above or after the whole call.
  */
 class WorkflowWarningModeTripwireTest {
 	@Test
@@ -59,12 +63,22 @@ class WorkflowWarningModeTripwireTest {
 			|  xvfb-run -a
 			|  ./gradlew folded
 			|  --warning-mode=all
+			|run: >
+			|  ./gradlew foldedPlain
+			|  --warning-mode=all
+			|  echo '--warning-mode=all' && ./gradlew quoted
 			|env:
 			|  A: b
 			""".trimMargin()
 
 		assertThat(gradleCallsOf(yaml).filterNot { FLAG in it })
-			.containsExactly("./gradlew plain", "./gradlew first", "./gradlew background", "./gradlew flagInAComment")
+			.containsExactly(
+				"./gradlew plain",
+				"./gradlew first",
+				"./gradlew background",
+				"./gradlew flagInAComment",
+				"./gradlew quoted"
+			)
 	}
 
 	/** The `./gradlew` calls of a workflow file, each on one line: comments dropped, `\` and `>-` lines joined. */
