@@ -7,6 +7,19 @@ Guidance for Claude Code when working in `:desktop-ui`. Repo-wide rules
 `:desktop-ui` is the JVM application module: the Swing editor and animated
 simulation GUI, the Koin bootstrap, and the `Main` entry point.
 
+## GUI tests in CI
+
+CI runs `integrationTest` on a virtual display (`xvfb-run`), so the tests on `AbstractFrameTestBase` run there. Without a
+display they skip; `INTERLOCKSIM_REQUIRE_DISPLAY=true` turns that skip into a failure and makes Gradle run the task again
+instead of taking an old result. Locally the tests open windows on your screen. To avoid that:
+
+```bash
+INTERLOCKSIM_REQUIRE_DISPLAY=true xvfb-run -a -s "-screen 0 1600x1000x24" ./gradlew :desktop-ui:integrationTest
+```
+
+`INTERLOCKSIM_REQUIRE_PARITY_ARTIFACTS=true` does the same for `CrossPlatformParityTest`, which needs the jar and the native
+binary. Only the CI job `fast-sim` has both.
+
 ## Entry Point and Modes
 
 `cz.vutbr.fit.interlockSim.Main` handles seven modes (see `VALID_MODES` in

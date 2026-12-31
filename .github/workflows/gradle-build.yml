@@ -69,9 +69,13 @@ jobs:
     - name: Make Gradle wrapper executable
       run: chmod +x gradlew
 
-    - name: Install libxml2 development headers
+    # xvfb and the X11 client libraries (libxext6, libxrender1, libxtst6, libxi6 of the Dockerfile's list; the
+    # runtime stage of the Dockerfile adds libxrandr2, libxcursor1, libxinerama1 and fontconfig) are for the
+    # GUI tests of the step "Run integration tests" (#1927).
+    - name: Install libxml2 development headers and the virtual display
       run: |
-        sudo apt-get update && sudo apt-get install -y --no-install-recommends libxml2-dev libicu-dev
+        sudo apt-get update && sudo apt-get install -y --no-install-recommends libxml2-dev libicu-dev \
+          xvfb libxext6 libxrender1 libxtst6 libxi6
         sudo ln -sf /usr/include/unicode /usr/include/libxml2/unicode
 
     - name: Compile Kotlin and Java sources
@@ -115,7 +119,12 @@ jobs:
       env:
         GITHUB_ACTOR: ${{ github.actor }}
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      run: ./gradlew integrationTest --no-daemon --warning-mode=all --stacktrace
+        # The GUI tests (AbstractFrameTestBase) skip without a display. Here a missing display is a
+        # failure, so they can never again drop out of CI unnoticed (#1927).
+        INTERLOCKSIM_REQUIRE_DISPLAY: 'true'
+      run: >-
+        xvfb-run -a -s "-screen 0 1600x1000x24"
+        ./gradlew integrationTest --no-daemon --warning-mode=all --stacktrace
 
     - name: Generate JaCoCo coverage report
       timeout-minutes: 5
@@ -235,6 +244,9 @@ jobs:
           # Count failures
           FAILURES=$(find desktop-ui/build/test-results -name "TEST-*.xml" -exec grep -h 'failures="' {} \; | awk -F'failures="' '{sum+=$2; gsub(/".*/, "", sum)}' | awk '{s+=$1} END {print s}')
           echo "**Failures**: $FAILURES" >> $GITHUB_STEP_SUMMARY
+        # The by-design skips of the build job (the parity tests of job fast-sim; Issue #1926) stay visible
+        SKIPPED=$(find desktop-ui/build/test-results -name "TEST-*.xml" -exec grep -h 'skipped="' {} \; | awk -F'skipped="' '{sum+=$2; gsub(/".*/, "", sum)}' | awk '{s+=$1} END {print s}')
+        echo "**Skipped**: $SKIPPED" >> $GITHUB_STEP_SUMMARY
           echo "**Status**: ✓ All tests passed" >> $GITHUB_STEP_SUMMARY
         fi
 
@@ -284,7 +296,7 @@ jobs:
           echo "**Exit Code:** $EXIT_CODE" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
 
-          echo "✗ Smoke test failed with exit code: $EXIT_CODE"
+          echo "✗ Smoke test failed with exit code: $EXIT_CODE" >&2
           exit $EXIT_CODE
         fi
 
@@ -466,8 +478,8 @@ jobs:
           # The pattern is the stdout prefix of the kotlin-logging 8 startup line; re-verify
           # the prefix at the next major bump (it is a third-party message, not ours).
           if echo "$OUTPUT" | grep -q '^kotlin-logging:'; then
-            echo "✗ Native smoke test: the logging library wrote to the output"
-            echo "$OUTPUT"
+            echo "✗ Native smoke test: the logging library wrote to the output" >&2
+            echo "$OUTPUT" >&2
             exit 1
           fi
 
@@ -478,14 +490,14 @@ jobs:
             # Save output for cross-platform comparison
             echo "$OUTPUT" > native-smoke-output.txt
           else
-            echo "✗ Native smoke test: unexpected output (missing summary or 0 trains)"
-            echo "$OUTPUT"
+            echo "✗ Native smoke test: unexpected output (missing summary or 0 trains)" >&2
+            echo "$OUTPUT" >&2
             exit 1
           fi
         else
           EXIT_CODE=$?
-          echo "✗ Native smoke test failed with exit code: $EXIT_CODE"
-          echo "$OUTPUT"
+          echo "✗ Native smoke test failed with exit code: $EXIT_CODE" >&2
+          echo "$OUTPUT" >&2
           exit $EXIT_CODE
         fi
 
@@ -534,6 +546,38 @@ jobs:
         echo "**Artifact:** fast-sim-linux-x64-${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
         echo "**Retention:** 30 days" >> $GITHUB_STEP_SUMMARY
 
+    # CrossPlatformParityTest needs the jar of the build job and the native binary of this job, so
+    # this is the only place where both exist (#1926); in the build job it skips. The excluded tasks
+    # hang on integrationTest as its finalizer and would run all unit tests of the module again.
+    # Last in the job, so that a red comparison does not hide the binary and the smoke output.
+    - name: Download the compiled JAR
+      uses: actions/download-artifact@v4
+      with:
+        name: interlockSim-jar-${{ github.sha }}
+        path: desktop-ui/build/libs
+
+    - name: Cross-platform parity test (JAR against native binary)
+      timeout-minutes: 10
+      env:
+        GITHUB_ACTOR: ${{ github.actor }}
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        INTERLOCKSIM_REQUIRE_PARITY_ARTIFACTS: 'true'
+      run: >-
+        ./gradlew :desktop-ui:integrationTest --tests '*CrossPlatformParityTest'
+        -x :desktop-ui:test -x :desktop-ui:jacocoTestReport
+        --no-daemon --warning-mode=all --stacktrace
+
+    - name: Upload parity test results
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: test-results-parity-${{ github.sha }}
+        path: |
+          desktop-ui/build/test-results/integrationTest/
+          desktop-ui/build/test-logs/
+        retention-days: 30
+        if-no-files-found: warn
+
   compare-outputs:
     name: Compare JVM vs Native smoke-test outputs
     runs-on: ubuntu-latest
@@ -565,11 +609,11 @@ jobs:
 
         # --- Invariant 1: Both outputs are non-empty ---
         if [ ! -s jvm-smoke-output.txt ]; then
-          echo "FAIL: JVM output is empty"
+          echo "FAIL: JVM output is empty" >&2
           FAIL=1
         fi
         if [ ! -s native-smoke-output.txt ]; then
-          echo "FAIL: Native output is empty"
+          echo "FAIL: Native output is empty" >&2
           FAIL=1
         fi
 
@@ -582,11 +626,11 @@ jobs:
         echo "JVM event lines:    $JVM_EVENTS"
         echo "Native event lines: $NATIVE_EVENTS"
         if [ "$JVM_EVENTS" -eq 0 ]; then
-          echo "FAIL: JVM output has no event lines"
+          echo "FAIL: JVM output has no event lines" >&2
           FAIL=1
         fi
         if [ "$NATIVE_EVENTS" -eq 0 ]; then
-          echo "FAIL: Native output has no event lines"
+          echo "FAIL: Native output has no event lines" >&2
           FAIL=1
         fi
 
@@ -596,11 +640,11 @@ jobs:
         echo "JVM summary:    $JVM_SUMMARY"
         echo "Native summary: $NATIVE_SUMMARY"
         if [ -z "$JVM_SUMMARY" ]; then
-          echo "FAIL: JVM output missing simulation summary"
+          echo "FAIL: JVM output missing simulation summary" >&2
           FAIL=1
         fi
         if [ -z "$NATIVE_SUMMARY" ]; then
-          echo "FAIL: Native output missing simulation summary"
+          echo "FAIL: Native output missing simulation summary" >&2
           FAIL=1
         fi
 
@@ -611,7 +655,7 @@ jobs:
           ORDERED=true
           while IFS= read -r ts; do
             if awk "BEGIN { exit ($ts < $PREV) ? 0 : 1 }"; then
-              echo "FAIL: $PLATFORM timestamps not chronological: $ts < $PREV"
+              echo "FAIL: $PLATFORM timestamps not chronological: $ts < $PREV" >&2
               ORDERED=false
               FAIL=1
               break
@@ -630,11 +674,11 @@ jobs:
 
         # --- Invariant 5: Both summaries mention trains ---
         if [ -n "$JVM_SUMMARY" ] && ! echo "$JVM_SUMMARY" | grep -q 'trains'; then
-          echo "FAIL: JVM summary does not mention trains"
+          echo "FAIL: JVM summary does not mention trains" >&2
           FAIL=1
         fi
         if [ -n "$NATIVE_SUMMARY" ] && ! echo "$NATIVE_SUMMARY" | grep -q 'trains'; then
-          echo "FAIL: Native summary does not mention trains"
+          echo "FAIL: Native summary does not mention trains" >&2
           FAIL=1
         fi
 
@@ -644,7 +688,7 @@ jobs:
         # seed must produce the same event count and the same summary train count on
         # JVM and native. An inequality here is a cross-platform determinism regression.
         if [ "$JVM_EVENTS" -ne "$NATIVE_EVENTS" ]; then
-          echo "FAIL: Event counts differ (JVM=$JVM_EVENTS, Native=$NATIVE_EVENTS) — cross-platform determinism regression"
+          echo "FAIL: Event counts differ (JVM=$JVM_EVENTS, Native=$NATIVE_EVENTS) — cross-platform determinism regression" >&2
           FAIL=1
         else
           echo "Event counts identical: $JVM_EVENTS"
@@ -655,10 +699,10 @@ jobs:
         echo "JVM train count:    $JVM_TRAINS"
         echo "Native train count: $NATIVE_TRAINS"
         if [ -z "$JVM_TRAINS" ] || [ -z "$NATIVE_TRAINS" ]; then
-          echo "FAIL: Could not extract train count from one or both summaries"
+          echo "FAIL: Could not extract train count from one or both summaries" >&2
           FAIL=1
         elif [ "$JVM_TRAINS" -ne "$NATIVE_TRAINS" ]; then
-          echo "FAIL: Train counts differ (JVM=$JVM_TRAINS, Native=$NATIVE_TRAINS) — cross-platform determinism regression"
+          echo "FAIL: Train counts differ (JVM=$JVM_TRAINS, Native=$NATIVE_TRAINS) — cross-platform determinism regression" >&2
           FAIL=1
         fi
 
@@ -666,7 +710,7 @@ jobs:
         if [ "$FAIL" -eq 0 ]; then
           echo "All 6 structural invariants passed."
         else
-          echo "One or more structural invariants FAILED."
+          echo "One or more structural invariants FAILED." >&2
           exit 1
         fi
 
