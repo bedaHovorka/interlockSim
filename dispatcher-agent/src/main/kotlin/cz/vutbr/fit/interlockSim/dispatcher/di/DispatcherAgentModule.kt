@@ -352,7 +352,7 @@ val dispatcherAgentModule: Module =
 			// :desktop-ui's ExampleRegistry.wireDispatcherAgent) hand this to AgentLoopDriver at
 			// context-creation time; the GUI attaches the live SimulationRunner as delegate when
 			// the run starts, pacing the agent loop with the existing real-time sync (speed
-			// multiplier, pause). One per context so concurrent simulations pace independently.
+			// multiplier; a held run sends no snapshot signal, Issue #1954). One per context so concurrent simulations pace independently.
 			scoped<DelegatingSimulationController> { DelegatingSimulationController() }
 
 			// AgentDriverLoopHolder (Issue #1317) — one empty slot per context; the wiring layer

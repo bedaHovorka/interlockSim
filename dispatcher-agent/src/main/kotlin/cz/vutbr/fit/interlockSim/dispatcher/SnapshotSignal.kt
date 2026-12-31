@@ -137,9 +137,9 @@ interface SnapshotSignal {
  *   operation; small enough that a driver thread notices simulation shutdown promptly.
  *   In GUI 1× real-time mode `ShuntingLoop.iteration()` ends with `hold(1.0)`, so ticks
  *   arrive ~1 s apart wall-clock and this 50 ms timeout fires ~20 no-op cycles per tick
- *   — each no-op is just `awaitIfPaused` + `return false` (non-mutating, pause-aware,
- *   no determinism or correctness risk); under a headless `NoOpSimulationController`
- *   target it is genuinely signal-driven. Kept fixed rather than made adaptive: a
+ *   — each no-op is just `return false` (non-mutating, no determinism or correctness risk).
+ *   In Pause it fires the same way, and a step's control step still signals (Issue #1954). Under a headless
+ *   `NoOpSimulationController` target it is genuinely signal-driven. Kept fixed rather than made adaptive: a
  *   longer/adaptive timeout would slow shutdown detection for no correctness gain.
  */
 class DefaultSnapshotSignal(

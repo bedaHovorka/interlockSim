@@ -109,7 +109,8 @@ class SettledPictureRoutedTest {
 
 			assertThat(harness.admitted).containsExactly("T1")
 			assertThat(observed, name = "observations of the cycles").containsExactly(drained - 1, drained + 1)
-			coVerify(atLeast = 3) { controller.awaitIfPaused() }
+			// Issue #1954: neither a refused observation nor a done cycle waits for a pause.
+			coVerify(exactly = 0) { controller.awaitIfPaused() }
 		}
 	}
 

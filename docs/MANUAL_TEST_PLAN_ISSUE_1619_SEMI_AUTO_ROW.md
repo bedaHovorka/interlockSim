@@ -53,8 +53,8 @@ only when no other rejection or expiry happened in the run. During the run the d
 step is judged from the run JSON after the Stop. An approved row the run carried nowhere (the run ended or settled
 NOT_CARRIED) still shows in `operatorApproved` without a commit or a refusal. At 1x
 a row goes stale after K = 2 control steps, which is about 2 s of wall time, so do step 2 with the speed slider at
-0.5x or less (F7). A Stop took about 10 s in the Order 8 check (F8, not measured again); wait for the toolbar to
-read "Stopped" before the next step.
+0.5x or less (F7). A Stop took about 10 s in the Order 8 check (F8); since Issue #1954 that slow stop is
+fixed. Wait for the toolbar to read "Stopped" before the next step.
 
 Also check in every step: no modal dialog opens, and a new row never takes the keyboard focus (the focused control
 before the row appears keeps it). Approve, Reject and Clear can be reached with `Tab` and pressed with `Space`.

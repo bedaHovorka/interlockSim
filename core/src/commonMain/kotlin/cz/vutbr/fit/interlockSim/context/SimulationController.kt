@@ -25,7 +25,8 @@ package cz.vutbr.fit.interlockSim.context
  *   `DefaultSimulationContext` (GUI/animated runs) — calls [awaitIfPaused],
  *   [throttle], [isPaused], [pollStepEvent], [pollStepTime];
  * - the **external driver coroutine** — the SP0.10 drive-loop driver (#732) — calls
- *   [awaitIfPaused] (the synchronous `DispatchTickLoop` also called [throttle] until Issue #1620
+ *   [awaitIfPaused] only when it polls: since Issue #1954 a driver with a snapshot signal does not
+ *   wait for the pause, because a step in Pause publishes an observation too (the synchronous `DispatchTickLoop` also called [throttle] until Issue #1620
  *   removed it). The async
  *   `AgentLoopDriver` applies no rate since Issue #1618: on the LLM arm only the simulation
  *   thread throttles, through the pacing controller (`PacingSimulationController`, [RateThrottle]);
@@ -51,8 +52,8 @@ interface SimulationController {
 	/**
 	 * Suspends the simulation coroutine while the controller is in paused state.
 	 *
-	 * Called from the simulation coroutine or the external driver coroutine at each
-	 * iteration of the controlled loop. When paused, this function suspends until
+	 * Called from the simulation coroutine at each iteration of the controlled loop, and from an
+	 * external driver coroutine that polls (not from one with a snapshot signal, Issue #1954). When paused, this function suspends until
 	 * the controller resumes or a step is requested. Uses `suspend` (not blocking)
 	 * so it cooperates with kDisco's coroutine-based dispatcher.
 	 */

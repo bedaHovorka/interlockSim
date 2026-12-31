@@ -23,7 +23,7 @@ import cz.vutbr.fit.interlockSim.context.SimulationController
  * [NoOpSimulationController]; the GUI swaps in the live `SimulationRunner` when the
  * run starts and swaps [NoOpSimulationController] back in when it stops. The agent
  * loop is thereby **paced by the existing real-time sync via `SimulationRunner`**
- * (speed multiplier, pause) without the driver ever holding a reference to a
+ * (a held run sends no snapshot signal, Issue #1954) without the driver ever holding a reference to a
  * GUI class.
  *
  * ## Why pause-waiting polls instead of delegating [awaitIfPaused]
@@ -34,8 +34,14 @@ import cz.vutbr.fit.interlockSim.context.SimulationController
  * intended to advance the simulation by one event, breaking GUI stepping. This
  * controller therefore never forwards [awaitIfPaused], [pollStepEvent], or
  * [pollStepTime] to the delegate; it waits out a pause by polling
- * [SimulationController.isPaused] (read-only) instead. While paused, the simulation
- * publishes no new observations, so a driver that merely sleeps loses nothing.
+ * [SimulationController.isPaused] (read-only) instead.
+ *
+ * Only a driver without a [SnapshotSignal] waits here (Issue #1954). The delegate reports paused also while a step
+ * moves the simulation, and a step publishes new observations: a driver that sleeps through the pause misses them.
+ *
+ * This wait answers thread interruption, not coroutine cancellation, so a polling driver parked here at a live
+ * paused runner would still hang a Stop in Pause (the pre-#1954 shape). Polling exists only in tests: every
+ * production driver carries a snapshot signal.
  *
  * ## Threading
  *
@@ -167,7 +173,7 @@ class DelegatingSimulationController : SimulationController {
 	override fun isWallClockExempt(): Boolean = delegate.isWallClockExempt()
 
 	companion object {
-		/** Poll interval while waiting out a pause; coarse is fine — no new observations arrive while paused. */
+		/** Poll interval while waiting out a pause; coarse is fine: only a polling driver waits here. */
 		private const val PAUSE_POLL_MS: Long = 10L
 	}
 }

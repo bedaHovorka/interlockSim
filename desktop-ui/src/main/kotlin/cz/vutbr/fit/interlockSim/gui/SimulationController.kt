@@ -125,7 +125,7 @@ internal class SimulationController(
 	 * SP4.2 (Issue #564): the context-scoped [DelegatingSimulationController] that paces
 	 * the dispatcher-agent loop. While a simulation is running, its delegate is the live
 	 * [SimulationRunner] so the agent loop follows the existing real-time sync (speed
-	 * multiplier, pause); on stop/completion the delegate is reset to
+	 * multiplier; in Pause the loop works on the observations of steps, Issue #1954); on stop/completion the delegate is reset to
 	 * [NoOpSimulationController]. `null` when the context has no dispatcher agent wired.
 	 */
 	@Volatile

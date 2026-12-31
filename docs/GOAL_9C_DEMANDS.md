@@ -11,7 +11,8 @@ objective and the task order. The demands of Goal 1B are listed one by one in
 Goal 9C is planned only when all three are true:
 
 1. all goals planned before it are finished;
-2. all bugs are resolved, everywhere, also those in the milestone Goal 9C itself;
+2. all bugs are resolved, everywhere, also those in the milestone Goal 9C itself, except #1831 and #1948: these two go
+   into a first order of Goal 9C (owner, 2026-12-31);
 3. the issues of Goal 9C are the majority of all open issues.
 
 This closes the open point R133. It replaces the two older statements: "after Goals 5, 3B and 12" (drift list of #1434)
