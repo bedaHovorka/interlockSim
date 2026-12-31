@@ -58,8 +58,8 @@ class SimulationRunnerTest {
 
 	@Test
 	@DisplayName("throttleAt rejects a rate that is not positive (Issue #1618)")
-	// Without the check a zero rate sleeps for ever; the default timeout of a test method ends it.
 	fun throttleAtRejectsNonPositiveRate() {
+		// Without the check a zero rate sleeps for ever; the default timeout of a test method ends it.
 		assertThrows(IllegalArgumentException::class.java) { runner.throttleAt(2.0, 0.0) }
 		assertThrows(IllegalArgumentException::class.java) { runner.throttleAt(2.0, -0.5) }
 	}

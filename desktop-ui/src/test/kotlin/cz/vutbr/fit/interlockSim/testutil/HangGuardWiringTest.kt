@@ -73,7 +73,8 @@ class HangGuardWiringTest {
 			.findAll(code)
 			.filter { annotation ->
 				val arguments = annotation.groupValues[1]
-				val value = TIMEOUT_VALUE.find(arguments)?.groupValues?.get(1)?.replace("_", "")
+				val literal = TIMEOUT_VALUE.find(arguments)?.groupValues?.get(1)
+				val value = literal?.replace("_", "")
 				val unit = TIME_UNIT.find(arguments)?.value?.let(TimeUnit::valueOf) ?: TimeUnit.SECONDS
 				value != null && unit.toMillis(value.toLong()) <= TimeUnit.SECONDS.toMillis(SHORT_SECONDS)
 			}.map { it.value }
