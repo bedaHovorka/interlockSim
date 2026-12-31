@@ -25,6 +25,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.ActionPhase
 import cz.vutbr.fit.interlockSim.dispatcher.planner.AuthoredAction
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunRecorder
+import cz.vutbr.fit.interlockSim.dispatcher.planner.LastRefusalBoard
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
 import cz.vutbr.fit.interlockSim.ports.DispatchLoopSensorPort
 import cz.vutbr.fit.interlockSim.ports.NetworkPerceptionPort
@@ -173,7 +174,9 @@ class KoogAgentFactory(
 	 * [cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter] advances; a factory built outside a run gets
 	 * its own, which stays at 0.
 	 */
-	private val correlationCycles: CorrelationCycleCounter = CorrelationCycleCounter()
+	private val correlationCycles: CorrelationCycleCounter = CorrelationCycleCounter(),
+	/** Where the dispatcher dock reads the last refusal per train (Issue #1937); a tool rejection is one of them. */
+	private val lastRefusalBoard: LastRefusalBoard? = null
 ) {
 	/** The V2 tools' inputs; [checkWiring] has failed the run start before a V2 factory gets here without them. */
 	private fun v2Inputs(): V2ToolInputs =
@@ -897,7 +900,7 @@ class KoogAgentFactory(
 	 * sentinel would corrupt an unrelated metric.
 	 */
 	private fun recordRejection(rejection: RecordedRejection) {
-		runRecorderProvider()?.onActionOutcome(
+		val outcome =
 			ActionOutcome(
 				phase = ActionPhase.REJECTED_BY_VALIDATOR,
 				denial = rejection.denial,
@@ -910,7 +913,8 @@ class KoogAgentFactory(
 					),
 				subject = rejection.subject
 			)
-		)
+		runRecorderProvider()?.onActionOutcome(outcome)
+		lastRefusalBoard?.onActionOutcome(outcome)
 	}
 }
 

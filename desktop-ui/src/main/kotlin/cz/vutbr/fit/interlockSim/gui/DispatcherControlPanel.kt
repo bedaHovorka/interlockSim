@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.gui
 
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
+import cz.vutbr.fit.interlockSim.dispatcher.planner.WaitingTrain
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import java.awt.Color
@@ -38,6 +39,8 @@ import javax.swing.JPanel
  * │ Model: <tag> - profile <id>  │
  * │ Queues: high n / low m, ...  │
  * │ Last cycle: silent (CAUSE).. │
+ * │ (SEMI_AUTO rows)             │
+ * │ Train #3: refused: conflict..│
  * └──────────────────────────────┘
  * ```
  * Rows without a fixed size, so the panel fits the side dock of [Frame] (Issue #1421). The model row (owner ruling
@@ -95,6 +98,13 @@ class DispatcherControlPanel : JPanel() {
 
 	/** The last-cycle line (Issue #1624). */
 	private val lastCycleLabel: JLabel = JLabel(DispatcherDockLines.NO_SILENT_CYCLE)
+
+	/** The waiting trains with their last refusal (Issue #1937), one line each. */
+	private val waitingLabel: JLabel = JLabel(DispatcherDockLines.NO_WAITING_TRAIN)
+
+	/** The lines of the waiting trains, for tests and accessibility. */
+	var waitingLines: List<String> = listOf(DispatcherDockLines.NO_WAITING_TRAIN)
+		private set
 
 	/** The unreachable line (Issue #1626), visible only while the LLM run cannot reach Ollama. */
 	private val unreachableLabel: JLabel = JLabel("")
@@ -240,6 +250,8 @@ class DispatcherControlPanel : JPanel() {
 		unreachableRow = lineRow(unreachableLabel).also { it.isVisible = false }
 		add(unreachableRow)
 		add(semiAutoRows)
+		// Last: its height changes with the number of waiting trains, and Approve and Reject must not move.
+		add(lineRow(waitingLabel))
 	}
 
 	/** One text row of the dock line, its full text also in the tooltip. */
@@ -261,9 +273,19 @@ class DispatcherControlPanel : JPanel() {
 		val values = dockSource?.invoke()
 		show(queueLabel, DispatcherDockLines.queueLine(values?.queues))
 		show(lastCycleLabel, DispatcherDockLines.lastCycleLine(values?.lastSilentCycle))
+		showWaiting(if (values == null) emptyList() else values.waitingTrains)
 		val unreachable = DispatcherDockLines.unreachableLine(values?.reachability)
 		show(unreachableLabel, unreachable.orEmpty())
 		if (unreachableRow.isVisible != (unreachable != null)) unreachableRow.isVisible = unreachable != null
+	}
+
+	private fun showWaiting(waiting: List<WaitingTrain>?) {
+		waitingLines = DispatcherDockLines.waitingLines(waiting)
+		val text = MODEL_LINE_TAG + waitingLines.joinToString("<br>") { htmlEscaped(it) } + MODEL_LINE_END
+		if (waitingLabel.text != text) waitingLabel.text = text
+		val details =
+			DispatcherDockLines.waitingDetails(waiting).joinToString("<br>", TOOLTIP_TAG, MODEL_LINE_END) { htmlEscaped(it) }
+		if (waitingLabel.toolTipText != details) waitingLabel.toolTipText = details
 	}
 
 	private fun show(
@@ -357,6 +379,9 @@ class DispatcherControlPanel : JPanel() {
 
 		/** The HTML wrapper of the model line ([showModel]): a fixed-width div, so a long line wraps. */
 		private const val MODEL_LINE_TAG: String = "<html><div style='width:$MODEL_TEXT_WIDTH'>"
+
+		/** The HTML wrapper of the tooltip of the waiting trains (Issue #1937). */
+		private const val TOOLTIP_TAG: String = "<html><div style='width:500'>"
 
 		/** The HTML wrapper's end. */
 		private const val MODEL_LINE_END: String = "</div></html>"

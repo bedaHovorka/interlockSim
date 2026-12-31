@@ -163,6 +163,14 @@ its tooltip. `DispatcherDockRefresher` reads only the published `DockQueueFigure
 `SilentCycleBoard` on a 500 ms Swing timer from RUNNING to STOPPED; `DispatcherDockLineTest` pins that the dock code
 names no queue and no lock.
 
+**Waiting trains (#1937):** the dock also lists each train that waits for the dispatcher (in the entry queue, or standing
+at a signal at stop; a planned stop is not waiting) with its last refusal and the class of it, or "no refusal recorded".
+At most four lines, then "and N more waiting"; the verbatim refusal text and its time stand only in the tooltip (up
+to 20 lines). `LastRefusalBoard` gets the refusals from the applier's outcome sink and from `KoogAgentFactory.recordRejection`;
+a refusal stops being shown after an applied approval or route, when the train no longer waits at that place, or after
+60 simulated seconds; a run whose board is missing reads "Waiting: not shown for this run". Display only: no prompt and
+no run JSON reads it.
+
 ## Main Window Layout (Goal 6, #1421)
 
 One layout for both modes, so nothing jumps when the mode changes (design:
