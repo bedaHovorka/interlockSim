@@ -120,8 +120,10 @@ Heavy tests and the `aiSweep` dispatcher sweep never run in CI or in the gate. T
 if a change needs heavy tests, and runs them. All three modules (`:core`, `:desktop-ui`, `:dispatcher-agent`)
 need a run after a change to simulation logic or its concurrency, to `waitUntil`/`hold` or the
 `Process`/`Continuous` lifecycle, or to kDisco use (also `kdiscoVersion`), when you chase an intermittent
-failure, and before a branch that touches the `sim` or `context/navigation` package of `:core` is merged (not
-for only comments or log wording). The module guides name the cases that need fewer modules.
+failure, and before a branch that touches the `sim` or `context/navigation` package of `:core` is merged.
+In `sim` and `context/navigation`, a change of only comments, or only the fixed words of an existing log
+message, needs no run; the exact rule is in the skill `heavy-tests`. The module guides name the module set for
+each case that is not a root case.
 
 ## Docker
 

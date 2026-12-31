@@ -117,7 +117,8 @@ two exceptions.
    Read the threads once more. A push can bring new ones.
 
 8. **End.** The review is done when no finding and no thread is unanswered, CI is green, Sonar is green on a new
-   analysis for the last head, and `heavyTest` passed on that head if this change needs it (for a stack row,
+   analysis for the last head, and the answer of the skill `heavy-tests` for that head is a pass or "not needed"
+   (for a stack row,
    `stack-review` checks that at the end). A second Copilot run is not a condition. If Copilot comments again before
    the end, treat it as step 3.
 

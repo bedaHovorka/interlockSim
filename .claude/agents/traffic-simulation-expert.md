@@ -41,8 +41,8 @@ You also decide every change of behaviour in path discovery and reservation
 
 Read `core/CLAUDE.md` ("sim/ Package Rules") before any change. Change conservatively, with tests before
 and after, with golden outputs unchanged or with a stated reason for each difference. Keep XML
-configurations backward compatible. After such a change, call the skill
-`heavy-tests`. The root `CLAUDE.md`, "Tests", lists the cases that need all three modules.
+configurations backward compatible. After a change to simulation logic, its concurrency or kDisco use, call the
+skill `heavy-tests`. The root `CLAUDE.md`, "Tests", lists the cases that need all three modules.
 
 ## Plan reviews
 

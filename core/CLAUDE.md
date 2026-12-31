@@ -1,8 +1,9 @@
 # CLAUDE.md — :core
 
 Guidance for Claude Code when working in the `:core` subproject. Repo-wide rules
-(English-only output, heavy-test policy, Koin rules, code quality) live in the
-[root CLAUDE.md](../CLAUDE.md) and are not repeated here.
+(English-only output, Koin rules, code quality) live in the
+[root CLAUDE.md](../CLAUDE.md); how a heavy test is run stands in the root file and the skill `heavy-tests`,
+and the cases of this module are in this file.
 
 `:core` is the Kotlin Multiplatform heart of the simulator: domain model,
 simulation engine integration, and XML layer. Targets: `jvm` (primary) and
@@ -190,6 +191,8 @@ core/src/
 The root cases (root `CLAUDE.md`, "Tests") need all three modules. A change of behaviour in these places needs the modules named:
 
 - commands, record and replay (`command/`), ports and planning snapshot (`ports/`): all three;
+- the `timetable/` package (planned timetables and the arrival disturbance): `:desktop-ui` (its Praha heavy runs
+  are the only tests that exercise it);
 - a shared fixture of `:core-test`. It needs every module whose heavy tests import it from `testutil`, not only `:core`.
 
 Root cases too: `sim/collision/`, and simulation logic outside `sim/` (`DefaultSimulationContext`, `context/watchdog/`,

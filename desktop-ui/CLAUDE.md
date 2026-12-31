@@ -1,8 +1,9 @@
 # CLAUDE.md — :desktop-ui
 
 Guidance for Claude Code when working in `:desktop-ui`. Repo-wide rules
-(English-only output, heavy-test policy, Koin rules, code quality) live in the
-[root CLAUDE.md](../CLAUDE.md) and are not repeated here.
+(English-only output, Koin rules, code quality) live in the
+[root CLAUDE.md](../CLAUDE.md); how a heavy test is run stands in the root file and the skill `heavy-tests`,
+and the cases of this module are in this file.
 
 `:desktop-ui` is the JVM application module: the Swing editor and animated
 simulation GUI, the Koin bootstrap, and the `Main` entry point.

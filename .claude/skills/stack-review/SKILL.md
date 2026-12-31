@@ -97,7 +97,7 @@ The approval covers pushes to the branches of this stack. Then work alone.
 4. Call the skill `heavy-tests` once, on the top branch, with the trunk as the base branch, so that it checks the changes
    of all rows. If it fails, the stack is not done. Run the failed test on lower rows
    until you find the first row that fails, fix it there, and go through "For each row" again from that row.
-   Then run `heavyTest` again on the new top. If the bottom row fails too, run the test on the trunk: a failure
+   Then call the skill `heavy-tests` again on the new top. If the bottom row fails too, run the test on the trunk: a failure
    that is there already gets its own issue and goes into the first line of the report.
 5. Report: the trunk sha, one line per PR (fixes, threads, CI, Sonar numbers), the `heavyTest` result, new issues, what is
    open and why. Merge order is bottom to top, and the owner does it.

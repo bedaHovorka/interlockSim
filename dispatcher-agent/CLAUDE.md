@@ -49,7 +49,8 @@ the second column:
 | Concurrency and pacing: `AgentLoopDriver`, `SnapshotSignal`, `DispatcherRuntime`, `DispatchDecisionApplier` | `:dispatcher-agent`, `:desktop-ui` |
 | `OrphanReservationSweeper`, `RegistryPartialRouteReleaser` | `:dispatcher-agent`, `:desktop-ui` |
 | The routed pipeline (`routing`) | `:dispatcher-agent`, `:desktop-ui` |
-| `RuleBasedPlanAdapter`, the run recorder and the run snapshot (not reports or LLM-only classes) | `:dispatcher-agent`, `:desktop-ui` |
+| `RuleBasedPlanAdapter` (the wired default planner) | `:desktop-ui` |
+| The run recorder and the run snapshot (`DefaultDispatcherRunRecorder`, `DefaultRunSnapshotStore`), not reports or LLM-only classes | `:dispatcher-agent`, `:desktop-ui` |
 
 ## Run JSON schema changes
 

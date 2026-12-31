@@ -29,10 +29,12 @@ Not for `all`, `<module> all` and `kdisco`. The check works on any tree, also wi
 1. List the changed files:
 
    ```bash
-   base=$(git merge-base origin/<base branch> HEAD)   # develop; for a stack row, the branch of its parent
+   base=$(git merge-base origin/<base branch> HEAD)
    git diff --name-only "$base"; git ls-files --others --exclude-standard
    ```
 
+   The base branch is `develop` for the trunk, the branch of the parent row for a single row of a stack, and the
+   trunk for a whole stack that is checked on its top branch, so that the check sees the changes of every row.
    An empty list proves nothing: the base is wrong, or the commit is merged. For a merged commit use
    `git diff --name-only <sha>^ <sha>`.
 
@@ -45,7 +47,7 @@ Not for `all`, `<module> all` and `kdisco`. The check works on any tree, also wi
 3. A change only in documents, scripts, `.claude/` or `fast-sim/` hits no case. A root case needs all three modules. A
    case of a module guide needs the modules that the guide names there, also if a root case could cover the class with
    a wider word such as "concurrency". A changed heavy test, or a helper it uses, needs its module: nothing else runs
-   it.
+   it. When a root case and a module case both hit one change, the union of their module lists runs.
 4. Not every case is in a diff. If you chase an intermittent failure, say so when you call the skill.
 5. Answer with one line per module: needed (the case and the file that hit it) or not needed. If you are not sure, it
    is needed.
@@ -66,8 +68,9 @@ They hold for every call.
 
 ## 3. Run
 
-In the background, with a log file. `<folder>` is a folder of your own outside the worktree, because Git must stay clean. All three modules together take about 16 minutes; alone, `:core`
-takes about 14, `:desktop-ui` about 15 and `:dispatcher-agent` 2 to 3.
+In the background, with a log file. `<folder>` is a folder of your own outside the worktree, because Git must stay clean. One command runs the
+three tasks in parallel; all three together take about 16 minutes, with `:desktop-ui` the slowest. Alone, `:core` takes about 14 and
+`:dispatcher-agent` 2 to 3.
 
 ```bash
 export JAVA_HOME=/usr/lib/jvm/java-25-openjdk
@@ -94,7 +97,8 @@ date +%s > <folder>/start
   `a5b1b51aa`, 2026-12-31. Fewer tests without a reason in the diff is not a pass.
 - A run with a filter (`--tests`) proves only that test. Before the next gate in the same worktree, run the task once without it.
 
-**Report:** verdict (passed, failed, or not run with the reason), sha, modules with the case that needed them, tests / failed / skipped
+**Report:** verdict (`passed`, `failed`, `needed, not run`, or `not run`, every answer but `passed` with its reason), sha, modules with the case
+that needed them, tests / failed / skipped
 and duration per module, and these limits: JVM only, `:fast-sim` is not covered; `ExitCalibrationRowsTest` and
 `PrahaPeakControlArmMeasurementTest` write numbers but do not judge them, so a pass says nothing about these numbers.
 
@@ -103,7 +107,7 @@ and duration per module, and these limits: JVM only, `:fast-sim` is not covered;
 1. A failed heavy test is a finding. The work is not done until it is solved.
 2. Find the cause with the `traffic-simulation-expert`. Keep the XML and the log before the next run overwrites them.
 3. Do not call it flaky, "only load" or "only a timeout" without a run of the same test on the base that fails in the same way:
-   `./gradlew :<module>:heavyTest --rerun --tests '<class>'` in a second worktree.
+   `./gradlew :<module>:heavyTest --rerun --tests '<class>'` in a second worktree, detached, at the base commit.
 4. If the base fails too, the failure is older than the change: it gets its own issue and stands in the first line of the report.
 5. A different golden value or a different result between two runs is a change of behaviour. Never record new values to get a pass.
 6. After the fix, run the module again in full on the new commit.
@@ -117,15 +121,16 @@ publishes the snapshot into `mavenLocal()` and sends the call. An interlockSim s
 kDisco session asks the owner to open one. This session never reads or builds kDisco itself.
 
 `<hash file>` is the output of `sha256sum`, with absolute paths, for these files in `~/.m2/repository/cz/ksimulantenbande/kdisco/`:
-the `.module` file of `kdisco-core`, and the jar and the `.module` file of `kdisco-core-jvm`.
+the `.module` file of `kdisco-core`, and the jar and the `.module` file of `kdisco-core-jvm`. It may also list the two POMs.
 
 1. **Refuse the call** and say why, if:
    - the version does not contain the first 8 or more characters of the kDisco sha. A version without it can be overwritten;
    - the version equals `kdiscoVersion` in `gradle.properties`;
    - the hash file misses one of the three files, or `sha256sum -c <hash file>` fails.
 2. Make a fresh worktree of the application branch: `git fetch origin <branch>`, then
-   `git worktree add --detach .worktrees/kdisco-<sha8> origin/<branch>`. Run steps 3 to 6 in it. `<skill folder>` below is
-   the absolute path of the folder of this file.
+   `git -C <main checkout> worktree add --detach <main checkout>/.worktrees/kdisco-<sha8> origin/<branch>`
+   (a relative `.worktrees/` path from your own worktree would nest the new one inside it). Run steps 3 to 6 in it.
+   `<skill folder>` below is the absolute path of the folder of this file.
 3. **Prove the version before the run.** With `JAVA_HOME` and `.env` as in part 3:
 
    ```bash
@@ -134,11 +139,20 @@ the `.module` file of `kdisco-core`, and the jar and the `.module` file of `kdis
    ```
 
    Each module must print exactly one jar: the one of the hash file, under `~/.m2`. Anything else, or an error, stops the call.
-4. Run part 3 with `-I <skill folder>/resolved-kdisco.init.gradle.kts -PkdiscoVersion=<version>` added. Commit nothing. The
+4. Run part 3 with `-I <skill folder>/resolved-kdisco.init.gradle.kts -PkdiscoVersion=<version>` added. Commit nothing: the
+   result belongs to the head that the fresh worktree checked out. The
    `KDISCO-RUN` line of each module in `heavy.log` must name the jar of the hash file, else the result is void.
 5. Run `sha256sum -c <hash file>` again. A difference means that somebody published during the run: the result is void.
-6. If a test fails, keep its XML. Then run this test alone, 3 times with the snapshot and 3 times without `-PkdiscoVersion`, in the
-   same worktree. Fails only with the snapshot: the finding goes to the kDisco session. Fails without it too: it is ours
+6. If a test fails, keep its XML. Then run it alone, 3 times with the snapshot and 3 times without `-PkdiscoVersion`, in the
+   same worktree. Each run is its own command and must write a fresh XML (runs 2 to 6 without `--rerun` answer from the
+   build cache and prove nothing):
+
+   ```bash
+   ./gradlew :<module>:heavyTest --rerun --tests '<class>' \
+     [-I <skill folder>/resolved-kdisco.init.gradle.kts -PkdiscoVersion=<version>]
+   ```
+
+   Fails only with the snapshot: the finding goes to the kDisco session. Fails without it too: it is ours
    (part 5). Passes 6 times: say so, the verdict stays "failed, cause open".
 7. **Answer the kDisco session** with the report of part 4, and also: kDisco sha and version, the hash table, the `KDISCO-RUN` lines,
    application branch and sha, mode, JDK, command, paths and times of the XML files, and the result of step 6. More limits: linuxX64
