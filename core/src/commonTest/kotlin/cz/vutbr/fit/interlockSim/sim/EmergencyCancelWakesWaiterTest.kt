@@ -23,6 +23,7 @@ import cz.vutbr.fit.interlockSim.ports.EnvEmergencyWorld
 import cz.vutbr.fit.interlockSim.ports.EnvHoldWorld
 import cz.vutbr.fit.interlockSim.testutil.CommonKoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.TestTopologies
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import kotlin.test.Test
 
 /**
@@ -69,7 +70,7 @@ class EmergencyCancelWakesWaiterTest : CommonKoinTestBase() {
 		val executor =
 			NetworkCommandExecutor(
 				actuator,
-				admitTrain = {},
+				admitTrain = admitting(),
 				emergencyWorld = EnvEmergencyWorld(ctx, EnvHoldWorld(ctx, { emptyList() }, actuator))
 			)
 		val cancel = { executor.executeEmergency(LowLevelCommand.EmergencyCancel(routeId, ActionAuthor.LLM, 0L), 0L) }

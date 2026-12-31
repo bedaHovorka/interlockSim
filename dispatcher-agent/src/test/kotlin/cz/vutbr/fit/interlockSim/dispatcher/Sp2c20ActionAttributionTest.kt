@@ -36,6 +36,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.TickOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.TimeoutNoOpCause
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteTable
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.AfterEach
@@ -255,7 +256,7 @@ class Sp2c20ActionAttributionTest {
 				DispatchDecisionApplier(
 					queue = queue,
 					networkActuator = networkActuator,
-					onApproveTrain = {},
+					onApproveTrain = admitting(),
 					actionOutcomeSink = sink,
 					routeTable = RouteTable.EMPTY
 				)
@@ -288,7 +289,7 @@ class Sp2c20ActionAttributionTest {
 				DispatchDecisionApplier(
 					queue = queue,
 					networkActuator = networkActuator,
-					onApproveTrain = {},
+					onApproveTrain = admitting(),
 					actionOutcomeSink = sink,
 					routeTable = RouteTable.EMPTY
 				)
@@ -308,7 +309,7 @@ class Sp2c20ActionAttributionTest {
 				DispatchDecisionApplier(
 					queue = queue,
 					networkActuator = mockk(relaxed = true),
-					onApproveTrain = {},
+					onApproveTrain = admitting(),
 					// actionOutcomeSink = null (default)
 					routeTable = RouteTable.EMPTY
 				)
@@ -334,7 +335,7 @@ class Sp2c20ActionAttributionTest {
 				DispatchDecisionApplier(
 					queue = queue,
 					networkActuator = mockk(relaxed = true),
-					onApproveTrain = {},
+					onApproveTrain = admitting(),
 					correlationMap = correlationMap,
 					actionOutcomeSink = sink,
 					routeTable = RouteTable.EMPTY
@@ -369,7 +370,7 @@ class Sp2c20ActionAttributionTest {
 				DispatchDecisionApplier(
 					queue = queue,
 					networkActuator = networkActuator,
-					onApproveTrain = {},
+					onApproveTrain = admitting(),
 					actionOutcomeSink = sink,
 					routeTable = RouteTable.EMPTY
 				)

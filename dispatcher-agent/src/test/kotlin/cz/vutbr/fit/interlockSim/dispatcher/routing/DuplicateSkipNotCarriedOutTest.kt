@@ -28,6 +28,7 @@ import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -55,7 +56,7 @@ class DuplicateSkipNotCarriedOutTest {
 			DispatchDecisionApplier(
 				queue = DirectDecisionHandOff(),
 				networkActuator = actuator,
-				onApproveTrain = {},
+				onApproveTrain = admitting(),
 				onFailedReservation = { train, _ -> failed += train },
 				outcomeSink = channel,
 				actionOutcomeSink = { fixture.actionOutcomes += it },
@@ -99,7 +100,7 @@ class DuplicateSkipNotCarriedOutTest {
 			DispatchDecisionApplier(
 				queue = queue,
 				networkActuator = actuator,
-				onApproveTrain = {},
+				onApproveTrain = admitting(),
 				onBlockTransition = { transitions++ },
 				onFailedReservation = { train, _ -> failed += train },
 				actionOutcomeSink = { outcomes += it },

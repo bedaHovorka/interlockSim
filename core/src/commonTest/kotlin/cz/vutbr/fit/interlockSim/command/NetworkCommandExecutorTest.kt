@@ -16,6 +16,7 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import cz.vutbr.fit.interlockSim.objects.cells.RailSwitch
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
+import cz.vutbr.fit.interlockSim.ports.AdmissionOutcome
 import cz.vutbr.fit.interlockSim.ports.EmergencyRouteState
 import cz.vutbr.fit.interlockSim.ports.EmergencyWorld
 import cz.vutbr.fit.interlockSim.ports.HoldOutcome
@@ -31,6 +32,7 @@ import cz.vutbr.fit.interlockSim.ports.denial.ConflictElement
 import cz.vutbr.fit.interlockSim.ports.denial.ConflictKind
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import kotlin.test.Test
 
 class NetworkCommandExecutorTest {
@@ -152,7 +154,7 @@ class NetworkCommandExecutorTest {
 	private fun executor(
 		trainLifecyclePort: TrainLifecyclePort? = lifecycle,
 		switchConditions: SwitchConditionReader? = null
-	) = NetworkCommandExecutor(port, admitted::add, trainLifecyclePort, switchConditions)
+	) = NetworkCommandExecutor(port, admitting { admitted.add(it) }, trainLifecyclePort, switchConditions)
 
 	@Test
 	fun `a SetRoute without precondition calls today's three-argument request`() {
@@ -228,7 +230,7 @@ class NetworkCommandExecutorTest {
 		port.deferredIds = listOf("k1")
 		val world = OneRouteWorld()
 
-		NetworkCommandExecutor(port, admitted::add, lifecycle, null, world)
+		NetworkCommandExecutor(port, admitting { admitted.add(it) }, lifecycle, null, world)
 			.executeEmergency(LowLevelCommand.EmergencyCancel("R3", author, 0L), 1L)
 
 		assertThat(port.calls).containsExactly("releaseRouteById(R3)")
@@ -300,6 +302,23 @@ class NetworkCommandExecutorTest {
 
 		assertThat(admitted).containsExactly("T4")
 		assertThat(result).isEqualTo(CommitResult.Admitted)
+	}
+
+	@Test
+	fun `an AdmitTrain that admits nobody is refused with its reason`() {
+		val codes =
+			AdmissionOutcome.Refused.entries.associateWith { refusal ->
+				val result = NetworkCommandExecutor(port, { refusal }).execute(LowLevelCommand.AdmitTrain("T4", author, 0L), 1L, 1L)
+				(result as CommitResult.Refused).denial.code
+			}
+
+		assertThat(codes).isEqualTo(
+			mapOf(
+				AdmissionOutcome.Refused.ALREADY_ADMITTED to DenialCode.APPROVE_REJECTED,
+				AdmissionOutcome.Refused.NOT_QUEUED to DenialCode.APPROVE_REJECTED,
+				AdmissionOutcome.Refused.CAPACITY_FULL to DenialCode.CAP_EXCEEDED_APPLY
+			)
+		)
 	}
 
 	@Test

@@ -30,6 +30,7 @@ import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListener
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import io.mockk.mockk
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
@@ -98,10 +99,11 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 			DispatchDecisionApplier(
 				queue = queue,
 				networkActuator = networkActuator,
-				onApproveTrain = { trainId ->
-					admittedTrains.add(trainId)
-					liveActiveCount.incrementAndGet()
-				},
+				onApproveTrain =
+					admitting { trainId ->
+						admittedTrains.add(trainId)
+						liveActiveCount.incrementAndGet()
+					},
 				activeTrainCountProvider = { liveActiveCount.get() },
 				maxConcurrentTrains = maxConcurrentTrains,
 				correlationMap = correlationMap,
@@ -413,7 +415,7 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 				DispatchDecisionApplier(
 					queue = queue,
 					networkActuator = networkActuator,
-					onApproveTrain = { trainId -> admittedTrains.add(trainId) },
+					onApproveTrain = admitting { trainId -> admittedTrains.add(trainId) },
 					// no activeTrainCountProvider — pre-SP2c.18 behaviour
 					routeTable = RouteTable.EMPTY
 				)
@@ -647,7 +649,7 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 				DispatchDecisionApplier(
 					queue = queue,
 					networkActuator = networkActuator,
-					onApproveTrain = { callbackEntries.incrementAndGet() },
+					onApproveTrain = admitting { callbackEntries.incrementAndGet() },
 					activeTrainCountProvider = { liveActiveCount.get() },
 					maxConcurrentTrains = 3,
 					correlationMap = correlationMap,
@@ -687,10 +689,11 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 				DispatchDecisionApplier(
 					queue = queue,
 					networkActuator = networkActuator,
-					onApproveTrain = { trainId ->
-						admittedTrains.add(trainId)
-						liveActiveCount.incrementAndGet()
-					},
+					onApproveTrain =
+						admitting { trainId ->
+							admittedTrains.add(trainId)
+							liveActiveCount.incrementAndGet()
+						},
 					activeTrainCountProvider = { liveActiveCount.get() },
 					maxConcurrentTrains = 2,
 					correlationMap = correlationMap,
@@ -729,7 +732,7 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 				DispatchDecisionApplier(
 					queue = queue,
 					networkActuator = networkActuator,
-					onApproveTrain = { trainId -> admittedTrains.add(trainId) },
+					onApproveTrain = admitting { trainId -> admittedTrains.add(trainId) },
 					activeTrainCountProvider = { liveActiveCount.get() },
 					maxConcurrentTrains = 2,
 					correlationMap = correlationMap,
@@ -755,7 +758,7 @@ class CapEnforcementAtApplyTimeSp2c18Test {
 				DispatchDecisionApplier(
 					queue = DirectDecisionHandOff(),
 					networkActuator = networkActuator,
-					onApproveTrain = { },
+					onApproveTrain = admitting(),
 					activeTrainCountProvider = { liveActiveCount.get() },
 					maxConcurrentTrains = 0,
 					routeTable = RouteTable.EMPTY

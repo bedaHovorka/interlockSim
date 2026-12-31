@@ -44,6 +44,7 @@ import cz.vutbr.fit.interlockSim.ports.denial.ConflictKind
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.DispatchObservation
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import cz.vutbr.fit.interlockSim.testutil.coversEverySealedSubclassOf
 import io.mockk.coEvery
 import io.mockk.every
@@ -97,7 +98,7 @@ class RequestRouteApplyFailureCodeTest {
 			DispatchDecisionApplier(
 				queue = queue,
 				networkActuator = networkActuator,
-				onApproveTrain = {},
+				onApproveTrain = admitting(),
 				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) },
 				routeTable = RouteTable.EMPTY
 			)
@@ -193,7 +194,7 @@ class RequestRouteApplyFailureCodeTest {
 			DispatchDecisionApplier(
 				queue = queue,
 				networkActuator = networkActuator,
-				onApproveTrain = {},
+				onApproveTrain = admitting(),
 				onDecisionApplied = { decisionAppliedCount++ },
 				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) },
 				routeTable = RouteTable.EMPTY
@@ -222,7 +223,7 @@ class RequestRouteApplyFailureCodeTest {
 			DispatchDecisionApplier(
 				queue = queue,
 				networkActuator = networkActuator,
-				onApproveTrain = {},
+				onApproveTrain = admitting(),
 				onDecisionApplied = { decisionAppliedCount++ },
 				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) },
 				routeTable = RouteTable.EMPTY
@@ -250,7 +251,7 @@ class RequestRouteApplyFailureCodeTest {
 			DispatchDecisionApplier(
 				queue = queue,
 				networkActuator = networkActuator,
-				onApproveTrain = {},
+				onApproveTrain = admitting(),
 				onDecisionApplied = { decisionAppliedCount++ },
 				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) },
 				routeTable = RouteTable.EMPTY
@@ -278,7 +279,7 @@ class RequestRouteApplyFailureCodeTest {
 			DispatchDecisionApplier(
 				queue = queue,
 				networkActuator = networkActuator,
-				onApproveTrain = {},
+				onApproveTrain = admitting(),
 				onDecisionApplied = { decisionAppliedCount++ },
 				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) },
 				routeTable = RouteTable.EMPTY
@@ -406,7 +407,7 @@ class RequestRouteApplyFailureCodeTest {
 			DispatchDecisionApplier(
 				queue = queue,
 				networkActuator = networkActuator,
-				onApproveTrain = {},
+				onApproveTrain = admitting(),
 				onDecisionApplied = { decisionAppliedCount++ },
 				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) },
 				routeTable = RouteTable.EMPTY
@@ -449,7 +450,7 @@ class RequestRouteApplyFailureCodeTest {
 			DispatchDecisionApplier(
 				queue = queue,
 				networkActuator = networkActuator,
-				onApproveTrain = {},
+				onApproveTrain = admitting(),
 				correlationMap = correlationMap,
 				outcomeSink = outcomeChannel,
 				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) },
@@ -497,7 +498,7 @@ class RequestRouteApplyFailureCodeTest {
 			DispatchDecisionApplier(
 				queue = queue,
 				networkActuator = networkActuator,
-				onApproveTrain = {},
+				onApproveTrain = admitting(),
 				onDecisionApplied = { decisionAppliedCount++ },
 				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) },
 				routeTable = RouteTable.EMPTY
@@ -532,7 +533,7 @@ class RequestRouteApplyFailureCodeTest {
 			DispatchDecisionApplier(
 				queue = queue,
 				networkActuator = networkActuator,
-				onApproveTrain = {},
+				onApproveTrain = admitting(),
 				onDecisionApplied = { decisionAppliedCount++ },
 				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) },
 				routeTable = RouteTable.EMPTY
@@ -576,7 +577,7 @@ class RequestRouteApplyFailureCodeTest {
 			DispatchDecisionApplier(
 				queue = queue,
 				networkActuator = port,
-				onApproveTrain = {},
+				onApproveTrain = admitting(),
 				correlationMap = correlationMap,
 				outcomeSink = outcomeChannel,
 				actionOutcomeSink = ActionOutcomeSink { outcome -> outcomes.add(outcome) },

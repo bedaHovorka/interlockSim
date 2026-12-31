@@ -25,6 +25,7 @@ import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import io.mockk.mockk
 import org.junit.jupiter.api.Test
 
@@ -56,7 +57,7 @@ class ManualMultiPartParentTest {
 		DispatchDecisionApplier(
 			queue = DirectDecisionHandOff(),
 			networkActuator = mockk(relaxed = true),
-			onApproveTrain = {},
+			onApproveTrain = admitting(),
 			trainLifecyclePort = port,
 			modeState = DispatcherModeState(DispatcherMode.MANUAL),
 			snapshotSource = fixture::published,

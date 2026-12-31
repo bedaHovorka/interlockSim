@@ -23,6 +23,7 @@ import cz.vutbr.fit.interlockSim.ports.DispatchLoopSnapshot
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.RouteTable
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import io.mockk.every
 import io.mockk.mockk
 import java.util.concurrent.CopyOnWriteArrayList
@@ -85,7 +86,7 @@ class RoutedDrainFixture {
 		DispatchDecisionApplier(
 			queue = DirectDecisionHandOff(),
 			networkActuator = actuator,
-			onApproveTrain = {},
+			onApproveTrain = admitting(),
 			onBlockTransition = onBlockTransition,
 			onFailedReservation = onFailedReservation ?: { _, _ -> },
 			outcomeSink = outcomeSink,

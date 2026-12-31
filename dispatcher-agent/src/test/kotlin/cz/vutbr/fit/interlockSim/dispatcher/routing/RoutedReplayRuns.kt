@@ -305,6 +305,7 @@ class RoutedReplayRuns(
 			networkActuator = DefaultNetworkActuatorPort(env = context),
 			onApproveTrain = loop::approveQueuedTrain,
 			activeTrainCountProvider = { loop.getApprovedTrains().size },
+			onApplyTimeCapacityRefusal = loop::recordCapacityRefusedEntry,
 			maxConcurrentTrains = loop.stationCapacity,
 			onBlockTransition = loop::incrementBlockTransition,
 			onFailedReservation = loop::incrementFailedReservation,

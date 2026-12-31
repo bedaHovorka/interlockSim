@@ -22,6 +22,7 @@ import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.HoldRelease
 import cz.vutbr.fit.interlockSim.command.LowLevelCommand
+import cz.vutbr.fit.interlockSim.ports.AdmissionOutcome
 import cz.vutbr.fit.interlockSim.ports.HoldOutcome
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRelease
@@ -30,6 +31,7 @@ import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -59,7 +61,7 @@ import java.util.concurrent.atomic.AtomicReference
 class DispatchDecisionApplierTest {
 	private lateinit var networkActuator: NetworkActuatorPort
 	private val approvedTrains = mutableListOf<String>()
-	private val onApproveTrain: (String) -> Unit = { approvedTrains.add(it) }
+	private val onApproveTrain: (String) -> AdmissionOutcome = admitting { approvedTrains.add(it) }
 
 	@BeforeEach
 	fun setUp() {
@@ -537,7 +539,7 @@ class DispatchDecisionApplierTest {
 		@DisplayName("onApproveTrain callback is called on the thread invoking onControlStep")
 		fun approveCallback_calledOnControlStepThread() {
 			val callbackThread = AtomicReference<Thread>()
-			val trackingCallback: (String) -> Unit = { callbackThread.set(Thread.currentThread()) }
+			val trackingCallback = admitting { callbackThread.set(Thread.currentThread()) }
 			val queue = DirectDecisionHandOff()
 			val applier = DispatchDecisionApplier(queue, networkActuator, trackingCallback, routeTable = RouteTable.EMPTY)
 			queue.postAll(listOf(HighLevelCommand.ApproveTrain("T1")), ActionAuthor.LLM)
@@ -583,7 +585,7 @@ class DispatchDecisionApplierTest {
 			// The posting thread must never directly invoke actuator or approval callbacks —
 			// it only enqueues decisions. Verify by confirming no callbacks fire during postAll.
 			var callbackInvoked = false
-			val trackingCallback: (String) -> Unit = { callbackInvoked = true }
+			val trackingCallback = admitting { callbackInvoked = true }
 			every { networkActuator.requestRoute(any(), any(), any()) } returns
 				RouteRequestResult.Reserved("T1", 1)
 

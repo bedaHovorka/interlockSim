@@ -312,6 +312,7 @@ private fun scriptedApplier(
 		onApproveTrain = loop::approveQueuedTrain,
 		commandExecution = execution,
 		activeTrainCountProvider = { loop.getApprovedTrains().size },
+		onApplyTimeCapacityRefusal = loop::recordCapacityRefusedEntry,
 		maxConcurrentTrains = loop.stationCapacity,
 		onBlockTransition = loop::incrementBlockTransition,
 		onFailedReservation = loop::incrementFailedReservation,

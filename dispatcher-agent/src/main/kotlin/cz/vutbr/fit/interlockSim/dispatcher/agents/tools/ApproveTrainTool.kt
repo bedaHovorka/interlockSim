@@ -36,8 +36,9 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  * [cz.vutbr.fit.interlockSim.command.HighLevelCommand.ApproveTrain] and posts it to the arm's hand-off
  * ([cz.vutbr.fit.interlockSim.dispatcher.DecisionPoster]), which carries it to the kDisco thread.
  *
- * Approving a train that is already active or that does not exist in the queue is idempotent
- * (silently ignored at the sim thread).
+ * Approving a train that is already active or that does not exist in the queue changes nothing at the sim
+ * thread; since Issue #1923 it is answered as a refusal that the applier reports (`APPROVE_REJECTED`), also in
+ * V1's outcome record, though the frozen V1 line keeps printing `applied.`.
  *
  * ## Concurrency cap (removed in SP2c.6)
  *
@@ -59,8 +60,8 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  *
  * The check matters because the alternatives do not catch a bad id. `ActionValidator`'s
  * `UNKNOWN_TRAIN` rejection does not run on the live wiring path, and at the sim thread
- * `ShuntingLoop.approveQueuedTrain` returns silently on an unknown name — so a hallucinated id was
- * simply a lost turn, with nothing anywhere telling the model it had misnamed the train.
+ * `ShuntingLoop.approveQueuedTrain` refuses an unknown or already-admitted name (`APPROVE_REJECTED`, Issue #1923)
+ * only after the tool call spent the turn, and the V1 message does not name that refusal.
  *
  * [sensorPort] is optional and defaults to `null` (no pre-check, matching the prior behavior) so
  * existing callers and tests that wire no port are unaffected.

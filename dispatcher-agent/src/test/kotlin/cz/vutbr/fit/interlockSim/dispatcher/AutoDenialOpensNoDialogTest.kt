@@ -20,6 +20,7 @@ import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -44,7 +45,7 @@ class AutoDenialOpensNoDialogTest {
 			DispatchDecisionApplier(
 				queue = queue,
 				networkActuator = actuator,
-				onApproveTrain = {},
+				onApproveTrain = admitting(),
 				trainLifecyclePort = mockk<TrainLifecyclePort>(relaxed = true),
 				modeState = DispatcherModeState().apply { setOverride(DispatcherMode.AUTO) },
 				semiAutoRows = rows,

@@ -36,6 +36,7 @@ import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import cz.vutbr.fit.interlockSim.sim.RuleBasedDispatcher
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.Test
@@ -64,7 +65,7 @@ class OutcomePerParentTest {
 	) = DispatchDecisionApplier(
 		queue = DirectDecisionHandOff(),
 		networkActuator = actuator,
-		onApproveTrain = { admitted += it },
+		onApproveTrain = admitting { admitted += it },
 		activeTrainCountProvider = activeTrainCountProvider,
 		maxConcurrentTrains = maxConcurrentTrains,
 		modeState = mode?.let { DispatcherModeState(it) },

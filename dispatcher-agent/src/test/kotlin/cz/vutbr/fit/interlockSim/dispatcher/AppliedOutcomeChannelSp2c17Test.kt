@@ -38,6 +38,7 @@ import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -89,7 +90,7 @@ class AppliedOutcomeChannelSp2c17Test {
 			DispatchDecisionApplier(
 				queue = queue,
 				networkActuator = networkActuator,
-				onApproveTrain = { },
+				onApproveTrain = admitting(),
 				correlationMap = correlationMap,
 				outcomeSink = outcomeSink,
 				routeTable = RouteTable.EMPTY
@@ -211,7 +212,7 @@ class AppliedOutcomeChannelSp2c17Test {
 				DispatchDecisionApplier(
 					queue = queue,
 					networkActuator = networkActuator,
-					onApproveTrain = { admittedTrains.add(it) },
+					onApproveTrain = admitting { admittedTrains.add(it) },
 					correlationMap = correlationMap,
 					outcomeSink = outcomeSink,
 					routeTable = RouteTable.EMPTY
@@ -290,7 +291,7 @@ class AppliedOutcomeChannelSp2c17Test {
 				DispatchDecisionApplier(
 					queue = queue,
 					networkActuator = networkActuator,
-					onApproveTrain = { },
+					onApproveTrain = admitting(),
 					correlationMap = emptyCorrelationMap,
 					outcomeSink = outcomeSink,
 					routeTable = RouteTable.EMPTY
@@ -754,7 +755,7 @@ class AppliedOutcomeChannelSp2c17Test {
 				DispatchDecisionApplier(
 					queue = queue,
 					networkActuator = networkActuator,
-					onApproveTrain = { },
+					onApproveTrain = admitting(),
 					correlationMap = correlationMap,
 					outcomeSink = outcomeSink,
 					modeState = manualState,

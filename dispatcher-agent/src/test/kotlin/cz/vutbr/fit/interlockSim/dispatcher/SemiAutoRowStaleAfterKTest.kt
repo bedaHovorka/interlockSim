@@ -26,6 +26,7 @@ import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -64,7 +65,7 @@ class SemiAutoRowStaleAfterKTest {
 			DispatchDecisionApplier(
 				queue = queue,
 				networkActuator = networkActuator,
-				onApproveTrain = { approvedTrains += it },
+				onApproveTrain = admitting { approvedTrains += it },
 				modeState = DispatcherModeState().apply { setOverride(DispatcherMode.SEMI_AUTO) },
 				semiAutoRows = rows,
 				operatorRejectionSink = sink ?: OperatorRejectionSink { rejections += it },

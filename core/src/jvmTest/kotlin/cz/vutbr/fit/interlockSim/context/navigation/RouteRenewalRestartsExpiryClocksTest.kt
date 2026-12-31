@@ -37,6 +37,7 @@ import cz.vutbr.fit.interlockSim.ports.RouteRenewal
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.SimulationSnapshot
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import cz.vutbr.fit.interlockSim.testutil.assertReservationSuccess
 import cz.vutbr.fit.interlockSim.testutil.cellsOfType
 import cz.vutbr.fit.interlockSim.util.currentSimulationTime
@@ -304,7 +305,7 @@ class RouteRenewalRestartsExpiryClocksTest : ReservationExpiryTestBase() {
 						snapshot = SimulationSnapshot(RENEW_AT, emptyList(), emptyList(), emptyList(), emptyList(), routes = routes)
 					)
 				cycle =
-					InlineCommandPipeline(RouteTable.EMPTY, NetworkCommandExecutor(port, {})).run(
+					InlineCommandPipeline(RouteTable.EMPTY, NetworkCommandExecutor(port, admitting())).run(
 						planning,
 						listOf(HighLevelCommand.RenewRoute(routeIdOf(TRAIN))),
 						ActionAuthor.LLM,

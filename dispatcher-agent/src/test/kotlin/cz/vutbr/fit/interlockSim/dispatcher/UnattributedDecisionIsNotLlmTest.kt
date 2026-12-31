@@ -26,6 +26,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
 import cz.vutbr.fit.interlockSim.ports.RouteTable
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import io.mockk.mockk
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -64,7 +65,7 @@ class UnattributedDecisionIsNotLlmTest {
 			DispatchDecisionApplier(
 				queue = queue,
 				networkActuator = mockk(relaxed = true),
-				onApproveTrain = {},
+				onApproveTrain = admitting(),
 				correlationMap = CommandCorrelationMap(),
 				actionOutcomeSink =
 					CompositeActionOutcomeSink.of(

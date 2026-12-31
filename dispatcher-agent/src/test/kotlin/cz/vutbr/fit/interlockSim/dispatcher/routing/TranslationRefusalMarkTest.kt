@@ -25,6 +25,7 @@ import cz.vutbr.fit.interlockSim.ports.RouteReading
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.ports.denial.Denial
 import cz.vutbr.fit.interlockSim.ports.denial.DenialCode
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import io.mockk.mockk
 import org.junit.jupiter.api.Test
 
@@ -43,7 +44,7 @@ class TranslationRefusalMarkTest {
 			DispatchDecisionApplier(
 				queue = DirectDecisionHandOff(),
 				networkActuator = mockk(relaxed = true),
-				onApproveTrain = {},
+				onApproveTrain = admitting(),
 				actionOutcomeSink = { fixture.actionOutcomes += it },
 				snapshotSource = fixture::published,
 				routed = fixture.pipeline,
@@ -80,7 +81,7 @@ class TranslationRefusalMarkTest {
 			DispatchDecisionApplier(
 				queue = DirectDecisionHandOff(),
 				networkActuator = mockk(relaxed = true),
-				onApproveTrain = {},
+				onApproveTrain = admitting(),
 				actionOutcomeSink = { outcomes += it },
 				routeTable = HoldCommandFixture.routeTable(),
 				snapshotSource = { snapshot }

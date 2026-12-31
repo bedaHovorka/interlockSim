@@ -12,16 +12,19 @@ package cz.vutbr.fit.interlockSim.dispatcher
 import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
+import assertk.assertions.isEqualTo
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.command.SemiAutoRowHolder
 import cz.vutbr.fit.interlockSim.command.SemiAutoRowState
+import cz.vutbr.fit.interlockSim.ports.AdmissionOutcome
 import cz.vutbr.fit.interlockSim.ports.HoldOutcome
 import cz.vutbr.fit.interlockSim.ports.NetworkActuatorPort
 import cz.vutbr.fit.interlockSim.ports.RouteRequestResult
 import cz.vutbr.fit.interlockSim.ports.TrainLifecyclePort
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -52,7 +55,7 @@ class DispatchDecisionApplierModeGatingTest {
 	private lateinit var networkActuator: NetworkActuatorPort
 	private lateinit var trainLifecyclePort: TrainLifecyclePort
 	private val approvedTrains = mutableListOf<String>()
-	private val onApproveTrain: (String) -> Unit = { approvedTrains.add(it) }
+	private val onApproveTrain: (String) -> AdmissionOutcome = admitting { approvedTrains.add(it) }
 
 	@BeforeEach
 	fun setUp() {
@@ -66,14 +69,15 @@ class DispatchDecisionApplierModeGatingTest {
 	private fun makeApplier(
 		modeState: DispatcherModeState?,
 		semiAutoRows: SemiAutoRowHolder? = null,
-		rejections: MutableList<OperatorRejection> = mutableListOf()
+		rejections: MutableList<OperatorRejection> = mutableListOf(),
+		admission: (String) -> AdmissionOutcome = onApproveTrain
 	): Pair<DirectDecisionHandOff, DispatchDecisionApplier> {
 		val queue = DirectDecisionHandOff()
 		val applier =
 			DispatchDecisionApplier(
 				queue = queue,
 				networkActuator = networkActuator,
-				onApproveTrain = onApproveTrain,
+				onApproveTrain = admission,
 				trainLifecyclePort = trainLifecyclePort,
 				modeState = modeState,
 				semiAutoRows = semiAutoRows,
@@ -257,6 +261,22 @@ class DispatchDecisionApplierModeGatingTest {
 			verify(exactly = 1) { networkActuator.requestRoute("T1", "zA", "doA1") }
 			assertThat(rows.views().map { it.state })
 				.containsExactly(SemiAutoRowState.COMMITTED, SemiAutoRowState.COMMITTED)
+		}
+
+		@Test
+		@DisplayName("SEMI_AUTO shows an approved row whose train is admitted already as refused, not committed (#1923)")
+		fun semiAuto_uselessApprovalRowIsRefused() {
+			val (queue, applier) =
+				makeApplier(state, semiAutoRows = rows, admission = { AdmissionOutcome.Refused.ALREADY_ADMITTED })
+			queue.postAll(listOf(HighLevelCommand.ApproveTrain("T1")), ActionAuthor.LLM)
+			applier.onControlStep()
+			rows.approve(rows.views().single().id)
+
+			applier.onControlStep()
+
+			val row = rows.views().single()
+			assertThat(row.state).isEqualTo(SemiAutoRowState.REFUSED)
+			assertThat(row.outcome).isEqualTo(SemiAutoRowHolder.refusedOutcome("APPROVE_REJECTED"))
 		}
 
 		@Test

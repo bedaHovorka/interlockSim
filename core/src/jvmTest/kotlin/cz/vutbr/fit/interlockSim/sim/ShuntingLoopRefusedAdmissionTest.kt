@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.sim
 
 import assertk.assertThat
+import assertk.assertions.containsExactly
 import assertk.assertions.hasSize
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
@@ -21,6 +22,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import cz.ksimulantenbande.kdisco.Process
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationService
+import cz.vutbr.fit.interlockSim.ports.AdmissionOutcome
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
@@ -150,6 +152,44 @@ class ShuntingLoopRefusedAdmissionTest : KoinTestBase() {
 		assertThat(summary.refusedEntryWaits, name = "one refused-entry wait").isEqualTo(1)
 		assertThat(summary.longestRefusedEntryWaitSeconds, name = "from the refusal to the admission")
 			.isEqualTo(requireNotNull(dispatcher.approvedAt) - requireNotNull(dispatcher.refusedAt))
+	}
+
+	@Test
+	fun `the loop says what came of an approval and checks the queue before the capacity`() {
+		val context = loadVyhybnaContext(warmUpDynamicWrappers = true).tracked()
+		val loop = ShuntingLoop(context, endTime = END_TIME, maxConcurrentTrains = 1).also { context.setMainProcess(it) }
+		val outcomes = mutableListOf<AdmissionOutcome>()
+		loop.controlStepListener =
+			ControlStepListener {
+				val queued = loop.getLatestObservation().queuedTrains.map { it.trainId }
+				if (queued.size >= 2) {
+					outcomes += loop.approveQueuedTrain("nobody")
+					outcomes += loop.approveQueuedTrain(queued[0])
+					// The station is full now.
+					outcomes += loop.approveQueuedTrain(queued[0])
+					outcomes += loop.approveQueuedTrain("nobody")
+					outcomes += loop.approveQueuedTrain(queued[1])
+					outcomes += loop.recordCapacityRefusedEntry(queued[0])
+					outcomes += loop.recordCapacityRefusedEntry("nobody")
+					outcomes += loop.recordCapacityRefusedEntry(queued[1])
+					context.stop()
+				}
+			}
+
+		context.run()
+
+		assertThat(outcomes).containsExactly(
+			AdmissionOutcome.Refused.NOT_QUEUED,
+			AdmissionOutcome.Admitted,
+			AdmissionOutcome.Refused.ALREADY_ADMITTED,
+			AdmissionOutcome.Refused.NOT_QUEUED,
+			AdmissionOutcome.Refused.CAPACITY_FULL,
+			AdmissionOutcome.Refused.ALREADY_ADMITTED,
+			AdmissionOutcome.Refused.NOT_QUEUED,
+			AdmissionOutcome.Refused.CAPACITY_FULL
+		)
+		val summary = context.getMetricsServices().getMetricsCollectionService().runEndSummary()
+		assertThat(summary.refusedEntryWaits, name = "only the queued train waits").isEqualTo(1)
 	}
 
 	private companion object {

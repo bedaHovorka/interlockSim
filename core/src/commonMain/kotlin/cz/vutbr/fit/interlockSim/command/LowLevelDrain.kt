@@ -43,7 +43,7 @@ sealed interface CommitResult {
 	/** Carried out; the command has no result of its own. */
 	data object Done : CommitResult
 
-	/** The queued train was admitted. */
+	/** The queued train was admitted; an approval that admitted nobody is [Refused] (Issue #1923). */
 	data object Admitted : CommitResult
 
 	/** A route request reached the kernel: [result] is its answer, granted or refused. */

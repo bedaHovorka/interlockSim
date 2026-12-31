@@ -24,6 +24,7 @@ import cz.vutbr.fit.interlockSim.ports.RouteRelease
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.testutil.FakeTrackOccupant
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
+import cz.vutbr.fit.interlockSim.testutil.admitting
 import cz.vutbr.fit.interlockSim.testutil.assertReservationSuccess
 import cz.vutbr.fit.interlockSim.util.BlockIdentity
 import cz.vutbr.fit.interlockSim.util.cellsOfType
@@ -74,8 +75,7 @@ class V1CancelRouteByTrainTest : PathReservationServiceTestBase() {
 						simulationContext,
 						service
 					),
-					{
-					}
+					admitting()
 				)
 			).run(DispatchLoopSnapshot.EMPTY, listOf(HighLevelCommand.CancelTrainRoutes(TRAIN)), ActionAuthor.LLM, 1L)
 				.commits

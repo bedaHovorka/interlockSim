@@ -272,8 +272,9 @@ class ActuatorToolExecuteTest {
 
 	@Test
 	fun `approve_train rejects a trainId that is not queued without emitting`() {
-		// ShuntingLoop.approveQueuedTrain returns silently on an unknown name, so without this
-		// check a hallucinated id was simply a lost turn with no feedback to the model.
+		// ShuntingLoop.approveQueuedTrain refuses an unknown or already-admitted name (`APPROVE_REJECTED`,
+		// Issue #1923) only after the turn is spent, and the frozen V1 line does not name the refusal, so this
+		// in-turn check keeps giving the model immediate feedback.
 		val result =
 			runBlocking {
 				ApproveTrainTool(sinkHolder, stubSensorPort(queuedTrainIds = listOf("Train #1")))

@@ -510,8 +510,9 @@ class CycleMessageRenderer(
 				}
 			}
 
+			// Issue #1923: the V1 line is frozen (owner ruling). A useless approval below the cap still reads "applied.".
 			is AppliedOutcome.Approved -> {
-				if (outcome.admitted) {
+				if (!outcome.liveCapReached) {
 					"approve_train for \"${outcome.trainId}\": applied."
 				} else {
 					"approve_train for \"${outcome.trainId}\": REFUSED — station is at capacity."
