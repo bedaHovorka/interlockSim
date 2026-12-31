@@ -122,21 +122,24 @@ the `.module` file of `kdisco-core`, and the jar and the `.module` file of `kdis
    - the version does not contain the first 8 or more characters of the kDisco sha. A version without it can be overwritten;
    - the version equals `kdiscoVersion` in `gradle.properties`;
    - the hash file misses one of the three files, or `sha256sum -c <hash file>` fails.
-2. Make a fresh worktree of the application branch: `git worktree add --detach .worktrees/kdisco-<sha8> origin/<branch>`.
+2. Make a fresh worktree of the application branch: `git fetch origin <branch>`, then
+   `git worktree add --detach .worktrees/kdisco-<sha8> origin/<branch>`. Run steps 3 to 6 in it. `<skill folder>` below is
+   the absolute path of the folder of this file.
 3. **Prove the version before the run.** With `JAVA_HOME` and `.env` as in part 3:
 
    ```bash
-   ./gradlew -q --no-configuration-cache -I <this folder>/resolved-kdisco.init.gradle.kts \
+   ./gradlew -q --no-configuration-cache -I <skill folder>/resolved-kdisco.init.gradle.kts \
      :core:resolvedKdisco :desktop-ui:resolvedKdisco :dispatcher-agent:resolvedKdisco -PkdiscoVersion=<version>
    ```
 
-   Each module must print the jar of the hash file, under `~/.m2`. Any other path or version, or an error, stops the call.
-4. Run part 3 with `-PkdiscoVersion=<version>` added. Commit nothing.
+   Each module must print exactly one jar: the one of the hash file, under `~/.m2`. Anything else, or an error, stops the call.
+4. Run part 3 with `-I <skill folder>/resolved-kdisco.init.gradle.kts -PkdiscoVersion=<version>` added. Commit nothing. The
+   `KDISCO-RUN` line of each module in `heavy.log` must name the jar of the hash file, else the result is void.
 5. Run `sha256sum -c <hash file>` again. A difference means that somebody published during the run: the result is void.
 6. If a test fails, keep its XML. Then run this test alone, 3 times with the snapshot and 3 times without `-PkdiscoVersion`, in the
    same worktree. Fails only with the snapshot: the finding goes to the kDisco session. Fails without it too: it is ours
    (part 5). Passes 6 times: say so, the verdict stays "failed, cause open".
-7. **Answer the kDisco session** with the report of part 4, and also: kDisco sha and version, the hash table, the `KDISCO` lines,
+7. **Answer the kDisco session** with the report of part 4, and also: kDisco sha and version, the hash table, the `KDISCO-RUN` lines,
    application branch and sha, mode, JDK, command, paths and times of the XML files, and the result of step 6. More limits: linuxX64
    and JS of kDisco are not tested here, name its own CI run on the same sha for them; benchmarks are not covered;
    `KDISCO_VERSION` in replay headers still names the pinned version.
@@ -154,4 +157,4 @@ for, add the case to the `CLAUDE.md` of the module, with the issue number. Chang
 | "`BUILD SUCCESSFUL` in 20 seconds, good" | Old result from the cache. Use `--rerun` and check the times. |
 | "The gate is green, so the heavy tests are fine" | The gate never runs them. |
 | "It failed once and passed once, so it is load" | That is what a race looks like. Go to part 5. |
-| "The snapshot tests are green, so the snapshot was used" | Only the `KDISCO` lines and the hashes prove that. |
+| "The snapshot tests are green, so the snapshot was used" | Only the `KDISCO-RUN` lines and the hashes prove that. |
