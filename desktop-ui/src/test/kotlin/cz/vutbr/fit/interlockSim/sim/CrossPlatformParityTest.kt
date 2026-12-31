@@ -51,7 +51,9 @@ import java.util.stream.Stream
  * ./gradlew :desktop-ui:shadowJar :fast-sim:linkReleaseExecutableLinuxX64
  * ```
  *
- * If artifacts are missing, the test is skipped via [assumeTrue] (no failure).
+ * If artifacts are missing, the test is skipped via [assumeTrue], or fails when the environment variable
+ * [REQUIRE_ARTIFACTS] is `true`. In CI it skips in the job `build` and runs, with that variable, in the job `fast-sim`,
+ * the only one that has both artifacts (Issue #1926).
  *
  * **Structural invariants compared:**
  * 1. Both processes exit with code 0
@@ -73,6 +75,9 @@ import java.util.stream.Stream
 class CrossPlatformParityTest {
 	companion object {
 		private const val TIMEOUT_SECONDS = 120L
+
+		/** Environment variable: `true` turns the skip of a run without the artifacts into a failure. */
+		private const val REQUIRE_ARTIFACTS = "INTERLOCKSIM_REQUIRE_PARITY_ARTIFACTS"
 
 		/**
 		 * Paths relative to the Gradle test working directory (`desktop-ui/`).
@@ -174,8 +179,15 @@ class CrossPlatformParityTest {
 			if (nativeResult.stderr.isNotBlank()) appendLine("STDERR:\n${nativeResult.stderr}")
 		}
 
-	/** Skips the test (assumeTrue) when the parity artifacts — JVM JAR and native binary — are absent. */
+	/**
+	 * Skips the test (assumeTrue) when the parity artifacts — JVM JAR and native binary — are absent; fails it
+	 * instead when [REQUIRE_ARTIFACTS] is `true`.
+	 */
 	private fun assumeParityArtifacts() {
+		if (System.getenv(REQUIRE_ARTIFACTS) == "true") {
+			assertThat(JAR_PATH.exists(), name = "JVM JAR at ${JAR_PATH.absolutePath}").isTrue()
+			assertThat(NATIVE_PATH.exists(), name = "native binary at ${NATIVE_PATH.absolutePath}").isTrue()
+		}
 		assumeTrue(JAR_PATH.exists()) {
 			"JVM JAR not found at ${JAR_PATH.absolutePath} — run ./gradlew :desktop-ui:shadowJar first"
 		}

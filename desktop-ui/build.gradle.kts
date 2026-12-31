@@ -145,6 +145,11 @@ tasks.test {
     inputs.file(rootProject.file("Dockerfile")).withPathSensitivity(PathSensitivity.NONE)
     inputs.file(rootProject.file("docker-compose.yml")).withPathSensitivity(PathSensitivity.NONE)
     inputs.file(file("build.gradle.kts")).withPathSensitivity(PathSensitivity.NONE)
+    // The same for WorkflowWarningModeTripwireTest (Issue #1872); the Docker build context has no .github/.
+    inputs
+        .files(rootProject.fileTree(".github/workflows"))
+        .withPropertyName("ciWorkflows")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
 
     maxParallelForks = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
 
@@ -159,6 +164,17 @@ tasks.test {
 val integrationTest by tasks.registering(Test::class) {
     group = "verification"
     description = "Run integration tests (tagged with @Tag(\"integration-test\"))"
+
+    // The display, the jar and the native binary are no declared inputs. A run that requires them
+    // (AbstractFrameTestBase, CrossPlatformParityTest; Issues #1927 and #1926) must really run, not take a
+    // result from an earlier run or from the build cache.
+    val requiresEnvironment =
+        listOf("INTERLOCKSIM_REQUIRE_DISPLAY", "INTERLOCKSIM_REQUIRE_PARITY_ARTIFACTS")
+            .any { providers.environmentVariable(it).orNull == "true" }
+    if (requiresEnvironment) {
+        outputs.upToDateWhen { false }
+        outputs.doNotCacheIf("a required display or artifact is no declared input") { true }
+    }
 
     useJUnitPlatform {
         includeTags("integration-test")

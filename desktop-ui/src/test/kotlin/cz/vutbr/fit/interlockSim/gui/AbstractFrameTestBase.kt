@@ -35,7 +35,7 @@ import javax.swing.SwingUtilities
  * - Are tagged as @Tag("integration-test") and run separately
  * - Have proper Frame disposal in @AfterEach
  * - Run GUI operations on EDT via SwingUtilities.invokeAndWait
- * - Skip execution in headless environments
+ * - Skip execution in headless environments; they fail there when [REQUIRE_DISPLAY] is `true`, as in CI (Issue #1927)
  * - Have timeout annotations to prevent indefinite hangs
  *
  * Subclasses should:
@@ -69,7 +69,7 @@ import javax.swing.SwingUtilities
  * - Extends KoinTestBase for dependency injection support
  * - Overrides getTestModule() to return testModuleFull (includes GUI)
  * - Tagged as integration test at class level
- * - Checks for headless environment and skips tests if X11 unavailable
+ * - Checks for headless environment and skips tests if X11 unavailable (CI has a virtual display, Xvfb)
  * - Provides centralized Frame disposal logic
  *
  * GitHub Issue: #111 (CI timeout prevention)
@@ -89,6 +89,11 @@ abstract class AbstractFrameTestBase : KoinTestBase() {
 	 */
 	protected val frames: MutableList<Frame> = mutableListOf()
 
+	private companion object {
+		/** Environment variable: `true` turns the skip of a headless run into a failure (Issue #1927). */
+		const val REQUIRE_DISPLAY = "INTERLOCKSIM_REQUIRE_DISPLAY"
+	}
+
 	/**
 	 * Setup method that checks for headless environment.
 	 * Subclasses should call super.setUp() if they override this.
@@ -97,6 +102,9 @@ abstract class AbstractFrameTestBase : KoinTestBase() {
 	open fun setUp() {
 		// Check if we're in a headless environment (no X11 display)
 		val isHeadless = GraphicsEnvironment.isHeadless()
+		check(!(isHeadless && System.getenv(REQUIRE_DISPLAY) == "true")) {
+			"$REQUIRE_DISPLAY is true, but there is no display: the GUI tests must run here, not skip"
+		}
 		Assumptions.assumeFalse(
 			isHeadless,
 			"Skipping GUI test - headless environment (no X11 display)"
