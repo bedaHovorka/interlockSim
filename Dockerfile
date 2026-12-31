@@ -154,7 +154,8 @@ RUN ls -lh /build/interlockSim/desktop-ui/build/libs/interlockSim.jar && \
 # is required for filesystem-permission tests (root bypasses DAC checks).
 FROM builder AS test-runner
 
-# The source scans of :core (navListingCallersCheck, crossThreadStopCheck) also read the :fast-sim
+# The source scans of :core (navListingCallersCheck, crossThreadStopCheck, dtMaxSingleSiteCheck and
+# the other src-tree tripwires) also read the :fast-sim
 # sources (Issue #1614). Only the sources: without fast-sim/build.gradle.kts the module stays out of
 # the build (settings.gradle.kts), and here instead of the builder stage they do not touch the app jar.
 COPY --chown=builder:builder fast-sim/src/ /build/interlockSim/fast-sim/src/

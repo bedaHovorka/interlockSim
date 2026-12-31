@@ -1415,7 +1415,9 @@ testcase time still includes the `@BeforeEach`/`@AfterEach` time, and the class-
 include the suite's `@BeforeAll`/`@AfterAll` overhead; that is deliberate extra margin, not
 something the timeout covers. In `:core` a timeout runs the test method on a thread of its own by default
 (`core/build.gradle.kts`, Issue #1849), so a test that ignores the interrupt still fails by name; its stuck
-thread lives on until the test JVM ends. In the other modules a test that can hang needs
+thread lives on until the test JVM ends. In `:core:jvmTest` every test method moves, because the build-level
+`junit.jupiter.execution.timeout.testable.method.default` already covers every test method; in
+`integrationTest` and `heavyTest` only `@Timeout` ones do. In the other modules a test that can hang needs
 `threadMode = SEPARATE_THREAD`. Two groups are excluded and keep their values: the
 `@Tag("heavy-test")` tests (they never run in the gate, so there is nothing to measure) and
 `ShuntingLoopRegressionTest`, whose 120 s timeout is the regression assertion itself. The October
