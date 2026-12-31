@@ -124,8 +124,8 @@ failure, and before a branch that touches the `sim` or `context/navigation` pack
 ## Docker
 
 - `docker compose build app` runs no tests. The suite runs in the `test` profile, during the image build.
-  That profile does not pass today: `:dispatcher-agent:integrationTest` needs a live Ollama (#1613) and
-  `:core:navListingCallersCheck` does not find the `:fast-sim` sources in the image (#1614).
+  It leaves out the tests with a live Ollama (`-PwithoutOllama=true`, only for this stage) and the GUI tests that
+  need a display, and it builds no `:fast-sim` binary: only its sources are in the image, for the source scans.
 - Builder and test stages stay non-root (`builder`, UID/GID 1001). Under root the filesystem-permission
   tests skip silently, so coverage drops without a failure.
 - `GITHUB_TOKEN` is a BuildKit secret, never a build `ARG`, so it cannot leak into logs or image history.

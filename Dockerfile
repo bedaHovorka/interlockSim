@@ -154,10 +154,17 @@ RUN ls -lh /build/interlockSim/desktop-ui/build/libs/interlockSim.jar && \
 # is required for filesystem-permission tests (root bypasses DAC checks).
 FROM builder AS test-runner
 
+# The source scans of :core (navListingCallersCheck, crossThreadStopCheck, dtMaxSingleSiteCheck and
+# the other src-tree tripwires) also read the :fast-sim
+# sources (Issue #1614). Only the sources: without fast-sim/build.gradle.kts the module stays out of
+# the build (settings.gradle.kts), and here instead of the builder stage they do not touch the app jar.
+COPY --chown=builder:builder fast-sim/src/ /build/interlockSim/fast-sim/src/
+
 # Layer T1: Run the full test suite and quality gates using the compiled
 # sources and cached Gradle dependencies from the builder stage.
 # `check` covers what the old `build`-based Layer 5 enforced: unit tests,
 # detekt, ktlintCheck, and :core:checkCoreCommonMainPurity.
+# -PwithoutOllama: no Ollama answers during an image build, so the ollama-test classes are left out (#1613).
 RUN --mount=type=cache,target=/home/builder/.gradle/caches,id=app-gradle-v2,uid=1001,gid=1001 \
     --mount=type=cache,target=/home/builder/.gradle/wrapper,id=app-wrapper-v2,uid=1001,gid=1001 \
     --mount=type=cache,target=/home/builder/.m2/repository,id=app-m2-v2,uid=1001,gid=1001 \
@@ -166,7 +173,7 @@ RUN --mount=type=cache,target=/home/builder/.gradle/caches,id=app-gradle-v2,uid=
     --mount=type=secret,id=github_token,uid=1001,gid=1001,mode=0400 \
     GITHUB_ACTOR="$(cat /run/secrets/github_actor)" \
     GITHUB_TOKEN="$(cat /run/secrets/github_token)" \
-    ./gradlew check integrationTest :core:allTests --no-daemon --warning-mode=summary
+    ./gradlew check integrationTest :core:allTests -PwithoutOllama=true --no-daemon --warning-mode=summary
 
 # ============================================
 # Stage 2: Runtime with JRE and X11 support

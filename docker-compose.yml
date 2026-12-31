@@ -123,6 +123,8 @@ services:
   # Tests and quality gates execute DURING `build` -- BuildKit cache mounts and
   # secrets only exist at build time, so there is no runtime test entry point.
   # Tests run as the non-root `builder` user so filesystem-permission tests work.
+  # Left out: the tests with a live Ollama (-PwithoutOllama=true in the Dockerfile) and, without a display,
+  # the GUI tests. The gate (scripts/gate.sh) runs both on a machine with Ollama and a display.
   # This service is gated behind the "test" profile so it is never built or started
   # by a plain `docker compose up` or `docker compose up --build`.
   #

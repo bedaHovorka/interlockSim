@@ -195,6 +195,10 @@ fun isOllamaReachable(): Boolean =
 // outside GitHub Actions too, without hardcoding a single CI vendor's env var.
 val isCi = System.getenv("CI") == "true" || System.getenv("GITHUB_ACTIONS") == "true"
 
+// Issue #1613: the Docker test stage has no Ollama and cannot reach the host's one, so it says so with
+// -PwithoutOllama=true. Everywhere else an unreachable Ollama still fails a local build.
+val withoutOllama = providers.gradleProperty("withoutOllama").map { it.toBoolean() }.orElse(false)
+
 val integrationTest by tasks.registering(Test::class) {
     group = "verification"
     description = "Run integration tests (tagged with @Tag(\"integration-test\"))"
@@ -206,6 +210,11 @@ val integrationTest by tasks.registering(Test::class) {
 
     jvmArgs("-ea")
     maxParallelForks = 1
+
+    // The tags are set in doFirst, which Gradle does not track: without these inputs a run with the Ollama tests
+    // could reuse the result of a run that left them out (Issue #1613).
+    inputs.property("withoutOllama", withoutOllama)
+    inputs.property("isCi", isCi)
 
     // Issue #1633: the ollama-test classes read their model from one property, the profile id of
     // dispatcher-model-profiles.properties (OllamaExecutorConfig.forLocalTesting). A test JVM does not
@@ -233,9 +242,11 @@ val integrationTest by tasks.registering(Test::class) {
     // just warns and excludes the tag. Locally, an unreachable Ollama fails the build outright —
     // integrationTest must not silently skip its proof-of-connection coverage on a dev machine.
     doFirst {
-        val ollamaAvailable = isOllamaReachable()
+        val ollamaAvailable = !withoutOllama.get() && isOllamaReachable()
         if (!ollamaAvailable) {
-            if (isCi) {
+            if (withoutOllama.get()) {
+                logger.warn("-PwithoutOllama=true - excluding ollama-test-tagged tests")
+            } else if (isCi) {
                 logger.warn(
                     "Ollama not reachable at localhost:11434 - excluding ollama-test-tagged tests (expected in CI)",
                 )
