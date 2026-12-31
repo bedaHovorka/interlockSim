@@ -296,6 +296,15 @@ if (isLinuxHost) {
     }
 }
 
+// A timeout must fail its test by name also when the test does not react to an interrupt (a busy simulation, a
+// monitor wait): only a timeout with a thread of its own can do that, the default one waits for the test to return
+// (Issue #1849). The stuck thread lives on until the test JVM ends. The test method moves to that thread,
+// @BeforeEach and @AfterEach do not. JUnit ignores an unknown property name without an error: this is the constant
+// Timeout.DEFAULT_TIMEOUT_THREAD_MODE_PROPERTY_NAME. An explicit threadMode still wins.
+tasks.withType<Test>().configureEach {
+    systemProperty("junit.jupiter.execution.timeout.thread.mode.default", "SEPARATE_THREAD")
+}
+
 // ===========================================
 // Integration Test Task
 // ===========================================
