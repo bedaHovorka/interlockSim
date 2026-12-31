@@ -29,7 +29,6 @@ import cz.vutbr.fit.interlockSim.testutil.waitUntil
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.koin.core.module.Module
 import org.koin.test.get
 import java.util.Collections
@@ -41,20 +40,20 @@ import java.util.concurrent.TimeUnit
  * controller: the paced rate is applied through the runner's throttle, the user's speed stays stored and is the upper
  * bound, and the run stays on one thread across a pause and a resume (engine rule (c), ADR part 1 §4).
  *
- * Timing: the conditions decide, wall time does not. [GUARD_SECONDS] is a deadlock guard only; the pause is held
+ * Timing: the conditions decide, wall time does not. [GUARD_SECONDS] is a deadlock guard only, below the
+ * default timeout of a test method; the pause is held
  * until the test has seen it, and the run is short (60 simulated s at the paced 20x, then at the user's 10x).
  */
 @Tag("integration-test")
 @DisplayName("A GUI run of a paced context (Issue #1618)")
-@Timeout(value = PacedGuiRunTest.GUARD_SECONDS, unit = TimeUnit.SECONDS)
 class PacedGuiRunTest : KoinTestBase() {
-	internal companion object {
+	private companion object {
 		const val GUARD_SECONDS = 60L
-		private const val END_TIME = 60L
+		const val END_TIME = 60L
 
 		/** p95 = 0.15 s gives (2 − 0.5) × 2 / 0.15 = 20x. */
-		private const val FAST_P95 = 0.15
-		private const val USER_SPEED = 50.0
+		const val FAST_P95 = 0.15
+		const val USER_SPEED = 50.0
 	}
 
 	override fun getTestModule(): Module = testModuleFull

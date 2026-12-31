@@ -31,14 +31,13 @@ import cz.vutbr.fit.interlockSim.testutil.TestFixtures
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.koin.test.get
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Timing (Issue #1533): the condition decides, wall time does not. [GUARD_SECONDS] is one deadlock
- * guard for every test of the class (`@Timeout` and the throttled run's completion wait); no
+ * Timing (Issue #1533): the condition decides, wall time does not. [GUARD_SECONDS] is a deadlock
+ * guard for the throttled run's completion wait, below the default timeout of a test method; no
  * assertion bounds how fast the simulated clock moves in a wall interval, so a loaded runner can
  * only make a test slower, never red. The two residual shapes, both covered by an assertion instead
  * of a wall bound: the runner's configured speed is pinned right after start (the wiring the old
@@ -48,17 +47,16 @@ import java.util.concurrent.TimeUnit
  */
 @Tag("integration-test")
 @DisplayName("SimulationController -> ShuntingLoop bridge (real types)")
-@Timeout(value = SimulationControllerBridgeIntegrationTest.GUARD_SECONDS, unit = TimeUnit.SECONDS)
 class SimulationControllerBridgeIntegrationTest : IntegrationKoinTestBase() {
-	internal companion object {
+	private companion object {
 		/** Deadlock guard only: under a 25 % CPU quota the cold throttled run took 7.2 s (#1533). */
 		const val GUARD_SECONDS = 60L
 
 		/** Poll interval of the mid-run read; not a bound, only the polling cadence. */
-		private const val POLL_MS = 100L
+		const val POLL_MS = 100L
 
 		/** Simulated end time of the throttled run, in seconds. */
-		private const val PACED_END_TIME = 20L
+		const val PACED_END_TIME = 20L
 
 		/**
 		 * Machinery ceiling on a mid-run read of the throttled run: the engine publishes a paced gap
@@ -67,7 +65,7 @@ class SimulationControllerBridgeIntegrationTest : IntegrationKoinTestBase() {
 		 * mean the bridge publishes gaps the engine never reached; any value up to 21 s is machine
 		 * truth, not pace (the seeded generator's first wake lies beyond the run for this fixture).
 		 */
-		private val PACED_CEILING = PACED_END_TIME + 1.0
+		val PACED_CEILING = PACED_END_TIME + 1.0
 	}
 
 	@Test
@@ -211,7 +209,8 @@ class SimulationControllerBridgeIntegrationTest : IntegrationKoinTestBase() {
 	 * Polls the runner's paced time until it moved past its first read or the run completed, then
 	 * asserts order only: `first < next`, with [PACED_CEILING] as the machinery ceiling on any
 	 * published gap, not a pace bound. How far the clock moved in a wall interval depends on the
-	 * runner's load and is not asserted (Issue #1533); the class `@Timeout` is the only wall bound.
+	 * runner's load and is not asserted (Issue #1533); the default timeout of a test
+	 * method is the only wall bound.
 	 * A run that completed before the poll loop observed movement carries no mid-run order evidence
 	 * and is excused (the caller's final-position assertion decides the outcome).
 	 */

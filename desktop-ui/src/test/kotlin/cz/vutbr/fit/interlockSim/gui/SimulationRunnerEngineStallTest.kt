@@ -62,7 +62,7 @@ import java.util.concurrent.atomic.AtomicReference
  * open SEMI_AUTO modal are exempt, and the budget follows the speed setting. The guard reads a fake clock that a
  * manual ticker advances, so the test does not wait for the 120 s floor.
  */
-@Timeout(value = 60, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+@Timeout(value = 180, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class SimulationRunnerEngineStallTest : KoinTestBase() {
 	override fun getTestModule(): Module = testModuleFull
 

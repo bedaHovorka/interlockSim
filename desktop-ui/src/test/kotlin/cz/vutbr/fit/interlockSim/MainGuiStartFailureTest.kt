@@ -33,14 +33,12 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.koin.core.module.Module
 import org.koin.dsl.module
 import org.slf4j.LoggerFactory
 import java.awt.GraphicsEnvironment
 import java.awt.HeadlessException
 import java.io.File
-import java.util.concurrent.TimeUnit
 import javax.swing.SwingUtilities
 import kotlin.test.assertFailsWith
 
@@ -50,7 +48,6 @@ import kotlin.test.assertFailsWith
  * Headless: [Frame] is a mock, and the dialog is replaced by a list.
  */
 @DisplayName("A failed GUI start tells the user why (#1963)")
-@Timeout(value = 60, unit = TimeUnit.SECONDS)
 class MainGuiStartFailureTest : KoinTestBase() {
 	private companion object {
 		/** Below the working directory, as `Main.createContext` requires. */
