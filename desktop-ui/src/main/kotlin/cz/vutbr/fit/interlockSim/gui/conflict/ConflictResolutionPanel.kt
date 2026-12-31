@@ -107,7 +107,7 @@ class ConflictResolutionPanel : JPanel() {
 		val scrollPane = JScrollPane(resolutionList)
 		add(scrollPane, BorderLayout.CENTER)
 
-		// Footer: Apply button, disabled until Goal 9B SP9 (Issue #1454)
+		// Footer: Apply button, disabled until Goal 9C (Issue #1443)
 		applyButton.isEnabled = false
 		applyButton.toolTipText = APPLY_DISABLED_TOOLTIP
 		val footerPanel = JPanel(FlowLayout(FlowLayout.LEFT, 4, 2))
@@ -218,6 +218,6 @@ class ConflictResolutionPanel : JPanel() {
 
 		/** Tooltip of the disabled **Apply** button (Issue #1454). */
 		const val APPLY_DISABLED_TOOLTIP: String =
-			"Suggestions are advisory; carrying them out arrives with Goal 9B SP9"
+			"Suggestions are advisory; this version cannot carry them out"
 	}
 }
