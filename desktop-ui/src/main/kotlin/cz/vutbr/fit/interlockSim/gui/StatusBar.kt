@@ -121,9 +121,15 @@ class StatusBar :
 		}
 	}
 
+	/** The running [showTemporaryMessage]: its timer, its text and the text to bring back. */
+	private var temporaryTimer: javax.swing.Timer? = null
+	private var temporaryText: String? = null
+	private var textBeforeMessage: String = ""
+
 	/**
 	 * Shows a temporary message in the status bar.
-	 * The message will be displayed for the specified duration, then cleared.
+	 * The message will be displayed for the specified duration, then the text before it comes back, unless another
+	 * text took its place. A second message replaces the first one and its timer.
 	 *
 	 * @param message The message to display
 	 * @param durationMs Duration in milliseconds (default: 3000ms = 3 seconds)
@@ -132,16 +138,27 @@ class StatusBar :
 		message: String,
 		durationMs: Long = 3000
 	) {
-		val originalText = text
+		val replacesMessage = temporaryTimer?.isRunning == true && text == temporaryText
+		temporaryTimer?.stop()
+		if (!replacesMessage) textBeforeMessage = text
+		temporaryText = message
 		text = message
 
 		// Use Swing Timer to restore original text after duration
 		val timer =
 			javax.swing.Timer(durationMs.toInt()) {
-				text = originalText
+				if (text == message) text = textBeforeMessage
 			}
 		timer.isRepeats = false
 		timer.start()
+		temporaryTimer = timer
+	}
+
+	/** Ends a running [showTemporaryMessage] now and brings the text before it back. */
+	fun clearTemporaryMessage() {
+		if (temporaryTimer?.isRunning != true) return
+		temporaryTimer?.stop()
+		if (text == temporaryText) text = textBeforeMessage
 	}
 
 	/**

@@ -66,6 +66,10 @@ internal class BottomPane(
 	 */
 	private var lastOpenDividerLocation: Int? = null
 
+	/** The mode of the last [applyTabMode], and the number of entries in the Warnings tab. */
+	private var simulationMode = false
+	private var warningCount = 0
+
 	/**
 	 * Canvas above, [bottomTabs] below, with a bar the user can drag. `resizeWeight = 1.0`: when the
 	 * window grows or shrinks, only the canvas changes height.
@@ -95,6 +99,8 @@ internal class BottomPane(
 		// Warning panel (Issue #616, Goal 3 SP6) – the Warnings tab title shows the count.
 		warningPanel.onCountChanged = { count ->
 			bottomTabs.setTitleAt(TAB_WARNINGS, warningsTabTitle(count))
+			warningCount = count
+			enableWarningsTab()
 		}
 
 		// Track the divider so a collapsed (one-touch) tab area can be expanded back to the
@@ -127,14 +133,22 @@ internal class BottomPane(
 
 	/**
 	 * Enables the bottom tabs that have content in the current mode and selects the main one
-	 * (Issue #1421). Editing mode: Path Preview only. Simulation mode: Warnings and Timeline, with
+	 * (Issue #1421). Editing mode: Path Preview, and Warnings while it has entries (Issue #1956). Simulation mode: Warnings and Timeline, with
 	 * Timeline selected (a CRITICAL warning switches to Warnings).
 	 */
 	fun applyTabMode(simulation: Boolean) {
 		bottomTabs.setEnabledAt(TAB_PATH_PREVIEW, !simulation)
-		bottomTabs.setEnabledAt(TAB_WARNINGS, simulation)
+		simulationMode = simulation
+		enableWarningsTab()
 		bottomTabs.setEnabledAt(TAB_TIMELINE, simulation)
 		bottomTabs.selectedIndex = if (simulation) TAB_TIMELINE else TAB_PATH_PREVIEW
+	}
+
+	/** In editing mode the Warnings tab is on only while it has entries: the warnings about the layout (Issue #1956). */
+	private fun enableWarningsTab() {
+		val enabled = simulationMode || warningCount > 0
+		if (!enabled && bottomTabs.selectedIndex == TAB_WARNINGS) bottomTabs.selectedIndex = TAB_PATH_PREVIEW
+		bottomTabs.setEnabledAt(TAB_WARNINGS, enabled)
 	}
 
 	/**

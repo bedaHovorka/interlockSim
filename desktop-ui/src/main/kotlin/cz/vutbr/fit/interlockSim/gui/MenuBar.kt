@@ -243,7 +243,15 @@ class MenuBar : JMenuBar() {
 			frame.modificationTracker.markClean()
 
 			// Show non-intrusive success message in status bar
-			frame.statusBar.showTemporaryMessage("✓ Saved: ${file.name}", 5000)
+			val warnings = frame.showEntrySignalWarnings(editingContext)
+			if (warnings.isEmpty()) {
+				frame.statusBar.showTemporaryMessage("✓ Saved: ${file.name}", 5000)
+			} else {
+				frame.statusBar.showTemporaryMessage(
+					"✓ Saved: ${file.name}. ${layoutNoticeSummary(warnings)}",
+					LAYOUT_NOTICE_MILLIS
+				)
+			}
 		} else {
 			// IO error — InOut validation already passed above
 			JOptionPane.showMessageDialog(

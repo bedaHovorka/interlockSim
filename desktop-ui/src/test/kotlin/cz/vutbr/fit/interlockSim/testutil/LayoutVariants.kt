@@ -40,6 +40,15 @@ internal object LayoutVariants {
 			.replacing(K1, K1.replace("100.0", k1.toString()))
 			.replacing(K2, K2.replace("100.0", k2.toString()))
 
+	/** `vyhybna.xml` with a second track from the inner end of the entry signal zA, to a signal beside the station. */
+	fun withTwoTracksAtOneEnd(): String =
+		vyhybna().withElements(
+			"""
+			<RailSemaphore X="25" Y="20" SpatialType="HORIZONTAL" orientation="false" name="side"/>
+			${block(14, 8, 25, 20, "F", "A")}
+			"""
+		)
+
 	/** `vyhybna.xml` with a third station track that no route reaches. */
 	fun withDeadEndTrack(): String =
 		vyhybna().withElements(

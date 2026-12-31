@@ -16,10 +16,13 @@ import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isGreaterThan
+import assertk.assertions.isNotEmpty
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.Main
+import cz.vutbr.fit.interlockSim.context.EditingContextFactory
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.testutil.LayoutVariants
+import cz.vutbr.fit.interlockSim.testutil.findAllComponents
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
@@ -29,6 +32,7 @@ import org.koin.test.get
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
+import javax.swing.JLabel
 
 /** What the main window shows about a layout from a file at the start of its run (Issue #1955). */
 @DisplayName("Frame shows the findings of a layout from a file (#1955)")
@@ -38,11 +42,15 @@ class FrameLayoutFindingsTest : AbstractFrameTestBase() {
 		val LAYOUT_DIR = File("build/tmp/frameLayoutFindingsTest")
 		const val WAIT_SECONDS = 20L
 		const val POLL_MILLIS = 10L
+		const val NO_ENTRY_SIGNAL = "Line end A has no entry signal before switch vA. Signal zA faces the other way."
 	}
 
 	private lateinit var frame: Frame
 	private val dialogs = CopyOnWriteArrayList<List<String>>()
 	private val opened = CopyOnWriteArrayList<SimulationContext>()
+
+	/** Every text that the status bar showed. A running train replaces the notice soon, so the last text proves nothing. */
+	private val statusTexts = CopyOnWriteArrayList<String>()
 
 	@BeforeEach
 	override fun setUp() {
@@ -50,6 +58,9 @@ class FrameLayoutFindingsTest : AbstractFrameTestBase() {
 		runOnEDT {
 			frame = Frame()
 			frame.showNoDispatcher = { dialogs += it }
+			findAllComponents(frame.statusBar, JLabel::class.java).forEach { label ->
+				label.addPropertyChangeListener("text") { change -> statusTexts += "${change.newValue}" }
+			}
 			frames.add(frame)
 		}
 	}
@@ -92,6 +103,14 @@ class FrameLayoutFindingsTest : AbstractFrameTestBase() {
 		return tab
 	}
 
+	private fun warningTexts(): List<String> {
+		var texts = emptyList<String>()
+		runOnEDT {
+			texts = (0 until frame.warningPanel.listModel.size()).map { "${frame.warningPanel.listModel.getElementAt(it)}" }
+		}
+		return texts
+	}
+
 	private fun shownWarnings(): Int {
 		var count = 0
 		runOnEDT { count = frame.warningPanel.warningCount }
@@ -105,11 +124,14 @@ class FrameLayoutFindingsTest : AbstractFrameTestBase() {
 
 		assertThat(dialogs.size, name = "dialogs").isEqualTo(1)
 		assertThat(dialogs.first().first(), name = "first reason").contains("zA")
+		assertThat(warningTexts().single(), name = "entry signal warning (#1956)").contains(NO_ENTRY_SIGNAL)
+		assertThat(statusTexts.filter { NO_ENTRY_SIGNAL in it }, name = "status bar notice at start").isNotEmpty()
 
 		frame.stopSimulationAndAwaitStopped()
 		runOnEDT { frame.startAgain() }
 		awaitRunning()
 		assertThat(dialogs.size, name = "dialogs after Start again").isEqualTo(2)
+		assertThat(warningTexts().single(), name = "entry signal warning after Start again").contains(NO_ENTRY_SIGNAL)
 	}
 
 	@Test
@@ -118,6 +140,8 @@ class FrameLayoutFindingsTest : AbstractFrameTestBase() {
 		awaitRunning()
 		val first = shownWarnings()
 		assertThat(first, name = "notices").isGreaterThan(0)
+		val notice = if (first > 1) "(${first - 1} more in the Warnings tab)" else "⚠"
+		assertThat(statusTexts.filter { notice in it }, name = "status bar notice").isNotEmpty()
 		assertThat(selectedTab(), name = "selected tab").isEqualTo(BottomPane.TAB_WARNINGS)
 
 		frame.stopSimulationAndAwaitStopped()
@@ -150,6 +174,30 @@ class FrameLayoutFindingsTest : AbstractFrameTestBase() {
 
 		assertThat(dialogs.size, name = "dialogs").isEqualTo(1)
 		assertThat(isRunning(), name = "running").isFalse()
+	}
+
+	@Test
+	fun `a layout with two tracks at one end reaches its start, with the reason why it has no dispatcher`() {
+		// The run itself then fails at 0 s, because the engine reads the same end; the checks must not fail before it.
+		startFromMenu(LayoutVariants.withTwoTracksAtOneEnd())
+
+		assertThat(dialogs.single().single(), name = "reason").contains("the layout could not be checked")
+	}
+
+	@Test
+	fun `a late warning of a replaced run does not reach the editor`() {
+		startFromMenu(LayoutVariants.vyhybna())
+		awaitRunning()
+		val run = checkNotNull(frame.shownSimulationContext)
+		val editing = get<EditingContextFactory>().createEmptyContext()
+		val warn = frame.collisionWarningListenerOf(run)
+		warn(layoutNotice("while it is shown"))
+		assertThat(shownWarnings(), name = "entries while the run is shown").isEqualTo(1)
+
+		runOnEDT { frame.setContext(editing) }
+		warn(layoutNotice("late"))
+
+		assertThat(shownWarnings(), name = "entries in the editor").isEqualTo(0)
 	}
 
 	@Test

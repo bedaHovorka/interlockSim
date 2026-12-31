@@ -328,14 +328,78 @@ class GridOperationsTest : CommonKoinTestBase() {
 		assertThat(context.getGraph().size()).isEqualTo(1)
 		val received = mutableListOf<String>()
 		context.addPropertyChangeListener { event -> received.add(event.propertyName) }
+		val messages = mutableListOf<Any?>()
+		context.addPropertyChangeListener { event -> messages.add(event.newValue) }
 
 		// Act - Join adjacent cells
 		val trackBlock = SimpleTrackBlock(inA, outB, 100.0, 80.0)
 		context.joinCells(Point(5, 5), Point(6, 5), trackBlock)
 
-		// Assert - there is no room for a track cell, and the edge stays
+		// Assert - they are connected already, and the edge stays
+		assertThat(messages).containsExactly(
+			"Cannot connect (5,5) and (6,5): they are already connected."
+		)
 		assertThat(received).containsExactly(ContextChangeListener.JOIN_FAILED)
 		assertThat(context.getGraph().size()).isEqualTo(1)
+	}
+
+	@Test
+	fun joinCells_elementWithItself_isRefusedAndDoesNotThrow() {
+		val context = editingContextFactory.createEmptyContext()
+		context.putCell(Point(5, 5), inA)
+		val received = mutableListOf<String>()
+		context.addPropertyChangeListener { event -> received.add(event.propertyName) }
+
+		context.joinCells(Point(5, 5), Point(5, 5), SimpleTrackBlock(inA, outB, 100.0, 80.0))
+
+		assertThat(received).containsExactly(ContextChangeListener.JOIN_FAILED)
+		assertThat(context.getGraph().size()).isEqualTo(0)
+	}
+
+	@Test
+	fun joinCells_neighboursThatDoNotFit_areTooCloseForATrack() {
+		val context = editingContextFactory.createEmptyContext()
+		context.putCell(Point(5, 5), inA)
+		context.putCell(Point(5, 6), outB)
+		val messages = mutableListOf<Any?>()
+		context.addPropertyChangeListener { event -> messages.add(event.newValue) }
+
+		context.joinCells(Point(5, 5), Point(5, 6), SimpleTrackBlock(inA, outB, 100.0, 80.0))
+
+		assertThat(messages).containsExactly(
+			"Cannot connect (5,5) and (5,6): the elements are next to each other. For a track, leave at least one free " +
+				"cell between them."
+		)
+		assertThat(context.getGraph().size()).isEqualTo(0)
+	}
+
+	@Test
+	fun joinCells_secondTrackBetweenTheSameSwitches_isRefusedAndLeavesTheGridAlone() {
+		// Arrange - two switches that face each other, with one of their two tracks drawn
+		val context = editingContextFactory.createEmptyContext()
+		val left = RailSwitch(SpatialType.HORIZONTAL, RailSwitch.Type.SIMPLE_RIGHT_FALSE)
+		val right = RailSwitch(SpatialType.HORIZONTAL, RailSwitch.Type.SIMPLE_LEFT_TRUE)
+		context.putCell(Point(5, 5), left)
+		context.putCell(Point(15, 5), right)
+		context.joinCells(Point(5, 5), Point(15, 5), SimpleTrackBlock(left, right, 100.0, 80.0))
+		assertThat(context.getGraph().size()).isEqualTo(1)
+
+		fun cells() =
+			context
+				.getRailWayNetGrid()
+				.iterator()
+				.asSequence()
+				.count()
+		val before = cells()
+		val messages = mutableListOf<Any?>()
+		context.addPropertyChangeListener { event -> messages.add(event.newValue) }
+
+		context.joinCells(Point(5, 5), Point(15, 5), SimpleTrackBlock(left, right, 100.0, 80.0))
+
+		assertThat(messages).containsExactly(
+			"Cannot connect (5,5) and (15,5): they are already connected."
+		)
+		assertThat(cells()).isEqualTo(before)
 	}
 
 	@Test
@@ -381,13 +445,53 @@ class GridOperationsTest : CommonKoinTestBase() {
 
 		val received = mutableListOf<String>()
 		context.addPropertyChangeListener { event -> received.add(event.propertyName) }
+		val messages = mutableListOf<Any?>()
+		context.addPropertyChangeListener { event -> messages.add(event.newValue) }
 
 		// Act
 		context.joinCells(Point(1, 5), Point(10, 5), SimpleTrackBlock(first, second, 100.0, 80.0))
 
 		// Assert - the join is refused and no edge is added
+		assertThat(messages).containsExactly(
+			"Cannot connect (1,5) and (10,5): no free ends fit together. All ends are in use or blocked by another " +
+				"element, or they point in the same direction."
+		)
 		assertThat(received).containsExactly(ContextChangeListener.JOIN_FAILED)
 		assertThat(context.getGraph().size()).isEqualTo(0)
+	}
+
+	@Test
+	fun joinCells_noFreeWay_failsWithThatReason() {
+		// Arrange - a signal stands in the way between the two line ends, beside the only cells of the line
+		val context = editingContextFactory.createEmptyContext()
+		val first = InOut("First", false, SpatialType.HORIZONTAL)
+		val second = InOut("Second", true, SpatialType.HORIZONTAL)
+		context.putCell(Point(1, 5), first)
+		context.putCell(Point(10, 5), second)
+		context.putCell(Point(5, 5), RailSemaphore(true, SpatialType.HORIZONTAL))
+		val messages = mutableListOf<Any?>()
+		context.addPropertyChangeListener { event -> messages.add(event.newValue) }
+
+		context.joinCells(Point(1, 5), Point(10, 5), SimpleTrackBlock(first, second, 100.0, 80.0))
+
+		assertThat(messages).containsExactly(
+			"Cannot connect (1,5) and (10,5): there is no free way for a track. Another element is in the way, or the track " +
+				"would bend too sharply."
+		)
+		assertThat(context.getGraph().size()).isEqualTo(0)
+	}
+
+	@Test
+	fun joinCells_success_keepsItsText() {
+		val context = editingContextFactory.createEmptyContext()
+		context.putCell(Point(1, 1), inA)
+		context.putCell(Point(10, 10), outB)
+		val messages = mutableListOf<Any?>()
+		context.addPropertyChangeListener { event -> messages.add(event.newValue) }
+
+		context.joinCells(Point(1, 1), Point(10, 10), SimpleTrackBlock(inA, outB, 1000.0, 80.0))
+
+		assertThat(messages).containsExactly("Join created between (1,1) and (10,10)")
 	}
 
 	// --- removeLine Operations ---

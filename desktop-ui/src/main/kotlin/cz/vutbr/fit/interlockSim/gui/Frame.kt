@@ -199,7 +199,11 @@ class Frame internal constructor(
 			dialogOwner = this,
 			// Issue #1622: the run-health lines and the run notices; a notice is WARNING only (no pause, no sound).
 			runEndDisplay =
-				RunEndDisplay(metricsDashboardPanel, { warningPresenter.show(it, autoPause = false, sound = false) })
+				RunEndDisplay(
+					metricsDashboardPanel,
+					// Issue #1956: a run that ends after its layout was replaced by an edited one shows nothing there.
+					{ if (currentSimulationContext != null) warningPresenter.show(it, autoPause = false, sound = false) }
+				)
 		)
 
 	// ── Collision Response settings (Goal 3 SP6) ──────────────────────────────
@@ -572,7 +576,7 @@ class Frame internal constructor(
 	/**
 	 * Switch UI layout to editing mode (Issue #205).
 	 *
-	 * - Enables only the Path Preview tab and selects it (Issue #1421)
+	 * - Enables the Path Preview tab and selects it (Issue #1421); the Warnings tab only while it has entries (#1956)
 	 * - Hides ControlPanel; disables the side dock's speed controls
 	 * - Enables editing ToolBar
 	 * - Uninstalls global keyboard shortcuts (Phase 3.1, Issue #193)
@@ -587,7 +591,7 @@ class Frame internal constructor(
 		// Stop the KPI dashboard's polling and clear it (Issue #675, Goal 6 SP3); it stays in the side dock
 		metricsDashboardPanel.detach()
 
-		// Only the Path Preview tab has content in editing mode (Issue #1421)
+		// The Timeline tab has no content in editing mode (Issue #1421)
 		bottomPane.applyTabMode(simulation = false)
 
 		// Hide ConflictResolutionPanel in editing mode (Goal 9 SP5)
@@ -640,6 +644,7 @@ class Frame internal constructor(
 		when (context) {
 			is SimulationContext -> {
 				currentSimulationContext = context
+				clearLayoutWarnings() // those of the layout or run shown before
 
 				// Lazy-create event timeline panel (reused across simulations)
 				if (eventTimelinePanel == null) {
@@ -670,6 +675,7 @@ class Frame internal constructor(
 				context.addPropertyChangeListener(modificationTracker)
 				// Bind PathPreviewPanel to new editing context (Issue #596)
 				pathPreviewPanel.setEditingContext(context)
+				showEntrySignalWarnings(context)
 			}
 
 			else -> {
@@ -876,7 +882,40 @@ class Frame internal constructor(
 		if (notices.isEmpty()) return
 		notices.forEach { warningPanel.addWarning(layoutNotice(it)) }
 		bottomPane.revealWarningsTab()
+		statusBar.showTemporaryMessage(layoutNoticeSummary(notices), LAYOUT_NOTICE_MILLIS)
 	}
+
+	/**
+	 * Shows the line ends of the edited [context] without an entry signal (Issue #1956), in place of the earlier entries of
+	 * the Warnings tab: on open and on save. Blocks nothing. EDT only.
+	 *
+	 * @return the shown texts
+	 */
+	internal fun showEntrySignalWarnings(context: EditingContext): List<String> {
+		clearLayoutWarnings()
+		val texts = entrySignalNotices(context)
+		if (texts.isNotEmpty()) showLayoutNotices(texts)
+		return texts
+	}
+
+	/** Takes away the entries of the Warnings tab and a layout warning in the status bar. EDT only. */
+	private fun clearLayoutWarnings() {
+		warningPanel.clearWarnings()
+		statusBar.setWarningIndicator(false)
+		statusBar.clearTemporaryMessage()
+	}
+
+	/** Shows a warning of the run of [context], called on its simulation thread, while [context] is the shown one. */
+	internal fun collisionWarningListenerOf(context: SimulationContext): (CollisionWarning) -> Unit =
+		{ warning ->
+			// Capture settings atomically from the volatile fields before dispatch.
+			val autoPause = autoPauseOnCriticalWarning
+			val sound = soundOnCriticalWarning
+			SwingUtilities.invokeLater {
+				// Issue #1956: a stopped run can still warn after another context replaced its own.
+				if (currentSimulationContext === context) showCollisionWarning(warning, autoPause, sound)
+			}
+		}
 
 	/** The rest of [startSimulation] for [context], once its LLM run preflight passed (Issue #1626). EDT only. */
 	private fun launchRun(
@@ -894,12 +933,7 @@ class Frame internal constructor(
 		// Register collision warning listener BEFORE context.run() is called (Issue #616).
 		// The listener is delivered on the simulation thread; all UI updates are dispatched
 		// back to the EDT.
-		context.getCollisionServices().onCollisionWarning { warning ->
-			// Capture settings atomically from the volatile fields before dispatch.
-			val autoPause = autoPauseOnCriticalWarning
-			val sound = soundOnCriticalWarning
-			SwingUtilities.invokeLater { showCollisionWarning(warning, autoPause, sound) }
-		}
+		context.getCollisionServices().onCollisionWarning(collisionWarningListenerOf(context))
 
 		// Apply the current auto-halt setting to the newly created service (Goal 3 SP6).
 		applyAutoHaltSetting(autoHaltTrainOnViolation)

@@ -50,10 +50,14 @@ $G stop  $D
    20 s. The simulation runs on while you read: pause it before you study a picture. Your own slowness is no finding.
    The dispatcher also works during "Step Event" and "Step Time". It decides at a control step (every 2 s of simulated
    time), so a single "Step Event" can pass without a decision. An "AI" example can run slower than the chosen speed.
-   A layout from a file has a dispatcher and no end time: end the run with "Stop". If the layout does not fit the
-   dispatcher, a dialog names the reasons: take a picture, then close it. That run has no dispatcher and can end at
-   about 199 s with FATAL "no route extension" in `app.log`. If an error ends a run, the dock shows only
-   "End: TERMINATED_EARLY" (#1957).
+   A layout from a file has a dispatcher and no end time: end the run with "Stop". At the start, notices about crossing
+   tracks or a missing entry signal can open the tab "Warnings" and note the first one in the status bar for 10 s (a run can overwrite it early): this is no finding. If the layout does not fit the
+   dispatcher, a dialog names the reasons: take a picture, then close it with OK or `Return`. That run has no dispatcher
+   and can end at about 199 s with FATAL "no route extension" in `app.log`. On a long layout a run with a dispatcher can
+   also end this way, after a normal wait of 180 s (#1976). After your "Stop" the dock shows "End: TERMINATED_EARLY" or,
+   if the run left no record, "End: stopped manually": no finding. An error also shows "End: TERMINATED_EARLY". Only a
+   failed run adds a line "Failed: ...". It names at most the kind of failure; the details stand only in `app.log`
+   (#1957).
 5. If a command fails, read its message. "has ended" or "app ended" is a finding if you did not end the program:
    read `app.log` in the session folder. This is the only log that an acceptance test reads. "not found", "cannot
    write" or "wrong arguments" is a mistake in the call and no finding.
@@ -87,7 +91,12 @@ Screen 1600x1000, window at its default place (jar of 2026-12-30). If a picture 
 - Editor, place: click the icon, then an empty cell. The centre of cell (column, row) is about (130 + 16 x column,
   159 + 16 x row) while the canvas is not scrolled. In a run the canvas is about 38 px lower.
 - Editor, connect: click one element, then the other. `drag` does not connect. The ends must face each other. It
-  works also while an icon of the toolbar is still selected.
+  works also while an icon of the toolbar is still selected. A refused connection says why: they are already
+  connected, the elements are next to each other, no free ends fit together, or no free way for a track.
+- On open, on save, and at the start of a run, the program can warn about a line end with no entry signal: rows in the
+  tab "Warnings" and a note in the status bar for 10 s. It never blocks: the file saves unchanged (the note comes
+  beside "✓ Saved: ...") and the run still starts. This is no finding. The note goes away after 10 s; the rows stay
+  until the next open, save or start.
 - Editor, delete: `click $D <x> <y> 2`. It also removes the tracks beside the element, without a question. Right click:
   Rename and Delete. The red box on the last element does not mean "selected".
 - File dialog: click the field "File Name" (840,251), `type` an absolute path, then `key $D Return`.

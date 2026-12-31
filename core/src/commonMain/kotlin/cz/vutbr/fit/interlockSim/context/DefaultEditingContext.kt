@@ -209,6 +209,32 @@ open class DefaultEditingContext(
 		fun getS2(): Segment = s2
 	}
 
+	/** Why two elements cannot be connected (Issue #1962), as the user reads it. */
+	private enum class JoinRefusal(
+		val text: String
+	) {
+		ALREADY_CONNECTED("they are already connected."),
+		TOO_CLOSE("the elements are next to each other. For a track, leave at least one free cell between them."),
+		NO_FREE_ENDS(
+			"no free ends fit together. All ends are in use or blocked by another element, or they point in the same " +
+				"direction."
+		),
+		NO_FREE_WAY(
+			"there is no free way for a track. Another element is in the way, or the track would bend too sharply."
+		)
+	}
+
+	/** The result of [findTrackLineParts]: the drawn track cells, or the reason why there are none. */
+	private sealed interface LineSearch {
+		class Found(
+			val parts: Map<Point, TrackBlockPart>
+		) : LineSearch
+
+		class Refused(
+			val reason: JoinRefusal
+		) : LineSearch
+	}
+
 	/**
 	 * Find track line parts between two nodes, applying Bresenham algorithm
 	 * to locate intermediate cells
@@ -217,12 +243,26 @@ open class DefaultEditingContext(
 		key1: Point,
 		key2: Point,
 		trackBlock: TrackBlock
-	): Map<Point, TrackBlockPart>? {
+	): LineSearch {
+		if (key1 != key2 && getGraph().contains(key1, key2)) return LineSearch.Refused(JoinRefusal.ALREADY_CONNECTED)
+		if (key1.distance(key2) <= sqrt(2.0)) return LineSearch.Refused(JoinRefusal.TOO_CLOSE)
+
+		val distanceMap = freeEndPairs(key1, key2)
+		for (t in distanceMap.valuesMulti()) {
+			val tryJoin = tryJoin(t, key1, key2, trackBlock)
+			if (tryJoin != null) return LineSearch.Found(tryJoin)
+		}
+		return LineSearch.Refused(if (distanceMap.isEmpty()) JoinRefusal.NO_FREE_ENDS else JoinRefusal.NO_FREE_WAY)
+	}
+
+	/** The pairs of free ends of the two nodes that a line can join, by their distance. */
+	private fun freeEndPairs(
+		key1: Point,
+		key2: Point
+	): MutableMap<Double, MutableSet<Tranporter>> {
 		// Using mutableMapOf with extension functions
 		// Replaces TreeMultiMap with standard library + extensions
 		val distanceMap = mutableMapOf<Double, MutableSet<Tranporter>>()
-
-		if (key1.distance(key2) <= sqrt(2.0)) return null
 
 		val nodecell1: NodeCell = CellUtilities.assertNodeCell(getGrid()[key1]!!)
 		val nodecell2: NodeCell = CellUtilities.assertNodeCell(getGrid()[key2]!!)
@@ -238,12 +278,7 @@ open class DefaultEditingContext(
 				distanceMap.putMulti(distance, Tranporter(p1, p2, s1, s2))
 			}
 		}
-
-		for (t in distanceMap.valuesMulti()) {
-			val tryJoin = tryJoin(t, key1, key2, trackBlock)
-			if (tryJoin != null) return tryJoin
-		}
-		return null
+		return distanceMap
 	}
 
 	/**
@@ -613,19 +648,19 @@ open class DefaultEditingContext(
 	) {
 		checkNotFrozen("join cells")
 		// pokusit se nakreslit primku
-		val lineParts = findTrackLineParts(key1, key2, trackBlock)
+		val lineParts =
+			when (val search = findTrackLineParts(key1, key2, trackBlock)) {
+				is LineSearch.Found -> {
+					search.parts
+				}
 
-		if (lineParts.isNullOrEmpty()) {
-			logger.debug {
-				"Join failed between (${key1.x},${key1.y}) and (${key2.x},${key2.y})"
+				is LineSearch.Refused -> {
+					val message = "Cannot connect (${key1.x},${key1.y}) and (${key2.x},${key2.y}): ${search.reason.text}"
+					logger.debug { message }
+					firePropertyChange(ContextChangeListener.JOIN_FAILED, null, message)
+					return
+				}
 			}
-			firePropertyChange(
-				ContextChangeListener.JOIN_FAILED,
-				null,
-				"Join not success between (${key1.x},${key1.y}) and (${key2.x},${key2.y})"
-			)
-			return
-		}
 
 		val mapSize = lineParts.size
 		logger.debug {
