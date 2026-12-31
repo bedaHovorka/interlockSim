@@ -17,6 +17,7 @@ import assertk.assertions.hasSize
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotEqualTo
+import assertk.assertions.isNotNull
 import cz.vutbr.fit.interlockSim.command.ActionAuthor
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.dispatcher.AppliedOutcomeFeed
@@ -26,6 +27,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.agents.SinkHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.ToolGroupRegistry
 import cz.vutbr.fit.interlockSim.dispatcher.agents.tools.v2.V2ToolInputs
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
+import cz.vutbr.fit.interlockSim.dispatcher.planner.LastRefusalBoard
 import cz.vutbr.fit.interlockSim.dispatcher.routing.RoutingHandOff
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.DispatcherKoinTestBase
 import cz.vutbr.fit.interlockSim.dispatcher.testutil.loadShuntingLoopContext
@@ -169,6 +171,36 @@ class KoogAgentFactoryTest : DispatcherKoinTestBase() {
 
 				assertThat(agentService.capturedV2Inputs, name = "V2 inputs of a $variant agent").isEqualTo(expected)
 			}
+		}
+	}
+
+	/** Issue #1937: a rejected tool call never reaches the applier, so the factory itself notes it for the dock. */
+	@Test
+	fun `a tool rejection reaches the last refusal board`() {
+		loadShuntingLoopContext().use { context ->
+			val agentService = CapturingAgentService()
+			val board = LastRefusalBoard()
+			board.attach {
+				DispatchLoopSnapshot.EMPTY.copy(queuedTrains = listOf(QueuedTrainObservation("T1", "B", "A")))
+			}
+			val factory =
+				KoogAgentFactory(
+					toolRegistry = ToolGroupRegistry(),
+					ollamaConfig = OllamaExecutorConfig.forLocalTesting(),
+					agentService = agentService,
+					perceptionPort = fakePerceptionPort(activeTrainIds = emptyList()),
+					dispatchLoopSensorPort = fakeSensorPort(),
+					sinkHolder = SinkHolder(),
+					emissionPoster = DirectDecisionHandOff(),
+					lastRefusalBoard = board
+				)
+			runBlocking {
+				factory.createAgent(context)
+				val requestRoute = checkNotNull(agentService.capturedTools).single { it.name == "request_route" }
+				requestRoute.execute(mapOf("trainId" to "T1", "fromEndpointName" to "zA", "toEndpointName" to "nowhere"))
+			}
+
+			assertThat(checkNotNull(board.waitingTrains()).single().refusal, name = "refusal of T1").isNotNull()
 		}
 	}
 

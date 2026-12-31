@@ -59,6 +59,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunRecorder
 import cz.vutbr.fit.interlockSim.dispatcher.planner.KoogAgentPlanAdapter
+import cz.vutbr.fit.interlockSim.dispatcher.planner.LastRefusalBoard
 import cz.vutbr.fit.interlockSim.dispatcher.planner.LlmCircuitBreaker
 import cz.vutbr.fit.interlockSim.dispatcher.planner.MeasuringPlanAdapter
 import cz.vutbr.fit.interlockSim.dispatcher.planner.PlannerCapabilities
@@ -1146,7 +1147,12 @@ class ExampleRegistry {
 		// Fan out to both instead of choosing.
 		val runRecorder = context.scope.getOrNull<DispatcherRunRecorder>()
 		val actionOutcomeSink =
-			CompositeActionOutcomeSink.of(actionOutcomeAggregator, runRecorder?.let { ActionOutcomeSink(it::onActionOutcome) })
+			CompositeActionOutcomeSink.of(
+				actionOutcomeAggregator,
+				runRecorder?.let { ActionOutcomeSink(it::onActionOutcome) },
+				// Issue #1937: the last refusal per train, for the dispatcher dock.
+				context.scope.getOrNull<LastRefusalBoard>()?.also { it.attach(loop::latestDispatchLoopSnapshot) }
+			)
 		val replay = stream?.replay
 		val idleWatchdog = if (plannerOverride != null || replay != null) idleWorkWatchdogOf(context, stream) else null
 		// Issue #1481: the LLM arm (the arm with a tick source) leaves the old command queue. Its cycles go

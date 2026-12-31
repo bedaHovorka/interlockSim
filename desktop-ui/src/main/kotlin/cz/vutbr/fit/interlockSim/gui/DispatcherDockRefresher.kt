@@ -14,6 +14,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.DispatcherQueueGauge
 import cz.vutbr.fit.interlockSim.dispatcher.ModelProfileHolder
 import cz.vutbr.fit.interlockSim.dispatcher.agents.CycleHistory
 import cz.vutbr.fit.interlockSim.dispatcher.dispatcherRuntimeOrNull
+import cz.vutbr.fit.interlockSim.dispatcher.planner.LastRefusalBoard
 import cz.vutbr.fit.interlockSim.dispatcher.planner.LlmReachabilityBoard
 import cz.vutbr.fit.interlockSim.dispatcher.planner.SilentCycleBoard
 import org.koin.core.scope.Scope
@@ -21,9 +22,10 @@ import javax.swing.Timer
 
 /**
  * Refreshes the dispatcher-dock line of [panel] on a Swing timer (Issue #1624). At the start of a run ([start]) it
- * resolves, once, the run's two published holders: the queue gauge of the context's dispatcher runtime and the
- * silent-cycle board of its cycle history. Each tick then reads their published immutable values, never a queue,
- * never a queue lock and never live simulation state. [stop] refreshes a last time and stops the timer.
+ * resolves, once, the run's published holders: the queue gauge of the context's dispatcher runtime, the
+ * silent-cycle board and the reachability board of its cycle history, and the board of the last refusals (Issue
+ * #1937). Each tick then reads their published immutable values, never a queue, never a queue lock and never live
+ * simulation state. [stop] refreshes a last time and stops the timer.
  *
  * EDT only.
  *
@@ -51,29 +53,33 @@ internal class DispatcherDockRefresher(
 		bind(
 			context?.scope?.dispatcherRuntimeOrNull()?.queueGauge,
 			history?.silentCycleBoard,
-			history?.reachabilityBoard?.takeIf { context.scope.isLlmRun() }
+			history?.reachabilityBoard?.takeIf { context.scope.isLlmRun() },
+			context?.scope?.getOrNull<LastRefusalBoard>()
 		)
 	}
 
 	/**
-	 * Binds the line to a run's [gauge], [board] and [reachability] board (each `null`: no such values) and starts
-	 * refreshing it.
+	 * Binds the line to a run's [gauge], [board], [reachability] board and [refusals] (each `null`: no such values) and
+	 * starts refreshing it.
 	 */
 	internal fun bind(
 		gauge: DispatcherQueueGauge?,
 		board: SilentCycleBoard?,
-		reachability: LlmReachabilityBoard? = null
+		reachability: LlmReachabilityBoard? = null,
+		refusals: LastRefusalBoard? = null
 	) {
 		reachabilityBoard = reachability
 		listedOutages = 0
-		panel.dockSource = { DispatcherDockValues(gauge?.latest, board?.latest, reachability?.latest) }
+		panel.dockSource = {
+			DispatcherDockValues(gauge?.latest, board?.latest, reachability?.latest, refusals?.waitingTrains())
+		}
 		refresh()
 		timer.restart()
 	}
 
 	/**
 	 * Stops refreshing; the line keeps the run's last values. The source is frozen to the values read now (review
-	 * thread 3), so the panel no longer holds the run's gauge and board, and through them the run's loop and context.
+	 * thread 3), so the panel no longer holds the run's gauge and boards, and through them the run's loop and context.
 	 */
 	fun stop() {
 		timer.stop()

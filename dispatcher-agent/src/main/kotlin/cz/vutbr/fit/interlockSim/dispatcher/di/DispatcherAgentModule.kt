@@ -46,6 +46,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherPlanner
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunRecorder
+import cz.vutbr.fit.interlockSim.dispatcher.planner.LastRefusalBoard
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RuleBasedPlanAdapter
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunParameters
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunSnapshotStore
@@ -151,6 +152,7 @@ internal fun ruleBasedRunParameters(runConfig: DispatcherRunConfig): RunParamete
  * | [KoogAgentFactory] | per [DefaultSimulationContext] | [KoogAgentFactory] |
  * | [RunSnapshotStore] | per [DefaultSimulationContext] | [DefaultRunSnapshotStore] |
  * | [DispatcherRunRecorder] | per [DefaultSimulationContext] | [DefaultDispatcherRunRecorder] |
+ * | [LastRefusalBoard] | per [DefaultSimulationContext] | new instance |
  *
  * **Note:** Per-context `KoogDispatchAgent` binding does not exist because agent creation is a
  * `suspend` function and cannot be directly wired in a Koin module (which is not a suspend
@@ -449,9 +451,13 @@ val dispatcherAgentModule: Module =
 							null
 						},
 					// Issue #1620: the context's correlation-cycle clock stamps a coded tool rejection.
-					correlationCycles = get()
+					correlationCycles = get(),
+					lastRefusalBoard = get()
 				)
 			}
+
+			// Issue #1937: the last refusal per train, for the dispatcher dock only.
+			scoped<LastRefusalBoard> { LastRefusalBoard() }
 
 			// Per-run JSON sink. Scoped rather than single so it shares the recorder's lifetime.
 			// The sweep driver points runs at its own output directory so a sweep's gate is

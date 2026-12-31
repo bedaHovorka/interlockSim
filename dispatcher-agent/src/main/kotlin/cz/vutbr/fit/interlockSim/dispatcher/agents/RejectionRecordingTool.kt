@@ -46,7 +46,8 @@ import cz.vutbr.fit.interlockSim.ports.denial.Denial
  *   unaffected.
  * @param onRejection Called with the [RecordedRejection] — the tool's name, the typed pre-check denial
  *   (Issue #1464) and the command's train and endpoints — on the agent driver thread, synchronously inside
- *   [execute]. Must be cheap: in production it is a counter increment on `DispatcherRunRecorder`.
+ *   [execute]. Must be cheap: in production it is a counter increment on `DispatcherRunRecorder` and a
+ *   snapshot read plus a map write on the last refusal board (`LastRefusalBoard`, Issue #1937).
  *
  * ## Why it lives in `agents` and not `agents.tools`
  *
