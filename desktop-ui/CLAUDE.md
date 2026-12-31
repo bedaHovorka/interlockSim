@@ -222,7 +222,9 @@ places needs `:desktop-ui` only:
 
 - the stop and the end cause of a GUI run (`SimulationController`);
 - the Praha examples in `ExampleRegistry`, their timetable and their wiring;
-- the fields of the run record that the desktop wiring fills.
+- the fields of the run record: the desktop wiring.
+
+The guide of `:dispatcher-agent` names more cases that need this module.
 
 ## Package Structure
 

@@ -46,10 +46,10 @@ the second column:
 
 | Changed | Modules |
 |---|---|
-| Concurrency and pacing: `AgentLoopDriver`, `SnapshotSignal` | `:dispatcher-agent`, `:desktop-ui` |
-| `OrphanReservationSweeper`, `RegistryPartialRouteReleaser` | `:dispatcher-agent` |
+| Concurrency and pacing: `AgentLoopDriver`, `SnapshotSignal`, `DispatcherRuntime`, `DispatchDecisionApplier` | `:dispatcher-agent`, `:desktop-ui` |
+| `OrphanReservationSweeper`, `RegistryPartialRouteReleaser` | `:dispatcher-agent`, `:desktop-ui` |
 | The routed pipeline (`routing`) | `:dispatcher-agent`, `:desktop-ui` |
-| The planner (`planner`) and the run recorder | `:desktop-ui` |
+| `RuleBasedPlanAdapter`, the run recorder and the run snapshot (not reports or LLM-only classes) | `:dispatcher-agent`, `:desktop-ui` |
 
 ## Run JSON schema changes
 

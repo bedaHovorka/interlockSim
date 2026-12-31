@@ -17,13 +17,14 @@ holds how to run them. **When** a run is needed stands in the `CLAUDE.md` files,
 |---|---|
 | no argument | Checks the changed files against the cases and runs the modules that need it. If none does, it says so with the reason |
 | `all` | Runs `:core`, `:desktop-ui` and `:dispatcher-agent`, without the check |
-| `<module>`, for example `core` | Checks only the cases of that module and the root cases, and runs only that module. It names the other modules that the change also needs |
+| `<module>`, for example `core` | Does the same check, runs only that module if it is needed, and names the other modules that the change also needs |
 | `<module> all` | Runs that module, without the check |
-| `kdisco <version> <kDisco sha> <hash file> [<branch>] [<mode>]` | Runs against a kDisco snapshot, see below. Default branch `develop`, default mode `all`; a mode is one of the calls above |
+| `check` | Does only the check and starts no run |
+| `kdisco <version> <kDisco sha> <hash file> [branch=<branch>] [mode=<mode>]` | Runs against a kDisco snapshot, see below. The branch is `develop` if none is given. The mode is `all` or `<module> all`, and `all` if none is given |
 
 ## 1. Check if a run is needed
 
-Not for `all`. The check works on any tree, also with changes that are not committed.
+Not for `all`, `<module> all` and `kdisco`. The check works on any tree, also with changes that are not committed.
 
 1. List the changed files:
 
@@ -32,10 +33,16 @@ Not for `all`. The check works on any tree, also with changes that are not commi
    git diff --name-only "$base"; git ls-files --others --exclude-standard
    ```
 
+   An empty list proves nothing: the base is wrong, or the commit is merged. For a merged commit use
+   `git diff --name-only <sha>^ <sha>`.
+
 2. Read the cases: root `CLAUDE.md`, "Tests", and "When heavy tests are needed" in `core/CLAUDE.md`,
-   `desktop-ui/CLAUDE.md` and `dispatcher-agent/CLAUDE.md`. Read the diff too, not only the paths: a change of a comment
-   or a log text in `sim/` needs no run.
-3. A root case needs all three modules. A case of a module guide needs the modules that the guide names there.
+   `desktop-ui/CLAUDE.md` and `dispatcher-agent/CLAUDE.md`. Read the diff too, not only the paths:
+   a change of only comments, or only the fixed words of an existing log message, needs no run. A new or removed log call,
+   level or argument does. `PrahaRetryCapMeasurementTest` parses `sim` log lines and passes with zeros if the words change:
+   update its patterns.
+3. A change only in documents, scripts, `.claude/` or `fast-sim/` hits no case. A root case needs all three modules. A case of a module guide needs the modules that the guide names there. A changed
+   heavy test, or a helper it uses, needs its module: nothing else runs it.
 4. Not every case is in a diff. If you chase an intermittent failure, say so when you call the skill.
 5. Answer with one line per module: needed or not, the case, and the file that hit it. If you are not sure, it is needed.
 
@@ -45,7 +52,8 @@ They hold for every call.
 
 - **A commit.** Commit first: a result belongs to a sha. Use your own worktree, never the main checkout of the owner.
 - **A free machine.** No live LLM campaign, no gate, no second heavy run. Look first:
-  `pgrep -af 'interlockSim[.]jar|gradle-wrapper[.]jar|docker.*build'`. A process of the owner has priority: wait for its end.
+  `pgrep -af 'interlockSim[.]jar|gradle-wrapper[.]jar|docker[ -].*build'`. A build or a run of the owner has priority:
+  wait for its end. An open editor (`interlockSim.jar edit`) without load does not count.
 - **Tell the others.** Send "busy: heavy tests, about <minutes>" to the sessions on this machine (`ListAgents`), and "free" at the
   end. The kDisco session starts no Gradle run in between.
 - **Hands off the worktree.** Do not edit files or switch branches while it runs. An edit of a `.kt` file starts a second
@@ -54,7 +62,7 @@ They hold for every call.
 
 ## 3. Run
 
-In the background, with a log file. About 15 minutes for all three modules, about 14 for `:core` alone.
+In the background, with a log file. `<folder>` is a folder of your own outside the worktree, because Git must stay clean. About 15 minutes for all three modules, about 14 for `:core` alone.
 
 ```bash
 export JAVA_HOME=/usr/lib/jvm/java-25-openjdk
@@ -121,8 +129,9 @@ the `.module` file of `kdisco-core`, and the jar and the `.module` file of `kdis
    Each module must print the jar of the hash file, under `~/.m2`. Any other path or version, or an error, stops the call.
 4. Run part 3 with `-PkdiscoVersion=<version>` added. Commit nothing.
 5. Run `sha256sum -c <hash file>` again. A difference means that somebody published during the run: the result is void.
-6. If a test fails, run it once more in the same worktree without `-PkdiscoVersion`. If it passes there, the snapshot is the
-   likely cause, and the kDisco session gets the finding. If it fails too, it is ours.
+6. If a test fails, keep its XML. Then run this test alone, 3 times with the snapshot and 3 times without `-PkdiscoVersion`, in the
+   same worktree. Fails only with the snapshot: the finding goes to the kDisco session. Fails without it too: it is ours
+   (part 5). Passes 6 times: say so, the verdict stays "failed, cause open".
 7. **Answer the kDisco session** with the report of part 4, and also: kDisco sha and version, the hash table, the `KDISCO` lines,
    application branch and sha, mode, JDK, command, paths and times of the XML files, and the result of step 6. More limits: linuxX64
    and JS of kDisco are not tested here, name its own CI run on the same sha for them; benchmarks are not covered;

@@ -187,13 +187,13 @@ core/src/
 
 ## When heavy tests are needed
 
-The root cases (root `CLAUDE.md`, "Tests") need all three modules. A change of behaviour in these places needs `:core` only:
+The root cases (root `CLAUDE.md`, "Tests") need all three modules. A change of behaviour in these places needs the modules named:
 
-- record and replay, and the inline command pipeline (`command/`, `command/replay/`);
-- the planning snapshot and its publication to other threads (`ports/`);
-- a shared fixture of `:core-test` that a heavy test of `:core` uses (search its imports of `testutil`).
+- commands, record and replay (`command/`), ports and planning snapshot (`ports/`): all three;
+- a shared fixture of `:core-test`. It needs every module whose heavy tests import it from `testutil`, not only `:core`.
 
-Collision detection (`sim/collision/`) is a part of `sim/`, so it is a root case.
+Root cases too: `sim/collision/`, and simulation logic outside `sim/` (`DefaultSimulationContext`, `context/watchdog/`,
+the dynamic classes in `objects/`).
 
 ## XML Configuration
 

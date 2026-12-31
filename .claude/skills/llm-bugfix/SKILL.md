@@ -55,7 +55,7 @@ This skill repairs existing behaviour. A new tool, mode, model or acceptance bar
    A defect inside Koog or Ollama is repaired around the library in our code, or the role rules it a known limit. In
    that case the marks must hold with the limit in place.
 
-   Alpha ends when no alpha defect is open, the tests are green, `heavyTest` ran in the cases that `CLAUDE.md` names,
+   Alpha ends when no alpha defect is open, the tests are green, the skill `heavy-tests` passed or answered "not needed",
    and a fresh `qa-engineer` repeated the reproduction of each defect. It gets the defect, its reproduction and the
    requirements, not the diff, and judges the defect only, not the marks.
 
