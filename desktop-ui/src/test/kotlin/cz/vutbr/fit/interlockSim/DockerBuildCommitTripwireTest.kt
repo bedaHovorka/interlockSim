@@ -23,6 +23,9 @@ import java.io.File
  * argument and passes it to the `shadowJar` run when it is set; the compose services that build that stage
  * forward it, empty by default (an empty value keeps today's `unknown`). The GitHub token stays a BuildKit secret.
  *
+ * It also pins what the `test-runner` stage needs to pass: the `:fast-sim` sources (Issue #1614) and the switch that
+ * leaves out the tests with a live Ollama (Issue #1613). The gate builds only `app`, so nothing else would notice.
+ *
  * The tripwire runs inside the image test build too, so the two files it reads ride in the build context
  * (`.dockerignore` keeps only deeper `Dockerfile`s out) and are copied beside `ARG BUILD_COMMIT` in the jar
  * layer; the task declares them as inputs, since only their content is checked.
@@ -39,6 +42,13 @@ class DockerBuildCommitTripwireTest {
 			.lines()
 			.map { it.trim() }
 			.filter { it.isNotEmpty() && !it.startsWith("#") }
+
+	/** The instructions of the `test-runner` stage. */
+	private val testStage: List<String> =
+		instructions
+			.dropWhile { !(it.startsWith("FROM") && it.endsWith("AS test-runner")) }
+			.drop(1)
+			.takeWhile { !it.startsWith("FROM") }
 
 	@Test
 	fun `the builder stage declares BUILD_COMMIT before the shadowJar run`() {
@@ -73,6 +83,21 @@ class DockerBuildCommitTripwireTest {
 			val block = serviceBlock(service)
 			assertThat(block, "compose service $service").contains("BUILD_COMMIT: \${BUILD_COMMIT:-}")
 		}
+	}
+
+	@Test
+	fun `the test stage copies the fast-sim sources that the core source scans read - Issue 1614`() {
+		assertThat(testStage.filter { it.startsWith("COPY") }.joinToString("\n")).contains("fast-sim/src/")
+		assertThat(instructions.filter { it.startsWith("COPY") }.joinToString("\n"))
+			.doesNotContain("fast-sim/build.gradle.kts")
+	}
+
+	@Test
+	fun `only the test stage runs the integration tests without Ollama - Issue 1613`() {
+		val testRun = testStage.firstOrNull { it.startsWith("RUN") && "integrationTest" in it }
+
+		assertThat(testRun).isNotNull().contains("-PwithoutOllama=true")
+		assertThat((instructions - testStage.toSet()).joinToString("\n")).doesNotContain("withoutOllama")
 	}
 
 	/** The text of one top-level compose service, from its `  name:` line to the next service line. */
