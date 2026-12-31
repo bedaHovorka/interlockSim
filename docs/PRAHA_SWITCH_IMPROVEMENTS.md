@@ -45,7 +45,7 @@ N-Bypass (2,20) → Signal (4,20) → Y=20 corridor (4 switches) → S-Bypass (6
 **Benefits:**
 - Through trains no longer occupy main platform tracks
 - Reduced congestion in platform area
-- More realistic station operations
+- A route of their own for trains that do not stop at a platform
 
 ### 2. Car Train Terminal (Y=22) — **DEFERRED**
 
@@ -139,9 +139,10 @@ Car train terminal operations are deferred to future implementation. When implem
    - Frees up capacity for trains that need platform access
    - Improves station throughput
 
-2. **Realistic Operations**
-   - Matches real Prague Main Station topology
-   - Bypass routes common in major stations
+2. **Separate Route for Through Trains**
+   - A train that does not stop needs no platform track
+   - The layout does not match the real station, and the bypass has no confirmed real counterpart (see
+     [PRAHA_PEAK_TIMETABLE.md](PRAHA_PEAK_TIMETABLE.md), section 2)
 
 3. **Operational Flexibility**
    - Dispatchers have more routing options

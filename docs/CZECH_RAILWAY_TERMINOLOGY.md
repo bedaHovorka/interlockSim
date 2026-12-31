@@ -2,7 +2,7 @@
 
 **Document Purpose:** Translation verification and terminology reference for Czech railway terms used in the interlockSim project.
 
-**Status:** Verified 2026-02-05 (Issue #175); the term *výhybna* corrected on 2026-12-30
+**Status:** Verified 2026-02-05 (Issue #175); the term *výhybna* corrected on 2026-12-30; the claims about the real Praha station corrected on 2026-12-31 (#1916)
 **Language:** Czech (cs) → English (en)
 **Domain:** Railway interlocking systems, Správa železnic (Czech Railway Infrastructure Administration)
 
@@ -33,7 +33,7 @@ The interlockSim project uses Czech railway terminology primarily in:
 | Filename (ASCII) | Czech Name (with diacritics) | English Translation | Usage |
 |------------------|-------------------------------|---------------------|-------|
 | **vyhybna.xml** | výhybna | "passing loop.xml" (literal translation; the file keeps its name and the app its established "shunting loop") | Main example railway network configuration |
-| **praha-hlavni-nadrazi.xml** | Praha Hlavní Nádraží | "Prague Main Station.xml" | Complex station network with 11 InOuts, each usable for entry and exit |
+| **praha-hlavni-nadrazi.xml** | Praha hlavní nádraží | "Prague Main Station.xml" | Complex station network with 11 InOuts, each usable for entry and exit |
 | **cerveny_ujezd.xml** | Červený Újezd | "Red Settlement.xml" (fictional) | Test network configuration |
 
 **Filename Convention:**
@@ -76,8 +76,10 @@ All 11 InOuts are bidirectional: a train can enter or leave at each of them.
 **Verification:**
 - ✅ All Prague district names correctly spelled (Libeň, Vysočany, Vinohrady, Vršovice)
 - ✅ Diacritics used correctly (ř in Vršovice, š in Vysočany)
-- ✅ Geographically accurate (north side towards Libeň/Vysočany, south side towards Vinohrady/Vršovice)
-- ✅ Matches real Praha Hlavní Nádraží (Prague Main Station) topology
+- ✅ The sides fit the city map (north side towards Libeň/Vysočany, south side towards Vinohrady/Vršovice). The names are
+  conventions of the model: they name districts, not railway lines (mapping to real lines:
+  [PRAHA_PEAK_TIMETABLE.md](PRAHA_PEAK_TIMETABLE.md), section 2). `N-Bypass` and `S-Bypass` are fictional
+- ⚠️ The track layout is **not** the plan of the real station: see [Railway Geography](#railway-geography)
 
 ---
 
@@ -245,7 +247,8 @@ removed in `4b2eca1a` (#1191), when `ShuntingLoop` started to derive its blocks 
 **Recommendation:** **Keep Czech names** - they are correct and appropriate
 
 **Rationale:**
-- These are example configurations representing real Czech railway locations
+- These are example configurations. The Praha file takes its name and directions from a real station, but not its track
+  plan; `vyhybna.xml` is a generic passing loop
 - Names have historical and educational value (thesis project from Brno University)
 - File names serve as documentation of example network topology
 - No ambiguity (file comments provide English translations)
@@ -258,10 +261,10 @@ removed in `4b2eca1a` (#1191), when `ShuntingLoop` started to derive its blocks 
 
 **Current:** Czech abbreviations (N-Lib-1, S-Vrs-2, etc.)
 
-**Recommendation:** **Keep as-is** - they are geographically accurate
+**Recommendation:** **Keep as-is** - they name real Prague districts on the correct side of the station
 
 **Rationale:**
-- Accurately represent real Prague railway geography
+- Give a rough direction (north or south side); they do not name real lines or entry points
 - Educational value for railway simulation students
 - No functional impact (names are user-configurable in XML)
 - Well-documented in XML comments (English translations provided)
@@ -308,8 +311,12 @@ removed in `4b2eca1a` (#1191), when `ShuntingLoop` started to derive its blocks 
 
 ### 3. Capitalization
 
-❌ **WRONG:** `Praha hlavní nádraží` (lowercase in formal context)
-✅ **CORRECT:** `Praha Hlavní Nádraží` (title case for station name)
+❌ **WRONG:** `Praha Hlavní Nádraží` (English title case)
+✅ **CORRECT:** `Praha hlavní nádraží` (the station name as the railway writes it; short form `Praha hl.n.`)
+
+Source: the [operating rules of the ČD workplace Praha hlavní nádraží](https://www.ceskedrahy.cz/sites/default/files/soubory-ke-stazeni/provozni-rady/PR_Praha_hln_20231201.pdf)
+(December 2023) write "ŽST Praha hlavní nádraží" and "ŽST Praha hl.n." (ŽST means railway station). Older documents and
+XML comments of this project still use the title case.
 
 ### 4. Filename Conventions
 
@@ -347,10 +354,12 @@ removed in `4b2eca1a` (#1191), when `ShuntingLoop` started to derive its blocks 
 
 ### Railway Geography
 
-- **Praha Hlavní Nádraží** - Prague Main Station
-  - Verified: North connections to Libeň/Vysočany districts
-  - Verified: South connections to Vinohrady/Vršovice districts
-  - Configuration in `praha-hlavni-nadrazi.xml` matches real topology
+- **Praha hlavní nádraží** - Prague Main Station
+  - Real station: 17 through and 5 dead-end tracks, so mainly a through station. Source: [cs.wikipedia, *Praha hlavní nádraží*](https://cs.wikipedia.org/wiki/Praha_hlavn%C3%AD_n%C3%A1dra%C5%BE%C3%AD),
+    infobox, read 2026-12-31. The track plan of the infrastructure manager was not checked
+  - Model: `praha-hlavni-nadrazi.xml` and `praha-hlavni-nadrazi-station.xml` have 9 through tracks (8 platform tracks and a
+    bypass) and no dead-end track. They are simplified and do not match the real topology
+  - Real lines behind the entry and exit points: [PRAHA_PEAK_TIMETABLE.md](PRAHA_PEAK_TIMETABLE.md), section 2, with sources
 
 ---
 
@@ -367,7 +376,7 @@ removed in `4b2eca1a` (#1191), when `ShuntingLoop` started to derive its blocks 
 
 **Recommendations:**
 1. **Keep Czech configuration file names** (historically and pedagogically appropriate)
-2. **Keep Czech InOut element names** (geographically accurate)
+2. **Keep Czech InOut element names** (real district names, simplified geography)
 3. **Optionally translate Czech comment** in ShuntingLoop.kt (low priority)
 4. **No localization framework needed** at this time
 
@@ -377,4 +386,4 @@ removed in `4b2eca1a` (#1191), when `ShuntingLoop` started to derive its blocks 
 
 **Status:** ✅ Translation quality verification COMPLETE
 **Issue:** #175
-**Last Updated:** 2026-12-30
+**Last Updated:** 2026-12-31
