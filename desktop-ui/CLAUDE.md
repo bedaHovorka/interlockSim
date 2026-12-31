@@ -28,6 +28,11 @@ The `aiSweep` mode is manual-only and never runs in CI: see
 [dispatcher-agent/CLAUDE.md](../dispatcher-agent/CLAUDE.md) and the skill
 `dispatcher-run`.
 
+**A GUI mode that cannot start (Issue #1963):** `edit`, `simgui` and `exampleGui` with a bad file, a bad or missing end
+time, or an unknown example show a dialog and one message on the console (for `exampleGui` it carries the usage line;
+the stack trace is at debug level), and the process ends with exit code 2
+(`GUI_START_FAILED_EXIT_CODE`). Without a display there is only the message. `sim` and `example` never open a dialog.
+
 **`replay <run.json>` (Issue #1482):** replays the command stream that a run of an LLM
 example (`shuntingLoopAI`, `cervenyUjezdAI`, `prahaHlavniNadraziAI`, `prahaHlavniNadraziPeakAI`,
 `prahaHlavniNadraziLevel16AI`, `prahaHlavniNadraziLevel16LateBunchedAI`) recorded in its

@@ -59,8 +59,10 @@ import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
 import org.koin.mp.KoinPlatform.getKoin
 import org.slf4j.LoggerFactory
+import java.awt.AWTError
 import java.io.File
 import java.nio.file.Path
+import javax.swing.SwingUtilities
 import kotlin.system.exitProcess
 
 private val logger = KotlinLogging.logger {}
@@ -80,15 +82,70 @@ class Main {
 	private val simulationContextFactory: SimulationContextFactory by getKoin().inject()
 	private val frame: Frame by lazy { getKoin().get<Frame>() }
 
-	fun loadGui(args: Array<String>) {
+	/** Shows a failed GUI start to the user: title and text. Replaced in tests. */
+	internal var showGuiStartFailure: (String, String) -> Unit = ::showGuiStartFailureDialog
+
+	/**
+	 * Tells the user why a GUI mode did not start (Issue #1963): one line on the console, the stack trace of [cause] at
+	 * debug level, a dialog, and then [exitAction] with [GUI_START_FAILED_EXIT_CODE].
+	 */
+	private fun reportGuiStartFailure(
+		failure: GuiStartFailure,
+		cause: Throwable?,
+		exitAction: ((Int) -> Unit)?
+	) {
+		logger.error { failure.text }
+		cause?.let { logger.debug(it) { "GUI start failed" } }
+		try {
+			showGuiStartFailure(failure.title, failure.text)
+		} finally {
+			exitAction?.invoke(GUI_START_FAILED_EXIT_CODE)
+		}
+	}
+
+	/**
+	 * Runs [open] on the event thread, then [afterOpen]. A window that cannot open (no display, for example) is a failed
+	 * start ([reportGuiStartFailure]). A failure of [afterOpen] is not: the window is there and stays.
+	 */
+	private fun openWindow(
+		exitAction: ((Int) -> Unit)?,
+		open: () -> Unit,
+		afterOpen: () -> Unit = {}
+	) {
+		fun attempt(action: () -> Unit): Boolean {
+			val failure =
+				try {
+					action()
+					return true
+				} catch (e: Exception) {
+					e
+				} catch (e: AWTError) {
+					e // DISPLAY names a screen that does not answer
+				}
+			reportGuiStartFailure(windowFailure(failure), failure, exitAction)
+			return false
+		}
+		attempt { SwingUtilities.invokeLater { if (attempt(open)) afterOpen() } }
+	}
+
+	/**
+	 * Opens the editor (`edit` mode), with the file of [args] if there is one.
+	 *
+	 * @param exitAction Ends the process after a failed start (Issue #1963). `null` (the default, for in-process callers
+	 *   such as tests) never ends it; only `main` passes [PROCESS_EXIT].
+	 */
+	fun loadGui(
+		args: Array<String>,
+		exitAction: ((Int) -> Unit)? = null
+	) {
 		try {
 			val context = createContext(args)
-			javax.swing.SwingUtilities.invokeLater {
+			openWindow(exitAction, open = {
 				frame.setContext(context)
 				frame.setVisible(true)
-			}
-		} catch (e: ContextCreationException) {
-			logger.error(e) { MSG_CONTEXT_CREATION_FAILED }
+			})
+		} catch (e: Exception) {
+			reportGuiStartFailure(layoutStartFailure(args, e), e, exitAction)
 		}
 	}
 
@@ -100,7 +157,6 @@ class Main {
 				val errorMsg =
 					"Refusing to open file outside user directory. " +
 						"Requested: '${file.path}', allowed base: '${userDir.path}'"
-				logger.error { errorMsg }
 				throw ContextCreationException(errorMsg)
 			}
 			return editingContextFactory.createContext(file)
@@ -739,8 +795,12 @@ class Main {
 	 * ```
 	 *
 	 * @param args Command line arguments (expects optional XML file path as args[1])
+	 * @param exitAction Ends the process after a failed start, as in [loadGui].
 	 */
-	fun loadSimWithGui(args: Array<String>) {
+	fun loadSimWithGui(
+		args: Array<String>,
+		exitAction: ((Int) -> Unit)? = null
+	) {
 		try {
 			val context = simulationContextOf(args)
 			val sourceFile = if (args.size > 1) File(args[1]).canonicalFile else null
@@ -748,14 +808,11 @@ class Main {
 				context,
 				sourceFile,
 				runName = sourceFile?.let(DispatcherRunSummaries::fileRunName),
+				exitAction = exitAction,
 				recipe = { simulationContextOf(args) }
 			)
-		} catch (e: ContextCreationException) {
-			logger.error(e) { MSG_CONTEXT_CREATION_FAILED }
-		} catch (e: EmptyContextException) {
-			logger.error(e) { "Simulation with GUI could not be started - empty context" }
 		} catch (e: Exception) {
-			logger.error(e) { "Simulation with GUI initialization failed" }
+			reportGuiStartFailure(layoutStartFailure(args, e), e, exitAction)
 		}
 	}
 
@@ -810,12 +867,16 @@ class Main {
 	 * ```
 	 *
 	 * @param args Command line arguments (expects example name as args[1], endTime as args[2])
+	 * @param exitAction Ends the process after a failed start, as in [loadGui].
 	 */
-	fun runExampleGui(args: Array<String>) {
+	fun runExampleGui(
+		args: Array<String>,
+		exitAction: ((Int) -> Unit)? = null
+	) {
 		if (args.size == 1) {
 			logger.warn {
 				"Available GUI examples: ${exampleRegistry.getAvailableGuiExamples()}\n" +
-					"Usage: exampleGui <name> <endTime>"
+					EXAMPLE_GUI_USAGE
 			}
 			return
 		}
@@ -824,8 +885,7 @@ class Main {
 		val exampleFactory = exampleRegistry.guiExamples[name]
 
 		if (exampleFactory == null) {
-			logger.error { "Unknown GUI example: $name" }
-			logger.warn { "Available GUI examples: ${exampleRegistry.getAvailableGuiExamples()}" }
+			reportGuiStartFailure(unknownExampleFailure(name, exampleRegistry.guiExamples.keys), null, exitAction)
 			return
 		}
 
@@ -841,13 +901,9 @@ class Main {
 			// Reuse the same GUI launch path as loadSimWithGui (no sourceFile for examples).
 			// LLM-driven examples get their own window title (Issue #839).
 			val appTitle = if (exampleRegistry.usesLlmDispatcher(name)) PROGRAM_LLM_FULL_NAME else null
-			showContextInGui(context, appTitle = appTitle, runName = name, recipe = recipe)
-		} catch (e: ContextCreationException) {
-			logger.error(e) { "GUI example context creation failed" }
-		} catch (e: EmptyContextException) {
-			logger.error(e) { "GUI example simulation could not be started - empty context" }
+			showContextInGui(context, appTitle = appTitle, runName = name, exitAction = exitAction, recipe = recipe)
 		} catch (e: Exception) {
-			logger.error(e) { "GUI example initialization failed" }
+			reportGuiStartFailure(exampleStartFailure(args, e), e, exitAction)
 		}
 	}
 
@@ -868,6 +924,7 @@ class Main {
 	 * @param appTitle Optional base window title; null keeps [Frame]'s default (Issue #839).
 	 * @param runName What the run JSON records as `example` (Issue #1328): the example name, or the
 	 *   XML file's [DispatcherRunSummaries.fileRunName]; null records none.
+	 * @param exitAction Ends the process when the window cannot open, as in [loadGui].
 	 * @param recipe Builds the context again for a Start after Stop (Issue #1585, owner ruling R43).
 	 */
 	private fun showContextInGui(
@@ -875,19 +932,21 @@ class Main {
 		sourceFile: File? = null,
 		appTitle: String? = null,
 		runName: String? = null,
+		exitAction: ((Int) -> Unit)? = null,
 		recipe: RunRecipe? = null
 	) {
-		javax.swing.SwingUtilities.invokeLater {
+		openWindow(exitAction, open = {
 			appTitle?.let { frame.appTitle = it }
 			frame.setContext(context)
 			// Do not update modificationTracker/currentFile in simulation mode:
 			// File->Save uses that state to enter editing-only save flow.
 			sourceFile?.let { frame.title = it.name }
 			frame.isVisible = true
+		}, afterOpen = {
 			// Issue #1729 F1: -Dinterlocksim.gui.startPaused=true begins the run paused, to set SEMI_AUTO before row 1.
 			frame.simulationController.startPaused = java.lang.Boolean.getBoolean(PROP_GUI_START_PAUSED)
 			frame.startSimulation(runName, recipe)
-		}
+		})
 	}
 }
 
@@ -915,8 +974,9 @@ private val EXITING_OUTCOMES =
 	setOf(RunOutcome.TERMINATED_EARLY, RunOutcome.ENGINE_STALLED, RunOutcome.PREFLIGHT_FAILED)
 
 /**
- * The process exit the headless modes install as the run watchdog's exit action (Issue #1485): `exitProcess`, which
- * delegates to `System.exit` and still runs the Koin shutdown hook.
+ * The process exit: the GUI modes call it after a failed start (Issue #1963), and the headless modes install it as the
+ * run watchdog's exit action (Issue #1485): `exitProcess`, which delegates to `System.exit` and still runs the Koin
+ * shutdown hook.
  */
 internal val PROCESS_EXIT: (Int) -> Unit = { code -> exitProcess(code) }
 
@@ -990,7 +1050,7 @@ fun main(args: Array<String>) {
 		}
 
 		"simgui" -> {
-			main.loadSimWithGui(args)
+			main.loadSimWithGui(args, PROCESS_EXIT)
 		}
 
 		// Issue #847 round 3 (PR #891 defect C): a headless example that stopped short of its
@@ -1008,7 +1068,7 @@ fun main(args: Array<String>) {
 		// otherwise hang the process indefinitely. exitProcess still runs the Koin shutdown hook
 		// registered above — it delegates to System.exit and is not a Runtime.halt.
 		//
-		// Headless `example` mode only: exampleGui, simgui, sim and edit are untouched.
+		// Headless `example` mode only. The GUI modes exit with 2 when no window could open (Issue #1963).
 		// Note this makes `./gradlew :desktop-ui:runExample` (a JavaExec task) fail on such a run.
 		"example" -> {
 			val outcome = main.runExample(args, PROCESS_EXIT)
@@ -1024,7 +1084,7 @@ fun main(args: Array<String>) {
 		}
 
 		"exampleGui" -> {
-			main.runExampleGui(args)
+			main.runExampleGui(args, PROCESS_EXIT)
 		}
 
 		// Issue #847 (SP2c.24): unattended parameter sweep. Non-zero exit means the sweep could
@@ -1041,7 +1101,7 @@ fun main(args: Array<String>) {
 		}
 
 		"edit" -> {
-			main.loadGui(args)
+			main.loadGui(args, PROCESS_EXIT)
 		}
 
 		else -> {

@@ -207,19 +207,47 @@ class MainArgumentParsingTest {
 			// What loadSimWithGui does with its arguments is covered by MainGuiRunNameTest.
 			mockkConstructor(Main::class)
 			try {
-				every { anyConstructed<Main>().loadSimWithGui(any()) } just Runs
+				every { anyConstructed<Main>().loadSimWithGui(any(), any()) } just Runs
 				val args = arrayOf("simgui", "network.xml")
 
 				main(args)
 
-				verify(exactly = 1) { anyConstructed<Main>().loadSimWithGui(args) }
+				verify(exactly = 1) { anyConstructed<Main>().loadSimWithGui(args, PROCESS_EXIT) }
 			} finally {
 				unmockkConstructor(Main::class)
 			}
 		}
 
-		// NOTE: edit mode test moved to MainEditModeTest.kt to ensure proper Frame disposal
-		// See GitHub Issue #111 - Frame tests must extend AbstractFrameTestBase
+		@Test
+		fun `edit ends the process after a failed start`() {
+			mockkConstructor(Main::class)
+			try {
+				every { anyConstructed<Main>().loadGui(any(), any()) } just Runs
+
+				main(arrayOf("edit"))
+
+				verify(exactly = 1) { anyConstructed<Main>().loadGui(any(), PROCESS_EXIT) }
+			} finally {
+				unmockkConstructor(Main::class)
+			}
+		}
+
+		@Test
+		fun `exampleGui ends the process after a failed start`() {
+			mockkConstructor(Main::class)
+			try {
+				every { anyConstructed<Main>().runExampleGui(any(), any()) } just Runs
+
+				main(arrayOf("exampleGui"))
+
+				verify(exactly = 1) { anyConstructed<Main>().runExampleGui(any(), PROCESS_EXIT) }
+			} finally {
+				unmockkConstructor(Main::class)
+			}
+		}
+
+		// NOTE: edit-mode good-start/disposal coverage lives in MainGuiStartFailureTest (loadGui with a good file and
+		// without one; Frame tests must extend AbstractFrameTestBase, GitHub Issue #111)
 
 		@Test
 		fun `example mode selected with example argument`() {
@@ -274,8 +302,8 @@ class MainArgumentParsingTest {
 			assertThat(isValidResponse).isTrue()
 		}
 
-		// NOTE: edit mode test moved to MainEditModeTest.kt to ensure proper Frame disposal
-		// See GitHub Issue #111 - Frame tests must extend AbstractFrameTestBase
+		// NOTE: edit-mode good-start/disposal coverage lives in MainGuiStartFailureTest (loadGui with a good file and
+		// without one; Frame tests must extend AbstractFrameTestBase, GitHub Issue #111)
 
 		@Test
 		fun `example mode accepts optional example name`() {
@@ -469,8 +497,8 @@ class MainArgumentParsingTest {
 			assertThat(usageNotShown).isTrue()
 		}
 
-		// NOTE: edit mode test moved to MainEditModeTest.kt to ensure proper Frame disposal
-		// See GitHub Issue #111 - Frame tests must extend AbstractFrameTestBase
+		// NOTE: edit-mode good-start/disposal coverage lives in MainGuiStartFailureTest (loadGui with a good file and
+		// without one; Frame tests must extend AbstractFrameTestBase, GitHub Issue #111)
 
 		@Test
 		fun `example mode with invalid example name`() {
