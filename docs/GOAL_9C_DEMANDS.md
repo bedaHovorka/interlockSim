@@ -6,12 +6,16 @@ This document holds what Goal 9B hands to Goal 9C. Goal 9C is not planned yet. I
 objective and the task order. The demands of Goal 1B are listed one by one in
 [goal9b-demands/README.md](goal9b-demands/README.md).
 
-## Start condition (open, owner ruling R133)
+## Start condition (owner, 2026-12-31)
 
-Two statements exist. The owner decides between them when Goal 9C is planned.
+Goal 9C is planned only when all three are true:
 
-- The drift list of #1434: Goal 9C is planned after Goals 5, 3B and 12.
-- The owner's rule of 2026-12-24: Goal 9C comes after #1823 (JDK 25 and a new Koog version).
+1. all goals planned before it are finished;
+2. all bugs are resolved, everywhere, also those in the milestone Goal 9C itself;
+3. the issues of Goal 9C are the majority of all open issues.
+
+This closes the open point R133. It replaces the two older statements: "after Goals 5, 3B and 12" (drift list of #1434)
+and "after #1823" (owner, 2026-12-24; #1823 is closed since 2026-12-27).
 
 ## First steps
 
