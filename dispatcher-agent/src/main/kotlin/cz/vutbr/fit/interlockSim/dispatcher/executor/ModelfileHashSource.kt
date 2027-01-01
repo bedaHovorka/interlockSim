@@ -12,6 +12,8 @@ package cz.vutbr.fit.interlockSim.dispatcher.executor
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
+import io.ktor.client.network.sockets.ConnectTimeoutException
+import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -29,6 +31,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
+import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import java.time.Duration
 
@@ -172,9 +175,11 @@ class OllamaModelfileHashSource(
 	override fun fetch(tag: String): ModelProfileRecord = show(tag).profile
 
 	/**
-	 * The one `/api/show` read of [tag] (Issue #1626): the profile and the model's availability. No HTTP reply (a
-	 * refused connection, the bound expired) is [ModelAvailability.Unreachable]; HTTP 404 is
-	 * [ModelAvailability.NotPulled]; another error status or an unreadable reply is [ModelAvailability.Failed].
+	 * The one `/api/show` read of [tag] (Issue #1626): the profile and the model's availability. A bound that
+	 * expired, of the whole call, the request, the connect or the socket, is [ModelAvailability.TimedOut] (Issue
+	 * #1995); any other missing HTTP reply (a refused connection, an unknown host) is
+	 * [ModelAvailability.Unreachable]; HTTP 404 is [ModelAvailability.NotPulled]; another error status or an
+	 * unreadable reply is [ModelAvailability.Failed].
 	 */
 	override fun show(tag: String): ModelShowReply =
 		try {
@@ -182,12 +187,26 @@ class OllamaModelfileHashSource(
 		} catch (e: CancellationException) {
 			// withTimeout's TimeoutCancellationException: the bound expired. runBlocking is the
 			// outermost coroutine here, so no parent cancellation can arrive through it.
-			val reason = "the call did not finish within ${timeout.toMillis()} ms"
-			ModelShowReply(unmeasured(tag, reason, e), ModelAvailability.Unreachable(reason))
+			timedOut(tag, e)
+		} catch (e: HttpRequestTimeoutException) {
+			timedOut(tag, e)
+		} catch (e: ConnectTimeoutException) {
+			// A subclass of java.net.ConnectException, which a refused connection throws: catch only this one.
+			timedOut(tag, e)
+		} catch (e: SocketTimeoutException) {
+			timedOut(tag, e)
 		} catch (e: Exception) {
 			val reason = e.message ?: e.javaClass.simpleName
 			ModelShowReply(unmeasured(tag, reason, e), ModelAvailability.Unreachable(reason))
 		}
+
+	private fun timedOut(
+		tag: String,
+		cause: Exception
+	): ModelShowReply {
+		val reason = "the call did not finish within ${timeout.toMillis()} ms"
+		return ModelShowReply(unmeasured(tag, reason, cause), ModelAvailability.TimedOut(reason))
+	}
 
 	private suspend fun request(tag: String): ModelShowReply {
 		val client =

@@ -16,10 +16,12 @@ import assertk.assertions.isNotNull
 import cz.vutbr.fit.interlockSim.dispatcher.SHOW_READ_GUARD
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import java.time.Duration
 
 /** What the one `/api/show` read learns about the model's availability (Issue #1626). No live Ollama is called. */
 @DisplayName("OllamaModelfileHashSource.show: availability (Issue #1626)")
@@ -77,9 +79,20 @@ class OllamaModelShowAvailabilityTest {
 
 	@Test
 	fun `a closed port is unreachable`() {
-		val closed = OllamaModelfileHashSource("http://127.0.0.1:9")
+		// The long bound: a refused connect takes 2 to 4 s on Windows.
+		val closed = OllamaModelfileHashSource("http://127.0.0.1:9", SHOW_READ_GUARD)
 
 		assertThat(closed.show(TAG).availability).isInstanceOf(ModelAvailability.Unreachable::class)
+	}
+
+	@Test
+	fun `a server that does not answer within the bound has timed out`() {
+		server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+		val bound = Duration.ofMillis(BOUND_MILLIS)
+		val silent = OllamaModelfileHashSource(server.url("/").toString().trimEnd('/'), bound)
+
+		assertThat(silent.show(TAG).availability)
+			.isEqualTo(ModelAvailability.TimedOut("the call did not finish within $BOUND_MILLIS ms"))
 	}
 
 	@Test
@@ -92,5 +105,6 @@ class OllamaModelShowAvailabilityTest {
 
 	private companion object {
 		const val TAG = "qwen2.5:7b-capped"
+		const val BOUND_MILLIS = 300L
 	}
 }

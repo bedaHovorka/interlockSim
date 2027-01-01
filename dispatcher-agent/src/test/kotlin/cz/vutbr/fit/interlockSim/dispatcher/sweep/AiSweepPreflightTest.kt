@@ -213,6 +213,18 @@ class AiSweepPreflightTest {
 	}
 
 	@Test
+	fun `the Ollama preflight does not call a slow Ollama down`() {
+		val message =
+			OllamaSweepPreflight(
+				ENDPOINT,
+				source(ModelAvailability.TimedOut("the call did not finish within 5000 ms"))
+			).check(grid().axes.cells())
+
+		assertThat(message).isNotNull().contains("did not answer in time")
+		assertThat(message).isNotNull().contains(ENDPOINT)
+	}
+
+	@Test
 	fun `a grid without an LLM cell checks nothing`() {
 		val reads = AtomicInteger()
 		val preflight = OllamaSweepPreflight(ENDPOINT, source(ModelAvailability.NotPulled, reads))

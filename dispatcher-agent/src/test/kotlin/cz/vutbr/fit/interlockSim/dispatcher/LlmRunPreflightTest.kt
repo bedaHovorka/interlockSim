@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim.dispatcher
 
 import assertk.assertThat
 import assertk.assertions.contains
+import assertk.assertions.doesNotContain
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNull
@@ -21,6 +22,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelfileHashSource
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaModelfileHashSource
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.time.Duration
@@ -66,6 +68,50 @@ class LlmRunPreflightTest {
 		assertThat(message).contains(ENDPOINT)
 		assertThat(message).contains("OLLAMA_BASE_URL")
 		assertThat(message).contains("Start Ollama or set OLLAMA_BASE_URL")
+		assertThat(message).contains("not reachable")
+	}
+
+	@Test
+	fun `a read that ran out of time does not say that Ollama is down`() {
+		val message =
+			messageOf(LlmRunPreflight.evaluate(reply(ModelAvailability.TimedOut(REASON)), null, ENDPOINT))
+
+		assertTimedOutMessage(message, ENDPOINT)
+		assertThat(message).contains(REASON)
+	}
+
+	@Test
+	fun `a silent server past the source bound is reported as not answering in time`() {
+		assertSilentServerTimesOut(sourceBound = Duration.ofMillis(BOUND_MILLIS), holderBound = SHOW_READ_GUARD)
+	}
+
+	@Test
+	fun `a silent server past the holder bound is reported as not answering in time`() {
+		assertSilentServerTimesOut(sourceBound = SHOW_READ_GUARD, holderBound = Duration.ofMillis(BOUND_MILLIS))
+	}
+
+	private fun assertSilentServerTimesOut(
+		sourceBound: Duration,
+		holderBound: Duration
+	) {
+		MockWebServer().use { server ->
+			server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+			val endpoint = server.url("/").toString().trimEnd('/')
+			val source = OllamaModelfileHashSource(endpoint, sourceBound)
+			val holder = ModelProfileHolder(holderBound).also { it.start(TAG, source) }
+
+			assertTimedOutMessage(messageOf(LlmRunPreflight.check(holder, null, endpoint)), endpoint)
+		}
+	}
+
+	private fun assertTimedOutMessage(
+		message: String,
+		endpoint: String
+	) {
+		assertThat(message).contains("did not answer in time")
+		assertThat(message).contains("$endpoint (OLLAMA_BASE_URL)")
+		assertThat(message).doesNotContain("not reachable")
+		assertThat(message).doesNotContain("Start Ollama")
 	}
 
 	@Test
@@ -125,7 +171,7 @@ class LlmRunPreflightTest {
 		try {
 			val verdict = LlmRunPreflight.check(holder, null, ENDPOINT)
 
-			assertThat(messageOf(verdict)).contains("OLLAMA_BASE_URL")
+			assertTimedOutMessage(messageOf(verdict), ENDPOINT)
 			assertThat(sourceReturned.get(), name = "returned while the source still hangs").isEqualTo(false)
 		} finally {
 			release.countDown()
@@ -137,6 +183,7 @@ class LlmRunPreflightTest {
 		const val ENDPOINT = "http://127.0.0.1:9"
 		const val BOUND_MILLIS = 300L
 		const val HANG_MILLIS = 5_000L
+		const val REASON = "the call did not finish within 300 ms"
 
 		fun showReply(capabilities: String): MockResponse =
 			MockResponse()

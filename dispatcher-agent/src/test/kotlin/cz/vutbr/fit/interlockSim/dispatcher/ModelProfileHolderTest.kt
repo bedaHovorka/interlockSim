@@ -17,6 +17,7 @@ import assertk.assertions.isInstanceOf
 import assertk.assertions.isLessThan
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelAvailability
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelProfileRecord
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelfileHashSource
 import kotlinx.coroutines.Dispatchers
@@ -89,6 +90,26 @@ class ModelProfileHolderTest {
 		never.countDown()
 		assertThat(holder.awaitBlocking(), "a late result does not replace the recorded one")
 			.isEqualTo(ModelProfileRecord(tag, modelfileSha256 = null, numPredict = null))
+	}
+
+	@Test
+	@Timeout(value = 10, unit = TimeUnit.SECONDS)
+	@DisplayName("a source past the await bound has timed out")
+	fun sourcePastTheBoundHasTimedOut() {
+		val release = CountDownLatch(1)
+		val holder = ModelProfileHolder(awaitBound = Duration.ofMillis(200))
+
+		holder.start(tag) {
+			release.await(releaseBoundMillis, TimeUnit.MILLISECONDS)
+			measured
+		}
+
+		try {
+			assertThat(holder.awaitReplyBlocking()?.availability)
+				.isEqualTo(ModelAvailability.TimedOut("the model profile read did not finish within 200 ms"))
+		} finally {
+			release.countDown()
+		}
 	}
 
 	@Test

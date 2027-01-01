@@ -326,6 +326,16 @@ Expected output: Test `local Ollama has the configured tool-capable model pulled
 - Native: Run `ollama serve` in a terminal
 - Docker: Run `docker compose --profile ollama up -d --wait ollama` (`--wait` blocks until the healthcheck passes)
 
+### "Ollama at <endpoint> (OLLAMA_BASE_URL) did not answer in time"
+
+**Cause:** The run-start `/api/show` read ran past its bound. The machine can be overloaded, or the address in
+`OLLAMA_BASE_URL` can be wrong. The message does not say that Ollama is down.
+
+**Fix:**
+- Check that Ollama runs at this address: `curl <endpoint>/api/tags`
+- Check `OLLAMA_BASE_URL`, and reduce the load on the machine
+- Start the run again
+
 ### "Model 'qwen2.5:7b-instruct' not pulled"
 
 **Cause:** Model not yet downloaded

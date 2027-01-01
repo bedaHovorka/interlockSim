@@ -96,7 +96,7 @@ class ModelProfileHolder(
 		val overBound =
 			ModelShowReply(
 				absentProfile,
-				ModelAvailability.Unreachable("the model profile read did not finish within ${awaitBound.toMillis()} ms")
+				ModelAvailability.TimedOut("the model profile read did not finish within ${awaitBound.toMillis()} ms")
 			)
 		val future =
 			CompletableFuture<ModelShowReply>()
