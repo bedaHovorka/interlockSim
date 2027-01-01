@@ -123,6 +123,68 @@ class ShuntingLoopActionableWorkTest : CommonKoinTestBase() {
 		assertThat(dwellingHeld, name = "dwelling at the home signal, held, no route ahead").isNotNull().isTrue()
 	}
 
+	@Test
+	fun `with the deferral a standing train is actionable work unless it waits normally`() {
+		val context = loadVyhybnaContext(warmUpDynamicWrappers = true).tracked()
+		val loop = singleTrackLoop(context).also { it.installStallDeferral() }
+		val picture = PictureStub()
+		val reservations = context.getRoutingServices().getPathReservationService()
+		var train: Train? = null
+		var wasRunning = false
+		var real: Boolean? = null
+		val stubbed = mutableMapOf<String, Boolean>()
+		loop.controlStepListener =
+			ControlStepListener {
+				val admitted = train ?: return@ControlStepListener admitFirstQueuedTrain(loop, context, reservations) { train = it }
+				if (admitted.getVelocity() > 0.0) {
+					wasRunning = true
+				} else if (wasRunning && admitted.frontSection != null) {
+					// The station is empty: both tracks are free and nobody sets a route.
+					real = loop.hasActionableWork()
+					loop.stallDeferral = picture
+					for (stub in PictureStub.Kind.entries) {
+						picture.show(stub, admitted.name)
+						stubbed[stub.name] = loop.hasActionableWork()
+					}
+					context.stop()
+				}
+			}
+
+		context.run()
+
+		assertThat(real, name = "a free route that nobody sets").isNotNull().isTrue()
+		assertThat(stubbed, name = "actionable work by picture").isEqualTo(
+			mapOf("BACKED" to false, "BACKED_AND_FREE" to true, "CYCLE" to true, "ROUTE_SET_AT_STOP" to true)
+		)
+	}
+
+	/** A deferral that shows one train in one of four situations. */
+	private class PictureStub : StallDeferral {
+		enum class Kind { BACKED, BACKED_AND_FREE, CYCLE, ROUTE_SET_AT_STOP }
+
+		private var shown: WaitPicture? = null
+
+		fun show(
+			kind: Kind,
+			train: String
+		) {
+			val backed = kind == Kind.BACKED || kind == Kind.BACKED_AND_FREE
+			shown =
+				WaitPicture(
+					progressing = setOf("ahead"),
+					backed = if (backed) mapOf(train to "ahead") else emptyMap(),
+					freeRoute = if (kind == Kind.BACKED_AND_FREE) setOf(train) else emptySet(),
+					atStop = if (kind == Kind.ROUTE_SET_AT_STOP) setOf(train) else emptySet(),
+					waiters = setOf(train),
+					graph = WaitForGraph()
+				)
+		}
+
+		override fun picture(): WaitPicture = checkNotNull(shown)
+
+		override fun claimLongWaitWarning(): Boolean = false
+	}
+
 	/**
 	 * Admits the first queued train with an entry route that ends at the home signal and, at the first control
 	 * step at which it runs well short of that signal, halts it there (`Train.requestHalt`, velocity 0): clause

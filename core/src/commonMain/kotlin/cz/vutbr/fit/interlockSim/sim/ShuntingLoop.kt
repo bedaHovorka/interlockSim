@@ -1149,18 +1149,26 @@ class ShuntingLoop(
 	 * - (c) a held train has no route ahead (the hold table of [holdEvaluator]);
 	 * - (d) an InOut refuses a train's entry ([hasRefusedEntry], Issue #1457).
 	 *
+	 * With a stall deferral a train of (b) or (c) is no open work while it waits normally
+	 * ([WaitPicture.waitsNormally], Issue #1976): a train ahead will clear its route, or its hold ends without a
+	 * command, and none of its routes is free now. A free route that nobody sets is open work, also when another
+	 * route of the train is about to clear.
+	 *
 	 * Reads only kernel state that the simulation thread owns, so the verdict replays. **Simulation thread
 	 * only**, at the control step. `false` while the loop is not active ([isSimActive]): before its start and
 	 * after its end or stop nothing is actionable (and the InOut workers may not exist yet).
 	 */
-	fun hasActionableWork(): Boolean =
-		simActive &&
-			(
-				canAdmitQueuedTrain() ||
-					approwedTrains.any(::isStandingAtStopSignal) ||
-					holdEvaluator?.heldTrainsWithoutRoute().orEmpty().isNotEmpty() ||
-					hasRefusedEntry()
-			)
+	fun hasActionableWork(): Boolean = simActive && (canAdmitQueuedTrain() || hasRefusedEntry() || hasStandingWork())
+
+	/** Clauses (b) and (c) of [hasActionableWork]. */
+	private fun hasStandingWork(): Boolean {
+		val standing =
+			approwedTrains.filter(::isStandingAtStopSignal).map { it.name } +
+				holdEvaluator?.heldTrainsWithoutRoute().orEmpty()
+		if (standing.isEmpty()) return false
+		val picture = stallDeferral?.picture() ?: return true
+		return standing.any { !picture.waitsNormally(it) }
+	}
 
 	/** Clause (a) of [hasActionableWork]: a queued train would pass the capacity gate. */
 	private fun canAdmitQueuedTrain(): Boolean = unapprowedTrains.isNotEmpty() && approwedTrains.size < stationCapacity

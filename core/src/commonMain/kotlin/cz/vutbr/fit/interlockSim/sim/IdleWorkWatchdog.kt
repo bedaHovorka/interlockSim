@@ -107,9 +107,10 @@ class IdleWorkWatchdog(
 
 	companion object {
 		/**
-		 * The running time allowed on top of the longest planned dwell (ruling R2): above the 180 s ownership-
-		 * conflict horizon of `Train`, so a stuck conflict still ends by its own error stop first, and 4.3 times
-		 * the longest measured Praha journey (70 s).
+		 * The running time allowed on top of the longest planned dwell (ruling R2): above the 180 s horizon of
+		 * `Train`, so a wait that nothing backed from its start still ends by its own error stop first, and 4.3
+		 * times the longest measured Praha journey (70 s). A wait that loses its support later (Issue #1976) can end
+		 * by either stop, whichever comes first.
 		 */
 		const val RUNNING_TIME_ALLOWANCE_SECONDS: Double = 300.0
 
