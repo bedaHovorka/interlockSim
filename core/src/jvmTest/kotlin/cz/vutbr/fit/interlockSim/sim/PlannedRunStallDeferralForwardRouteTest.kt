@@ -23,6 +23,7 @@ import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSwitch
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.testutil.CommonTestFixtures
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
+import cz.vutbr.fit.interlockSim.testutil.NetworkResources
 import cz.vutbr.fit.interlockSim.testutil.cellsOfType
 import io.mockk.every
 import io.mockk.mockk
@@ -35,9 +36,13 @@ import org.koin.core.component.get
  * The verdict of [PlannedRunStallDeferral] backs a wait only over a route that leaves through the forward section of the
  * signal the train waits at and ends facing the train (Issue #1986, the rule of Issue #1922).
  *
- * The layout is `vyhybna.xml` with one signal-free track between two new switches: `X` (between `zA` and `vA`) and `Y`
- * (between `vB` and `zB`). The waiter stands at `doB1`. Its forward routes go over `vB` to `B` and, round the new
- * track, to `doB2`. A second way to `doB2` leaves `doB1` at its rear (over `k1`, `doA1`, `vA`, `X`, `Y`, `vB`).
+ * The layout is the resource [NetworkResources.FORWARD_ROUTE_RING_XML]: vyhybna with one signal-free closing
+ * track between two new switches: `X` (between `zA` and `vA`) and `Y` (between `vB` and `zB`). The waiter stands
+ * at `doB1`. Its forward routes go over `vB` to `B` and, round the closing track, to `doB2`. A second way to
+ * `doB2` leaves `doB1` at its rear (over `k1`, `doA1`, `vA`, `X`, `Y`, `vB`).
+ *
+ * The fixture's targets are all reached facing, so the facing half of the rule is pinned transitively here;
+ * the direct pin stands in the tests of the #1922 rule on `isDrivableRoute`.
  *
  * ```
  *                  doA1 --------k1-------- doB1
@@ -53,7 +58,7 @@ class PlannedRunStallDeferralForwardRouteTest : KoinTestBase() {
 
 	@BeforeEach
 	fun load() {
-		context = CommonTestFixtures.parseSimulationContext(RING_XML, get()).tracked()
+		context = CommonTestFixtures.parseSimulationContext(NetworkResources.FORWARD_ROUTE_RING_XML, get()).tracked()
 		registry = context.scope.get()
 	}
 
@@ -128,6 +133,7 @@ class PlannedRunStallDeferralForwardRouteTest : KoinTestBase() {
 			every { getVelocity() } returns velocity
 			every { isStationDwelling } returns false
 			every { plannedReadySecond } returns null
+			every { awaitsPlannedDeparture } returns false
 		}
 
 	private fun hold(
@@ -166,45 +172,5 @@ class PlannedRunStallDeferralForwardRouteTest : KoinTestBase() {
 		const val WAITER = "Train #1"
 		const val STANDING = "Train #2"
 		const val MOVING = "Train #3"
-
-		private fun track(
-			from: String,
-			to: String,
-			segments: String,
-			length: String
-		): String = """<SimpleTrackBlock $from $to $segments length="$length" maxSpeedfrom="24.0" maxSpeedto="24.0"/>"""
-
-		val RING_XML =
-			"""
-			<?xml version="1.0"?>
-			<!DOCTYPE net>
-			<net X="100" Y="100">
-			<InOut X="9" Y="8" SpatialType="HORIZONTAL" orientation="false" name="A"/>
-			<RailSemaphore X="12" Y="8" SpatialType="HORIZONTAL" orientation="false" name="zA"/>
-			<RailSwitch X="13" Y="8" SpatialType="HORIZONTAL" Type="SIMPLE_LEFT_TRUE" name="X"/>
-			<RailSwitch X="15" Y="8" SpatialType="HORIZONTAL" Type="SIMPLE_RIGHT_FALSE" name="vA"/>
-			<RailSemaphore X="16" Y="8" SpatialType="HORIZONTAL" orientation="true" name="doA1"/>
-			<RailSemaphore X="17" Y="9" SpatialType="HORIZONTAL" orientation="true" name="doA2"/>
-			<RailSemaphore X="24" Y="9" SpatialType="HORIZONTAL" orientation="false" name="doB2"/>
-			<RailSemaphore X="25" Y="8" SpatialType="HORIZONTAL" orientation="false" name="doB1"/>
-			<RailSwitch X="26" Y="8" SpatialType="HORIZONTAL" Type="SIMPLE_LEFT_TRUE" name="vB"/>
-			<RailSwitch X="28" Y="8" SpatialType="HORIZONTAL" Type="SIMPLE_RIGHT_FALSE" name="Y"/>
-			<RailSemaphore X="29" Y="8" SpatialType="HORIZONTAL" orientation="true" name="zB"/>
-			<InOut X="32" Y="8" SpatialType="HORIZONTAL" orientation="true" name="B"/>
-			${track("""fromX="9" fromY="8"""", """toX="12" toY="8"""", """fromSegment="F" toSegment="A"""", "100.0")}
-			${track("""fromX="12" fromY="8"""", """toX="13" toY="8"""", """fromSegment="F" toSegment="A"""", "5.0")}
-			${track("""fromX="13" fromY="8"""", """toX="15" toY="8"""", """fromSegment="F" toSegment="A"""", "5.0")}
-			${track("""fromX="15" fromY="8"""", """toX="16" toY="8"""", """fromSegment="F" toSegment="A"""", "5.0")}
-			${track("""fromX="16" fromY="8"""", """toX="25" toY="8"""", """fromSegment="F" toSegment="A"""", "100.0")}
-			${track("""fromX="17" fromY="9"""", """toX="15" toY="8"""", """fromSegment="A" toSegment="G"""", "100.0")}
-			${track("""fromX="17" fromY="9"""", """toX="24" toY="9"""", """fromSegment="F" toSegment="A"""", "100.0")}
-			${track("""fromX="24" fromY="9"""", """toX="26" toY="8"""", """fromSegment="F" toSegment="D"""", "100.0")}
-			${track("""fromX="25" fromY="8"""", """toX="26" toY="8"""", """fromSegment="F" toSegment="A"""", "5.0")}
-			${track("""fromX="26" fromY="8"""", """toX="28" toY="8"""", """fromSegment="F" toSegment="A"""", "5.0")}
-			${track("""fromX="28" fromY="8"""", """toX="29" toY="8"""", """fromSegment="F" toSegment="A"""", "5.0")}
-			${track("""fromX="29" fromY="8"""", """toX="32" toY="8"""", """fromSegment="F" toSegment="A"""", "100.0")}
-			${track("""fromX="13" fromY="8"""", """toX="28" toY="8"""", """fromSegment="D" toSegment="G"""", "300.0")}
-			</net>
-			""".trimIndent()
 	}
 }

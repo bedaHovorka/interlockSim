@@ -715,8 +715,9 @@ internal class ReservationTargetDiscovery(
 	/**
 	 * The switch-legal routes from [start] to [target] that a train can drive: each leaves through the forward section
 	 * of [start] ([resolveForwardSection]) and ends facing the train ([isDrivableRoute]). Empty when [start] has no
-	 * forward section. Blocks and switch locks are not judged here. Read by the stall deferral of a planned run
-	 * (Issue #1986).
+	 * forward section, when no switch-legal drivable route exists, or — fail-closed — when the enumeration answers
+	 * empty over the search-node budget (Issue #1151). Blocks and switch locks are not judged here. Read by the
+	 * stall deferral of a planned run (Issue #1986).
 	 */
 	fun forwardRoutesTo(
 		start: OrientedPathSeparator,
