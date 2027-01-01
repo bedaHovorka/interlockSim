@@ -106,7 +106,10 @@ It is for runs that exist. How to design a prompt, choose an option, set a bar o
      the environment.
 
 5. **While it runs, the GPU belongs to it.** No gate, no other Gradle build, no other Ollama use, so no `gemma4`
-   question either. Tell the other sessions (`ListAgents`). `ollama ps` and `nvidia-smi` are fine. The output is in
+   question either. With a broker, ask it for the machine slot before the run starts: it sends QUIET-START to every
+   session on that machine, tells the owner, and answers with its GO; start on that GO, and send your RESULT at the
+   end. A GO is a machine slot, not the approval of step 1. Without a broker, tell the other sessions (`ListAgents`)
+   as before. `ollama ps` and `nvidia-smi` are fine. The output is in
    `<out>/logs/<run id>.log`. For a run longer than a smoke run, log the machine every 20 s to a file outside
    `--out`: time, `enforced.power.limit`, `ollama ps`, the HTTP code of `/api/version`, running Gradle and Docker
    builds. After the run, do the checks of step 3 again, and read the builds in the run's time window from

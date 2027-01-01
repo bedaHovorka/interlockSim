@@ -60,8 +60,12 @@ They hold for every call.
 - **A free machine.** No live LLM campaign, no gate, no second heavy run. Look first:
   `pgrep -af 'interlockSim[.]jar|gradle-wrapper[.]jar|docker[ -].*build'`. A build or a run of the owner has priority:
   wait for its end. An open editor (`interlockSim.jar edit`) without load does not count.
-- **Tell the others.** Send "busy: heavy tests, about <minutes>" to the sessions on this machine (`ListAgents`), and "free" at the
-  end. The kDisco session starts no Gradle run in between.
+- **Tell the others.** If a broker runs, ask for a slot, start on its "GO" and send "RESULT" at the end; the "GO"
+  gives the machine slot and does not replace the "A free machine" look above. Write to the session
+  `inter-os-session-broker`, or, if no session with that name is listed, to the leader (which runs the broker as its
+  helper; if you cannot tell who leads, ask the owner or any session in the work). If no broker runs, send "busy: heavy
+  tests, about <minutes>" to the sessions on this machine (`ListAgents`), and "free" at the end. In both cases send
+  "busy" and "free" directly to the kDisco session on this machine: it starts no Gradle run in between.
 - **Hands off the worktree.** Do not edit files or switch branches while it runs. An edit of a `.kt` file starts a second
   Gradle build through the ktlint hook. A push of the same commit is allowed, and does not wait for the result.
 - **No plan needed.** A run uses no LLM. The rule about approved hours is only for live LLM runs.
