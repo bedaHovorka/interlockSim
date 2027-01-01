@@ -49,8 +49,9 @@ reorganises rules and names no new number, a pure refactoring, a doc edit. A cha
 pass, a bar, a timeout or an hours estimate takes the full study, also inside a skill or an agent file:
 
 1. The changed files in full, and the files that point to them.
-2. `TEAM.md`: who decides, who approves, who writes. For a new role or a changed duty also the rule "Start a new role
-   once before its review" in the skill `agent-design`; name in your report which forms the caller must start.
+2. `TEAM.md`: who decides, who approves, who writes. For a new role, a changed duty or a changed way it starts also
+   the rule "Start a new role once before its review" in the skill `agent-design`; name in your report which forms the
+   caller must start.
 3. The lessons table in `docs/RETROSPECTIVE_2026.md`: which lesson applies.
 4. The proof of each claim: a file, a command with its output, or an issue. Mark a claim without proof "unchecked".
 

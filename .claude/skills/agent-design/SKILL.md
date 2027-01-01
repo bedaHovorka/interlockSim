@@ -98,9 +98,10 @@ Do the steps in this order. Each arrow is a handover with a written result.
 - **Start a new role once before its review**, also after a change of its duties or of the way it starts; not after a
   change of wording. The calling session starts each form once, with a small harmless task, and the role lists each
   place where it must guess. Play through one failure, the most likely one; read the others through on paper. This is
-  no dispatcher run and needs no approved hours. If only the owner can start a form, ask for that start before the
-  review, or name the form as unproven in the pull request. In #1993 the review found 11 points, and the first real
-  run of the second form found 12 more, of which 8 changed the text.
+  no dispatcher run and needs no approved hours. A harmless try-out does not prove duties that need real work, such as
+  cron jobs, standups or ID issuing. If only the owner can start a form, ask for that start before the review, or name
+  the form as unproven in the pull request. In #1993 the review found 11 points, and the first real run of the second
+  form found 12 more, of which 8 changed the text.
 - **Do not build behind an open live gate.** If a live run decides whether the design works, run it
   before the next PRs, not after them.
 - **Simple first.** The first level must be reachable with today's model, Koog version and GPU. A goal
@@ -108,7 +109,7 @@ Do the steps in this order. Each arrow is a handover with a written result.
 
 ## Keep this skill current
 
-The rules above come from the lessons table in `docs/RETROSPECTIVE_2026.md` (lessons 6 to 10 and 12) and
+The rules above come from the lessons table in `docs/RETROSPECTIVE_2026.md` (lessons 6 to 10, 12 and 15) and
 from the Koog gap table there. The real numbers are written as step 9 says. When a miss shows a second time, it becomes a rule in this file, with the
 issue number as its evidence. When a new Koog or Ollama version removes a gap, retest it and take the
 rule out. Changes to this file are proposed by the agent-architect and go through a pull request.

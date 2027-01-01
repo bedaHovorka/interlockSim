@@ -130,3 +130,4 @@ A lesson that is only written down is forgotten. Each lesson below names the rul
 | 12 | Do not build behind an open live gate | Orders 9 to 10b: 21 pull requests before the first live run (unchecked) | skill `agent-design` |
 | 13 | A rule that must not break needs a hook, not a sentence | the old push hook never blocked | `.claude/hooks/guard-git.sh`, `scripts/gate.sh` |
 | 14 | A role that is not a real agent is not used | the 7 roles existed only as text | `.claude/agents/`, `TEAM.md` |
+| 15 | Try out every changed role start before review; a harmless task does not prove real-work duties | #1993: the first real run found 12 more points after the review | skill `agent-design`, rule "Start a new role once before its review" |
