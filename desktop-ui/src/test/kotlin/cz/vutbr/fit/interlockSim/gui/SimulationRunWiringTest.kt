@@ -532,6 +532,8 @@ class SimulationRunWiringTest : KoinTestBase() {
 
 		assertThat(dashboardPanel.textOf(MetricsDashboardPanel.FAILURE_NAME))
 			.contains("Train #1 waited 180 s at signal S1 and no route was set.")
+		assertThat(dashboardPanel.tooltipOf(MetricsDashboardPanel.FAILURE_NAME))
+			.isEqualTo("Run failed at 00:03:18.400: Train #1 waited 180 s at signal S1 and no route was set.")
 
 		shown.finishRun(RunEndCause.NATURAL_COMPLETION, runEndTime = 198.4)
 

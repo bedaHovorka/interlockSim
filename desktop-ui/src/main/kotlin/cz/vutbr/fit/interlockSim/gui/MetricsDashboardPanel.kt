@@ -356,6 +356,9 @@ class MetricsDashboardPanel : JPanel() {
 	/** The text currently shown by the label named [labelName]. @since Issue #675 (Goal 6 SP3) */
 	fun textOf(labelName: String): String = labels.getValue(labelName).text
 
+	/** The un-wrapped tooltip of the label named [labelName], `null` when none is set. @since Issue #1957 */
+	fun tooltipOf(labelName: String): String? = labels.getValue(labelName).toolTipText
+
 	/** Start one poll now (the timer's tick), unless one is still running. @since Issue #675 (Goal 6 SP3) */
 	internal fun pollNow() {
 		run?.let { poll(it, final = false) }

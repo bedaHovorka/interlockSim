@@ -41,10 +41,11 @@ internal object RunFailureSentence {
 		fallbackTime: Double?
 	): String? {
 		if (failure is WatchdogStopException) return null
-		// errorStop wraps the error that stopped the run.
+		// errorStop wraps the error that stopped the run; a watchdog stop nested in it keeps its own fixed line.
 		val error = if (failure is ProcessFailedException) failure else failure.cause as? SimulationException ?: failure
+		if (error is WatchdogStopException || error.cause is WatchdogStopException) return null
 		val time = error.time.takeUnless { it.isNaN() } ?: fallbackTime
-		val start = if (time == null) "Run stopped" else "Run stopped at ${clockText(time)}"
+		val start = if (time == null) "Run failed" else "Run failed at ${clockText(time)}"
 		val details = error.getObject() as? StandstillDetails
 		return "$start: " + (details?.let(::standstill) ?: ownCause(error))
 	}
@@ -74,7 +75,7 @@ internal object RunFailureSentence {
 			when {
 				details.routeFree -> ", although a route was free"
 				details.freeRouteTrain != null -> ", and a route was free for ${details.freeRouteTrain} ahead"
-				details.signalTrain != null -> ", and ${details.signalTrain} ahead stood at a signal at STOP"
+				details.signalTrain != null -> ", and ${details.signalTrain} ahead stood at a signal at STOP with its route set"
 				else -> ""
 			}
 		return "$main$clause."

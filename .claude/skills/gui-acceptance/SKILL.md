@@ -56,9 +56,11 @@ $G stop  $D
    and can end at about 199 s with FATAL "no route extension" in `app.log`. On a long layout a run with a dispatcher can wait long: a train waits as long as a train
    ahead can still clear its route (#1976), and such a wait does not end the run by its length. With a dispatcher
    the run ends at a standstill only — for 60 s without a break no train ahead can clear its route, or the train's own route stays free and unset (the second error adds "A route is free, but it is not set."), never before 180 s of waiting. One WARN per run in `app.log` names a normal wait that reached 600 s. A run can also end with DISPATCHER_IDLE when the dispatcher leaves work undone (for example a free route that nobody sets); report such an end with its app.log. After your "Stop" the dock shows "End: TERMINATED_EARLY" or,
-   if the run left no record, "End: stopped manually": no finding. An error also shows "End: TERMINATED_EARLY". Only a
-   failed run adds a line "Failed: ...". It names at most the kind of failure; the details stand only in `app.log`
-   (#1957).
+   if the run left no record, "End: stopped manually": no finding. An error also shows "End: TERMINATED_EARLY". A failed
+   run with a reason shows one sentence in the dock's failure row, where the short "Failed: ..." line would be, for
+   example "Run failed at 00:03:18.400: Train #1 waited 180 s at signal S1 and no route was set."; the same sentence
+   stands in the row's tooltip (the harness cannot open tooltips — report what the row shows). A failure without a
+   reason keeps the short line "Failed: ...". The details still stand in `app.log` (#1957).
 5. If a command fails, read its message. "has ended" or "app ended" is a finding if you did not end the program:
    read `app.log` in the session folder. This is the only log that an acceptance test reads. "not found", "cannot
    write" or "wrong arguments" is a mistake in the call and no finding.

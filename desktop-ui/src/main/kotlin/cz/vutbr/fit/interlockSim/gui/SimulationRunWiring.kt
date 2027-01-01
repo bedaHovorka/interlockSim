@@ -238,7 +238,9 @@ internal class SimulationRunWiring(
 		val persistedEndCause: RunEndCause? =
 			if (runScope != null && stalledAt != null) {
 				DispatcherRunSummaries.persistEngineStall(runScope, stalledAt, wiredRunName, dispatcherJoinTimeoutSeconds)
-				showSafely { runEndDisplay?.runEnded(RunEndCause.ENGINE_STALLED, null, endTime, final = true) }
+				showSafely {
+					runEndDisplay?.runEnded(RunEndCause.ENGINE_STALLED, null, endTime, final = true, failure = failure)
+				}
 				RunEndCause.ENGINE_STALLED
 			} else if (runScope != null) {
 				val persisted =

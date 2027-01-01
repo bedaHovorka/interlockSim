@@ -86,7 +86,7 @@ class FrameRunFailureSentenceTest : AbstractFrameTestBase() {
 			shown = frame.metricsDashboardPanel.textOf(MetricsDashboardPanel.FAILURE_NAME)
 		}
 		assertThat(shown).contains(
-			"Run stopped at 00:00:50.000: Train #1 waited 180 s at signal S1 and no route was set."
+			"Run failed at 00:00:50.000: Train #1 waited 180 s at signal S1 and no route was set."
 		)
 	}
 
