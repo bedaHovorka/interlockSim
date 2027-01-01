@@ -127,7 +127,7 @@ class ControlPanel : JPanel() {
 	 */
 	fun updateTime(simulationTime: Double) {
 		require(simulationTime >= 0.0) { "Simulation time cannot be negative: $simulationTime" }
-		timeLabel.text = "Time: ${formatTime(simulationTime)}"
+		timeLabel.text = "Time: ${clockText(simulationTime)}"
 	}
 
 	/** The time label's text, for tests (Issue #1421). */
@@ -162,37 +162,6 @@ class ControlPanel : JPanel() {
 	}
 
 	/**
-	 * Formats simulation time as HH:MM:SS.mmm.
-	 *
-	 * **Format Details:**
-	 * - Hours: Total hours (0-999), zero-padded to 2 digits
-	 * - Minutes: 0-59, zero-padded to 2 digits
-	 * - Seconds: 0-59, zero-padded to 2 digits
-	 * - Milliseconds: 0-999, zero-padded to 3 digits
-	 *
-	 * **Examples:**
-	 * ```kotlin
-	 * formatTime(0.0)      // "00:00:00.000"
-	 * formatTime(1.5)      // "00:00:01.500"
-	 * formatTime(75.234)   // "00:01:15.234"
-	 * formatTime(3661.0)   // "01:01:01.000"
-	 * formatTime(36000.0)  // "10:00:00.000"
-	 * ```
-	 *
-	 * @param simulationTime Time in seconds (0.0 or greater)
-	 * @return Formatted time string in HH:MM:SS.mmm format
-	 */
-	private fun formatTime(simulationTime: Double): String {
-		val totalMilliseconds = (simulationTime * 1000).toLong()
-		val hours = totalMilliseconds / 3_600_000
-		val minutes = (totalMilliseconds % 3_600_000) / 60_000
-		val seconds = (totalMilliseconds % 60_000) / 1_000
-		val milliseconds = totalMilliseconds % 1_000
-
-		return String.format("%02d:%02d:%02d.%03d", hours, minutes, seconds, milliseconds)
-	}
-
-	/**
 	 * Simulation status values used to control the [statusLabel] display.
 	 *
 	 * @property displayName Human-readable label text shown in the UI.
@@ -217,4 +186,35 @@ class ControlPanel : JPanel() {
 		/** The accessible name screen readers and tests read on the Stop button (Issue #1421). */
 		internal const val STOP_ACCESSIBLE_NAME = "Stop"
 	}
+}
+
+/**
+ * Formats simulation time as HH:MM:SS.mmm.
+ *
+ * **Format Details:**
+ * - Hours: Total hours (0-999), zero-padded to 2 digits
+ * - Minutes: 0-59, zero-padded to 2 digits
+ * - Seconds: 0-59, zero-padded to 2 digits
+ * - Milliseconds: 0-999, zero-padded to 3 digits
+ *
+ * **Examples:**
+ * ```kotlin
+ * clockText(0.0)      // "00:00:00.000"
+ * clockText(1.5)      // "00:00:01.500"
+ * clockText(75.234)   // "00:01:15.234"
+ * clockText(3661.0)   // "01:01:01.000"
+ * clockText(36000.0)  // "10:00:00.000"
+ * ```
+ *
+ * @param simulationTime Time in seconds (0.0 or greater)
+ * @return Formatted time string in HH:MM:SS.mmm format
+ */
+internal fun clockText(simulationTime: Double): String {
+	val totalMilliseconds = (simulationTime * 1000).toLong()
+	val hours = totalMilliseconds / 3_600_000
+	val minutes = (totalMilliseconds % 3_600_000) / 60_000
+	val seconds = (totalMilliseconds % 60_000) / 1_000
+	val milliseconds = totalMilliseconds % 1_000
+
+	return String.format("%02d:%02d:%02d.%03d", hours, minutes, seconds, milliseconds)
 }

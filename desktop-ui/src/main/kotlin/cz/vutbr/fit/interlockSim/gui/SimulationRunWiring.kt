@@ -19,6 +19,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.MeasuringPlanAdapter
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
+import cz.vutbr.fit.interlockSim.exceptions.SimulationException
 import cz.vutbr.fit.interlockSim.gui.conflict.ConflictResolutionPanel
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListenerHub
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
@@ -204,6 +205,7 @@ internal class SimulationRunWiring(
 	 *   sink writes ([DispatcherRunSummaries.persistEngineStall]) records the stall time instead.
 	 * @param dispatcherJoinTimeoutSeconds The join bound when the join of the dispatcher thread at the run's end timed
 	 *   out (Issue #1586), recorded in the run JSON; `null` when the join completed or the run had no dispatcher thread.
+	 * @param failure The error that ended the run (Issue #1957), shown as one sentence; `null` when none did.
 	 * @param runEndTime The simulated time the run reached, stamped on the run-end notices (Issue #1622); `null` when
 	 *   unknown (0 is shown). A stall stamps [stalledAt] instead.
 	 */
@@ -212,7 +214,8 @@ internal class SimulationRunWiring(
 		processFailure: ProcessFailure? = null,
 		stalledAt: Double? = null,
 		dispatcherJoinTimeoutSeconds: Double? = null,
-		runEndTime: Double? = null
+		runEndTime: Double? = null,
+		failure: SimulationException? = null
 	): RunEndCause? {
 		// Log the dispatcher's final PlannerMetricsSnapshot for the run that just
 		// ended (captured at RUNNING time). Null for every example except
@@ -246,7 +249,7 @@ internal class SimulationRunWiring(
 						processFailure,
 						dispatcherJoinTimeoutSeconds
 					)
-				showSafely { showRunEnd(persisted, endTime) }
+				showSafely { showRunEnd(persisted, endTime, failure) }
 				persisted.endCause
 			} else {
 				// No scope captured: fall back to the recorder alone so the run is still
@@ -256,7 +259,7 @@ internal class SimulationRunWiring(
 				// both from one context and finishRun clears them together, so this fallback cannot run for a dispatcher-less
 				// run. If that capture pattern changes, revisit (Issue #1955).
 				wiredRunRecorder?.logFinalSummary()
-				showSafely { runEndDisplay?.runEnded(runEndCause, null, endTime, final = true) }
+				showSafely { runEndDisplay?.runEnded(runEndCause, null, endTime, final = true, failure = failure) }
 				null
 			}
 		// #1096 review: release the cached Koog agent AFTER persistence, through
@@ -280,17 +283,27 @@ internal class SimulationRunWiring(
 	 */
 	private fun showRunEnd(
 		persisted: DispatcherRunSummaries.Persisted,
-		endTime: Double
+		endTime: Double,
+		failure: SimulationException?
 	) {
 		val display = runEndDisplay ?: return
 		val pending = persisted.pendingSnapshot
 		val generation = display.generation
-		display.runEnded(persisted.endCause, persisted.snapshot, endTime, final = pending == null, generation)
+		display.runEnded(
+			persisted.endCause,
+			persisted.snapshot,
+			endTime,
+			final = pending == null,
+			generation,
+			failure = failure
+		)
 		pending?.thenAccept { snapshot ->
 			// On the run-end persistence thread: the R9 entries convert the whole command stream, so not on the EDT.
 			val breaches = RunNoticeLog.breachNotices(snapshot, endTime)
 			SwingUtilities.invokeLater {
-				showSafely { display.runEnded(persisted.endCause, snapshot, endTime, final = true, generation, breaches) }
+				showSafely {
+					display.runEnded(persisted.endCause, snapshot, endTime, final = true, generation, breaches, failure)
+				}
 			}
 		}
 	}

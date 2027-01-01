@@ -151,7 +151,8 @@ Open contentions show "–" (not measured).
 
 **Operator display of a failed run (#1622):** at STOPPED the dashboard also shows the run line ("Run clean" /
 "Run not clean: n expiries, m sweeps", reasons in its tooltip), the failure line of the one end cause
-(`RunHealthText`), p95 D−N, p95 D−O and the stale and commit refusals, all from the frozen run snapshot that
+(`RunHealthText`; a run with a failure to explain shows one sentence there instead, with the stop time, the train
+and the signal or entry, `RunFailureSentence`, #1957), p95 D−N, p95 D−O and the stale and commit refusals, all from the frozen run snapshot that
 `DispatcherRunSummaries.Persisted` carries (a manual stop's deferred write delivers it later); "–" while running and
 for a value the arm lacks. `RunEndDisplay` installs the counted-act observers (`ExpiryActObservers`,
 `OrphanReservationSweeper.actObservers`) before `run()` and lists each act, and each R9 breach at run end, as a

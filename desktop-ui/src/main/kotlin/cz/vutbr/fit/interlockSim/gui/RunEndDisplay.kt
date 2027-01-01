@@ -21,6 +21,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.CountedAutomatic
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
+import cz.vutbr.fit.interlockSim.exceptions.SimulationException
 import cz.vutbr.fit.interlockSim.sim.collision.CollisionWarning
 import io.github.oshai.kotlinlogging.KotlinLogging
 import javax.swing.SwingUtilities
@@ -104,13 +105,14 @@ internal class RunEndDisplay(
 		final: Boolean,
 		forGeneration: Long = generation,
 		breaches: List<CollisionWarning.RunNotice> =
-			if (final) RunNoticeLog.breachNotices(snapshot, runEndTime) else emptyList()
+			if (final) RunNoticeLog.breachNotices(snapshot, runEndTime) else emptyList(),
+		failure: SimulationException? = null
 	) {
 		if (forGeneration != generation) {
 			logger.debug { "A run end of display generation $forGeneration arrived in generation $generation; dropped" }
 			return
 		}
-		dashboard.showRunEnd(cause, snapshot, log.observed)
+		dashboard.showRunEnd(cause, snapshot, log.observed, failure, runEndTime)
 		if (final) log.runEnd(snapshot, runEndTime, breaches).forEach(showNotice)
 	}
 

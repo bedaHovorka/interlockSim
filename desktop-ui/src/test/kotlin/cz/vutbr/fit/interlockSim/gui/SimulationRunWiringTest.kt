@@ -10,6 +10,7 @@
 package cz.vutbr.fit.interlockSim.gui
 
 import assertk.assertThat
+import assertk.assertions.contains
 import assertk.assertions.containsExactly
 import assertk.assertions.hasSize
 import assertk.assertions.isEmpty
@@ -29,10 +30,12 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.RailwayOutcome
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.publish
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailure
+import cz.vutbr.fit.interlockSim.exceptions.SimulationException
 import cz.vutbr.fit.interlockSim.gui.conflict.ConflictResolutionPanel
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListenerHub
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
+import cz.vutbr.fit.interlockSim.sim.StandstillDetails
 import cz.vutbr.fit.interlockSim.sim.collision.CollisionWarning
 import cz.vutbr.fit.interlockSim.sim.conflict.ConflictDetectedEvent
 import cz.vutbr.fit.interlockSim.sim.conflict.ConflictResolution
@@ -506,5 +509,32 @@ class SimulationRunWiringTest : KoinTestBase() {
 			assertThat(conflictResolutionPanel.listModel.getElementAt(0)).isEqualTo(resolutions.single())
 			assertThat(conflictResolutionPanel.applyButton.isEnabled).isFalse()
 		}
+	}
+
+	@Test
+	fun `a failed run shows its sentence in the window and a natural end none`() {
+		val shown =
+			SimulationRunWiring(
+				dispatcherControlPanel,
+				dashboardPanel,
+				conflictResolutionPanel,
+				null,
+				RunEndDisplay(dashboardPanel, showNotice = {})
+			)
+		val failure =
+			SimulationException(
+				"stop",
+				SimulationException("stop", StandstillDetails("Train #1", "S1", 180, atEntry = false)),
+				null
+			)
+
+		shown.finishRun(RunEndCause.TERMINATED_EARLY, runEndTime = 198.4, failure = failure)
+
+		assertThat(dashboardPanel.textOf(MetricsDashboardPanel.FAILURE_NAME))
+			.contains("Train #1 waited 180 s at signal S1 and no route was set.")
+
+		shown.finishRun(RunEndCause.NATURAL_COMPLETION, runEndTime = 198.4)
+
+		assertThat(dashboardPanel.textOf(MetricsDashboardPanel.FAILURE_NAME)).isEqualTo("")
 	}
 }

@@ -14,6 +14,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.CleanRunRule
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CountedAutomatic
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
+import cz.vutbr.fit.interlockSim.exceptions.SimulationException
 import kotlin.math.ceil
 
 /**
@@ -34,6 +35,8 @@ import kotlin.math.ceil
  * @property p95Do the p95 of D − O; "–" likewise
  * @property staleRefusals the `STALE_SNAPSHOT` refusals by every author; "–" likewise
  * @property commitRefusals the commit-stage refusals by every code; "–" likewise
+ * @property reason the one sentence of a failed run ([RunFailureSentence], Issue #1957), shown instead of [failure];
+ *   `null` for a run that did not fail or that has no more to say than [failure]
  * @since Issue #1622 (Goal 9B SP10.7)
  */
 internal data class RunHealthText(
@@ -43,7 +46,8 @@ internal data class RunHealthText(
 	val p95Dn: String,
 	val p95Do: String,
 	val staleRefusals: String,
-	val commitRefusals: String
+	val commitRefusals: String,
+	val reason: String? = null
 ) {
 	/** @since Issue #1622 (Goal 9B SP10.7) */
 	companion object {
@@ -94,7 +98,9 @@ internal data class RunHealthText(
 		fun of(
 			snapshot: DispatcherRunSnapshot?,
 			endCause: RunEndCause?,
-			observed: Map<CountedAutomatic, Long> = emptyMap()
+			observed: Map<CountedAutomatic, Long> = emptyMap(),
+			failure: SimulationException? = null,
+			stopTime: Double? = null
 		): RunHealthText {
 			val (run, detail) = runLine(snapshot, observed)
 			return RunHealthText(
@@ -104,7 +110,8 @@ internal data class RunHealthText(
 				p95Dn = "p95 D−N: ${ticks(p95(snapshot?.drainLagDnDistribution))}",
 				p95Do = "p95 D−O: ${ticks(p95(snapshot?.drainLagDoDistribution))}",
 				staleRefusals = "Stale refusals: ${snapshot?.staleRefusalsByAuthor?.values?.sum() ?: NONE}",
-				commitRefusals = "Commit refusals: ${snapshot?.commitRefusalsByCode?.values?.sum() ?: NONE}"
+				commitRefusals = "Commit refusals: ${snapshot?.commitRefusalsByCode?.values?.sum() ?: NONE}",
+				reason = reason(endCause ?: snapshot?.endCause, failure, stopTime)
 			)
 		}
 
@@ -126,6 +133,16 @@ internal data class RunHealthText(
 				if (seen >= rank) return step
 			}
 			return steps.lastKey()
+		}
+
+		/** No reason for a run that did not fail. */
+		private fun reason(
+			cause: RunEndCause?,
+			failure: SimulationException?,
+			stopTime: Double?
+		): String? {
+			if (cause == null || cause in GOOD_ENDS || failure == null) return null
+			return RunFailureSentence.of(failure, stopTime)
 		}
 
 		private fun ticks(value: Long?): String = value?.let { "$it ticks" } ?: NONE
