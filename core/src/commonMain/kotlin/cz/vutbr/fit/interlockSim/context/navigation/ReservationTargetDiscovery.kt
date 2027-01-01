@@ -713,6 +713,22 @@ internal class ReservationTargetDiscovery(
 			.any { path -> isDrivableRoute(path, next, target) }
 
 	/**
+	 * The switch-legal routes from [start] to [target] that a train can drive: each leaves through the forward section
+	 * of [start] ([resolveForwardSection]) and ends facing the train ([isDrivableRoute]). Empty when [start] has no
+	 * forward section. Blocks and switch locks are not judged here. Read by the stall deferral of a planned run
+	 * (Issue #1986).
+	 */
+	fun forwardRoutesTo(
+		start: OrientedPathSeparator,
+		target: DynamicPathSeparator
+	): List<List<TrackSection>> {
+		val (_, next) = resolveForwardSection(start, "forwardRoutesTo", warnOnMiss = false) ?: return emptyList()
+		return navigator
+			.findAllSwitchConstrainedPaths(start, target, DEFAULT_MAX_PATH_DEPTH)
+			.filter { path -> isDrivableRoute(path, next, target) }
+	}
+
+	/**
 	 * Whether the switch-legal route [path] to [target] leaves through [next] and, for a signal, ends
 	 * facing the train at the route's own last section. An empty path (which the walk answers for the
 	 * start itself, see the visited-key note in [findNextSemaphoresVia]) starts no route — that is why
