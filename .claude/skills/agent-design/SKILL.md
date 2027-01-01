@@ -95,6 +95,12 @@ Do the steps in this order. Each arrow is a handover with a written result.
   model, Koog version and hardware state it was measured on.
 - **Run a cheap live check on the first change of what the model reads** (a prompt, a tool schema, a
   message format). A V2 format stalled in 3 of 6 runs, and that showed only late (#1736).
+- **Start a new role once before its review**, also after a change of its duties or of the way it starts; not after a
+  change of wording. The calling session starts each form once, with a small harmless task, and the role lists each
+  place where it must guess. Play through one failure, the most likely one; read the others through on paper. This is
+  no dispatcher run and needs no approved hours. If only the owner can start a form, ask for that start before the
+  review, or name the form as unproven in the pull request. In #1993 the review found 11 points, and the first real
+  run of the second form found 12 more, of which 8 changed the text.
 - **Do not build behind an open live gate.** If a live run decides whether the design works, run it
   before the next PRs, not after them.
 - **Simple first.** The first level must be reachable with today's model, Koog version and GPU. A goal
