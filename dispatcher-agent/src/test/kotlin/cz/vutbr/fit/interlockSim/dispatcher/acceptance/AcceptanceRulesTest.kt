@@ -414,6 +414,18 @@ class AcceptanceRulesTest {
 	}
 
 	@Test
+	fun `item 8 prefers FAIL over NOT_MEASURED`() {
+		val mixed =
+			listOf(
+				wiredRun("r0"),
+				wiredRun("r1").copy(longestSkippedOfferStreakSimSeconds = null),
+				wiredRun("x", "TIMEOUT_ABORT")
+			)
+
+		assertThat(AcceptanceRules.wired("c", mixed).verdict).isEqualTo(Verdict.FAIL)
+	}
+
+	@Test
 	fun `item 8 reports the quiet times and does not judge them`() {
 		val quiet = wiredRun("x").copy(quietSeconds = 500.0, queuedTrainCouldEnter = true, queuedQuietSeconds = 300.0)
 

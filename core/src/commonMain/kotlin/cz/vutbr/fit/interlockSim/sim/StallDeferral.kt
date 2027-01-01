@@ -19,7 +19,8 @@ import cz.vutbr.fit.interlockSim.sim.Train.Companion.OWNERSHIP_CONFLICT_ERROR_HO
  * [StandstillClock.STANDSTILL_SECONDS] without a break, and never before
  * [OWNERSHIP_CONFLICT_ERROR_HORIZON_SECONDS] of waiting. The support is sampled every
  * [StandstillClock.ASK_EVERY_SECONDS] and asked once more before a stop, so a shorter support can be missed. A free
- * route that nobody sets is no support. A train with no port (a run without a dispatcher, [MultiTrainLoop]) keeps the
+ * route that nobody sets is no support. A train with no port (a run without a dispatcher;
+ * `MultiTrainLoop` trains never ask this port) keeps the
  * 180 s stop of Issue #943.
  *
  * Simulation thread only. It is asked inside a wait condition, so it must schedule, activate and terminate nothing.

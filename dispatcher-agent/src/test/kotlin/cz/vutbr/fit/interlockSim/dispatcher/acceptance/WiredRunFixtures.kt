@@ -52,6 +52,21 @@ object WiredRunFixtures {
 			commandStream = stream(listOf(setRoute(drainTick = 2)), trains = 2, entered = 1)
 		)
 
+	/** Item 8 railway review: a natural end with a 61 s skipped offer and an accepted hold. */
+	fun railwayReviewSnapshot(runId: String): DispatcherRunSnapshot =
+		cleanSnapshot(runId).copy(
+			longestSkippedOfferStreakSimSeconds = 61.0,
+			railwayOutcome = RailwayOutcome(endTime = END_TIME, capacityShownToDispatcher = 2),
+			commandStream = stream(listOf(setRoute(drainTick = 2), holdTrain(drainTick = 3)), trains = 2, entered = 1)
+		)
+
+	/** Item 8 fail: a natural end with the circuit breaker open at the end. */
+	fun breakerOpenSnapshot(runId: String): DispatcherRunSnapshot =
+		cleanSnapshot(runId).copy(
+			railwayOutcome = RailwayOutcome(endTime = END_TIME, capacityShownToDispatcher = 2),
+			circuitBreakerState = LlmCircuitBreaker.State.OPEN
+		)
+
 	fun setRoute(
 		drainTick: Long,
 		result: String = "Reserved"

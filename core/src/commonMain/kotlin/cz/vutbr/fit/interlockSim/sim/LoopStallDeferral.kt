@@ -91,10 +91,12 @@ internal class LoopStallDeferral(
 			val waiting = stances.mapNotNull { (name, stance) -> (stance as? Stance.Waits)?.let { name to it.routes } }.toMap()
 			waiting.forEach { (name, routes) -> routes.forEach { graph.addRoute(name, it) } }
 			val progressing = stances.filterValues { it == Stance.Progresses }.keys
+			// CandidateBlockerScan.scan never attributes a block or switch to the waiter itself, so an empty blocker
+			// set is the only "free" shape (WaitForGraph.addRoute strips self-blockers).
 			return WaitPicture(
 				progressing = progressing,
 				backed = graph.backedWaiters(progressing),
-				freeRoute = waiting.filter { (name, routes) -> routes.any { route -> route.all { it == name } } }.keys,
+				freeRoute = waiting.filter { (name, routes) -> routes.any { route -> route.isEmpty() } }.keys,
 				atStop = stances.filterValues { it == Stance.AtStop }.keys,
 				waiters = waiting.keys,
 				graph = graph
@@ -136,6 +138,10 @@ internal class LoopStallDeferral(
 			}
 		}
 
+		/**
+		 * The aspect the train's reserved target shows. Both [FrontStand.SIGNAL] mark sites pass a
+		 * [DynamicRailSemaphore] today; the [DynamicInOut] branch is fail-safe and untested by name.
+		 */
 		private fun allows(at: DynamicPathSeparator): Boolean =
 			when (at) {
 				is DynamicRailSemaphore -> at.signal.isAllowing()

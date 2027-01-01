@@ -531,7 +531,7 @@ class Train :
 					if (stallDeferralSource() == null) {
 						"the run stops after ${OWNERSHIP_CONFLICT_ERROR_HORIZON_SECONDS.toInt()} s"
 					} else {
-						"the run stops only if no route can clear, or if a free route is not set"
+						"the run stops only if no train ahead can clear its route, or if a free route is not set"
 					}
 				logger.warn {
 					if (atOrigin) {

@@ -243,9 +243,17 @@ object ScriptedAcceptance {
 	class Sweep(
 		private val perCell: Int = 3,
 		private val endCause: RunEndCause? = RunEndCause.NATURAL_COMPLETION,
-		/** The last of the runs goes silent late ([WiredRunFixtures.lateSilentSnapshot]). */
-		private val lateSilent: Boolean = false
+		/** What the last of the runs shows ([WiredRunFixtures.lateSilentSnapshot] and friends). */
+		private val lateRun: LateRun = LateRun.NONE
 	) : WiredRunner {
+		/** What the last of [perCell] runs shows, for the item 8 verdicts. */
+		enum class LateRun {
+			NONE,
+			SILENT,
+			RAILWAY_REVIEW,
+			BREAKER_OPEN
+		}
+
 		override fun run(
 			grid: File,
 			out: File
@@ -254,14 +262,17 @@ object ScriptedAcceptance {
 			val store = DefaultRunSnapshotStore(out.toPath())
 			val points = sweep.expand().take(perCell)
 			points.forEach {
-				val silent = lateSilent && it == points.last()
-				store.write(
-					if (silent) {
-						WiredRunFixtures.lateSilentSnapshot(it.runId)
+				val snapshot =
+					if (it == points.last() && lateRun != LateRun.NONE) {
+						when (lateRun) {
+							LateRun.RAILWAY_REVIEW -> WiredRunFixtures.railwayReviewSnapshot(it.runId)
+							LateRun.BREAKER_OPEN -> WiredRunFixtures.breakerOpenSnapshot(it.runId)
+							else -> WiredRunFixtures.lateSilentSnapshot(it.runId)
+						}
 					} else {
 						WiredRunFixtures.cleanSnapshot(it.runId, endCause)
 					}
-				)
+				store.write(snapshot)
 			}
 			return 0
 		}

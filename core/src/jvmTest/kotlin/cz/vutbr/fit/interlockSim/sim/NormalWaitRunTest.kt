@@ -113,7 +113,7 @@ class NormalWaitRunTest : KoinTestBase() {
 		assertThat(run.endTime, name = "end").isNotNull().isGreaterThan(END_TIME - CONTROL_STEP)
 		assertThat(run.loop.getTrainsExited(), name = "trains that left").isGreaterThan(2)
 		assertThat(run.firstStallWarning, name = "the first stall WARN")
-			.contains("the run stops only if no route can clear, or if a free route is not set")
+			.contains("the run stops only if no train ahead can clear its route, or if a free route is not set")
 	}
 
 	@Test
