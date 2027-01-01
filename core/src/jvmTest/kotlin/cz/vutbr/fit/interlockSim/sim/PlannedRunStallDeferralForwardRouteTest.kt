@@ -94,7 +94,7 @@ class PlannedRunStallDeferralForwardRouteTest : KoinTestBase() {
 	fun `a switch claimed by a standing train on the forward routes leaves the wait unbacked`() {
 		hold(STANDING, block("Y", "zB"))
 		registry.registerSwitches(STANDING, listOf(switch("Y")))
-		hold(MOVING, block("vA", "doA1"))
+		hold(MOVING, block("doA2", "doB2"))
 
 		assertThat(verdict().backedBy).isNull()
 	}
