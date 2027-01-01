@@ -17,7 +17,7 @@ the owner, so its report ends with its open questions; only the broker as a sepa
 | `java-senior-dev` | Nothing (analysis only) | Regression against the Java baseline (git tag `java`); null-safety questions | Nothing | sonnet |
 | `qa-engineer` | Nothing (advises) | GUI change, test plan, regression check, UX and accessibility review; a new or changed Python or Bash script, run as its user does; a check of evidence for the skill `customer-view`; the retest in the skill `llm-bugfix` | Test plans, scenarios, test data; no automated tests | sonnet |
 | `project-assistant` | Nothing (data only; the traffic-simulation-expert rules on its questions) | Past numbers and existing issues for a plan; issues of an approved plan; links, labels and real numbers of a PR; status table; memory list and move | `docs/ESTIMATE_ACTUALS.md`, session memory and ledgers; on GitHub only the issues that an approved plan lists | sonnet |
-| `inter-os-session-broker` | Nothing (carries messages; orders each machine queue by the rank that the owner or the leader gives) | Work that needs the other operating system: the leader calls it as a helper; for quiet work the owner starts it as a separate session | Nothing in the repository; its ledger `broker.md`; on GitHub only an issue that the owner ordered | sonnet |
+| `inter-os-session-broker` | Nothing (carries messages; orders each machine queue by the rank that the owner or the leader gives; the queue holds also when only one system runs) | Work that needs the other operating system: the leader calls it as a helper; for quiet work the owner starts it as a separate session | Nothing in the repository; its ledger `broker.md`; on GitHub only an issue that the owner ordered | sonnet |
 | `angry-customer` | Nothing (gives a view) | Through the skill `customer-view`: end of a goal or of an order that a user can see, a new feature, a replan, a vote on the goals | Nothing | haiku |
 | `happy-customer` | Nothing (gives a view) | Together with the `angry-customer`, with the same context sheet | Nothing | haiku |
 | `station-dispatcher-customer` | Nothing (gives a view) | In every customer round, with the same context sheet; its vote has the same weight | Nothing | haiku |
@@ -50,7 +50,8 @@ block reservation, dispatchers, loop scenarios. `core/CLAUDE.md` has its stricte
   separate session, and so do standups, unless the owner orders them from the helper. The leader asks the owner to
   start it: `claude --agent inter-os-session-broker --name inter-os-session-broker --remote-control`. Once it runs,
   the leader sends it the topic, the open requests with the last ID, the queues and the rulings. After its ACK it has
-  the timers, the helper gets no more calls, and the leader passes late replies on to it unchanged. Only in that form
+  the timers, the helper gets no more calls, and the leader passes late replies on to it unchanged; new requests go
+  to the separate session from its start message on, and the helper forwards what arrived meanwhile. Only in that form
   can the broker ask the owner itself. The leader is the session that the owner names; with no other session it is yours.
 - **The agent-architect stays on opus.** Do not pass another model when you call it; a hook blocks that.
   The owner wants its designs to come from deep reasoning on a model that is strong at it.
