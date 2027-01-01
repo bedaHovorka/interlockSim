@@ -23,6 +23,7 @@ import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.gui.conflict.ConflictResolutionPanel
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.sim.conflict.ConflictDetectedEvent
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_MILLIS
 import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.createMockShuntingContext
 import io.mockk.every
@@ -424,4 +425,4 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 }
 
 /** Bound on the wait for the monitor to clear a reported STOPPED; a guard, never a duration under test. */
-private const val RUNNER_CLEAR_BOUND_MILLIS = 30_000L
+private const val RUNNER_CLEAR_BOUND_MILLIS = HANG_GUARD_MILLIS

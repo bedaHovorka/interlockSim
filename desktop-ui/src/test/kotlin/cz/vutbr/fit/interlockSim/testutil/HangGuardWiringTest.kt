@@ -26,7 +26,10 @@ import java.util.concurrent.TimeUnit
  *
  * It also keeps the short timeouts out: a `@Timeout` of 15 s or less fails on a loaded machine although nothing is
  * broken. The scan reads the test sources of the module (the working directory of the test task) and skips comment
- * lines, so a KDoc example is allowed. It sees only a number literal, not a named constant.
+ * lines, so a KDoc example is allowed. It sees only a number literal: a short limit must not hide in a named
+ * constant (today the scan's named-constant survivors carry 120 s and 150 s, both well above the wait guards), and
+ * an `@Timeout` without a value does not compile, so no shorter form exists. A trailing comment on a code line can
+ * raise a false alarm; failing on a comment is the safe direction.
  */
 class HangGuardWiringTest {
 	@Test

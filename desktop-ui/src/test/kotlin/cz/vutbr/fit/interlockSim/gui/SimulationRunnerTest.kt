@@ -246,7 +246,7 @@ class SimulationRunnerTest {
 
 		try {
 			runner.start()
-			started.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)
+			assertThat(started.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 			runner.start() // second call — should not invoke context.run again
 			runner.start()
 		} finally {
@@ -280,7 +280,7 @@ class SimulationRunnerTest {
 		}
 
 		runner.start()
-		started.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)
+		assertThat(started.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 		runner.stop()
 
 		assertThat(interrupted.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()

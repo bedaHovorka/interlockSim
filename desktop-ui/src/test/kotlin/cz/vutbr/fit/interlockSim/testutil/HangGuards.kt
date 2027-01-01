@@ -15,7 +15,8 @@ package cz.vutbr.fit.interlockSim.testutil
  * seconds runs out although nothing is broken.
  *
  * The waits of one test together stay below the default timeout of a test method (180 s, `desktop-ui/build.gradle.kts`),
- * so that the wait fails first, with its own message. A test needs no `@Timeout` of its own.
+ * so that the wait fails first, with its own message; a hold may equal the timeout, because it releases, also on a
+ * failure. A test needs no `@Timeout` of its own.
  */
 const val HANG_GUARD_SECONDS = 30L
 

@@ -275,6 +275,12 @@ class RebaselineTest(unittest.TestCase):
             "DispatcherAgentTest#long": ("10", "10", "lower"),
             "DispatcherAgentTest#short": ("10", "10", "lower"),
         }, "proposal_s", "new_s", "action")
+        # every invocation measures 1 s, so each module's proposal is clamped by its floor: name it
+        for module, floor in floors.items():
+            for method in currents:
+                target = f"{module.title().replace('-', '')}Test#{method}"
+                reason = rows[target]["reason"]
+                self.assertIn(f"module floor: {floor} s", reason, f"{target}: {reason}")
 
     def test_apply_lowers_no_desktop_ui_value_below_the_floor(self):
         functions = [function(f"at{value}", "@Test", timeout(value)) for value in (20, 60, 180, 300)]

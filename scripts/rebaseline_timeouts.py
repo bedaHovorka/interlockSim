@@ -36,7 +36,8 @@ Rule
     new      = min(current, proposal)                              (never raise a value)
     The floor is floor_s in MODULES: 10 s, but 180 s for desktop-ui. There a short limit fails on a
     loaded machine although nothing is broken (Issue #1935), so no value is lowered below the default
-    timeout of its test methods, and one at or below it is never lowered.
+    timeout of its test methods, and one above it is lowered at most to it (a 300 s desktop-ui limit
+    with a small p95 becomes exactly 180 s), while one at or below it is never lowered.
     Method-level @Timeout: p95 over every invocation (each repetition / parameter set).
     Class-level @Timeout: the highest per-method p95 among the methods it governs (own methods,
     @Nested classes without their own value, inherited test methods); a method's sample per run is
@@ -945,6 +946,7 @@ def decide_row(a, index: Index, data: Samples, repo: Path, include_coupled: bool
     reason = exclusion_reason(index, a, kc, m, include_coupled, include_ollama)
     action = "excluded" if reason is not None else None
     if action is None:
+        floor = MODULES[a.module]["floor_s"]
         samples = list(data.cls_samples.get(key, {}).values()) if a.scope == "class" else data.inv_samples.get(key, [])
         if a.seconds is None:
             action, reason = "constant", "the value is no literal: never rewritten"
@@ -985,7 +987,7 @@ def decide_row(a, index: Index, data: Samples, repo: Path, include_coupled: bool
             p = p95(worst[1])
         else:
             p = p95(samples)
-        proposal = round_up_grid(max(FACTOR * p, MODULES[a.module]["floor_s"]))
+        proposal = round_up_grid(max(FACTOR * p, floor))
         row["p95_s"] = f"{p:.3f}"
         row["x3_p95_s"] = f"{FACTOR * p:.3f}"
         guard = JOIN_GUARD.get((a.file.name, a.method))
@@ -994,6 +996,10 @@ def decide_row(a, index: Index, data: Samples, repo: Path, include_coupled: bool
             if above_wait > proposal:
                 proposal = above_wait
                 row["reason"] = f"join guard: in-body wait {guard} s needs a timeout above it"
+        if not row["reason"] and FACTOR * p < floor:
+            # the proposal is clamped by the floor, not driven by a measurement: name the floor that held
+            cause = " from the default timeout of its test methods (Issue #1935)" if a.module == "desktop-ui" else ""
+            row["reason"] = f"module floor: {floor} s{cause}"
         row["proposal_s"] = proposal
         if proposal < a.seconds:
             row["action"], row["new_s"] = "lower", proposal

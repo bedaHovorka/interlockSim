@@ -1443,12 +1443,17 @@ measured run needs more.
 of a few seconds runs out although nothing is broken. `desktop-ui/build.gradle.kts` therefore gives every
 test method of `test` and `integrationTest` a default timeout of 180 s; an explicit `@Timeout` still
 wins, and `heavyTest` has no such default. The default does not cover lifecycle methods such as
-`@BeforeEach`, and a test that ignores the interrupt still needs `threadMode = SEPARATE_THREAD`. A wait
+`@BeforeEach` (their designated properties are `junit.jupiter.execution.timeout.beforeeach.method.default`
+and `junit.jupiter.execution.timeout.aftereach.method.default`), and a test that ignores the interrupt
+still needs `threadMode = SEPARATE_THREAD`; a separate thread only aborts the test and leaks the stuck
+thread, and a non-daemon one keeps the fork JVM from exiting until Gradle force-kills it. A wait
 inside a test (latch, join, poll with a deadline) uses the constants of
 [`testutil/HangGuards.kt`](../desktop-ui/src/test/kotlin/cz/vutbr/fit/interlockSim/testutil/HangGuards.kt):
 `HANG_GUARD_SECONDS` or `HANG_GUARD_MILLIS` for a wait on the test thread, `HOLD_GUARD_SECONDS` for a fake
 run that holds until the test releases it. The waits of one test together stay below its timeout, so that
-the wait fails first, with its own message.
+the wait fails first, with its own message (a hold may equal the timeout; it releases, also on a failure).
+A short `@Timeout` of 15 s or less must not come back. The tripwire scan (`HangGuardWiringTest`) sees a
+number literal only: hiding a short limit in a named constant would evade it and stays against the rule.
 
 ## Parameterized Tests (JUnit)
 

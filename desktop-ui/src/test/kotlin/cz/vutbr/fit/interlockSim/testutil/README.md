@@ -68,6 +68,11 @@ The `testutil` package provides:
   splices (`withDeadEndTrack()`, `withoutThroughRoute()`, `twoLoopsInSeries()`) built by
   textual surgery under `check(...)` guards so a layout refactor fails loudly, and
   `trackLengths()` / `writeBelowWorkingDirectory()` for the context-building paths
+- **HangGuards** - the hang-guard constants of the desktop-ui tests (Issue #1935):
+  `HANG_GUARD_SECONDS` / `HANG_GUARD_MILLIS` (30) bound a wait that must happen,
+  `HOLD_GUARD_SECONDS` (180) holds a fake run until its test releases it, also on a
+  failure; the default test-method timeout (180 s) is wired in
+  `desktop-ui/build.gradle.kts` and pinned by **HangGuardWiringTest**
 
 Shared fixture-library helpers from `:core-test` (same package, KMP `commonMain`) are also
 visible here: `ContextTracker` (the registry behind `tracked()`), `runSampled` (listener-wiring
