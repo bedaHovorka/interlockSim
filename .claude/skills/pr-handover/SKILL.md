@@ -118,8 +118,9 @@ steps 2 to 4 and 6.
      result, not a pass.
 
 8. **Hand over.** First do step 9, if it applies to this PR. Write the message for the squash merge into
-   `~/Desktop/<PR number>.txt`: the title, what changed and why, the `Closes` lines of the PR text, and the
-   attribution lines of the session. One file per PR, also in a stack. On a rebase or a new handover of the same PR,
+   `~/Desktop/<PR number>.txt`: the title, what changed and why, and the `Closes` lines of the PR text. It has
+   no `Co-Authored-By:`, `Claude-Session:` or other trailer lines (owner, 2027-01-01); the commits on the branch keep
+   theirs. One file per PR, also in a stack. On a rebase or a new handover of the same PR,
    update the file that the earlier handover made (a reviewer session updates it after its commits, `pr-review`,
    step 9). Do not overwrite a file that this work did not create. The PR text says what changed, what was checked with its numbers, what is not done, the
    answer of the skill `heavy-tests` (the result, "not needed", or "needed, not run"), and "needs a reviewer session before the merge". Role reviews inside the build session do not replace that session. Always
