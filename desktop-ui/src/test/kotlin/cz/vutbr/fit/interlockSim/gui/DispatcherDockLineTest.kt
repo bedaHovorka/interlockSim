@@ -228,13 +228,14 @@ class DispatcherDockLineTest {
 				DispatcherDockValues(
 					DockQueueFigures(high = null, low = 0, emergency = 1, oldestAgeSteps = null),
 					LastSilentCycle(SilentCycleCause.TRANSPORT, simTime = 3_725.0, skippedTrains = 2),
-					waitingTrains = listOf(WaitingTrain("Train #1", null))
+					waitingTrains = listOf(WaitingTrain("Train #1", null)),
+					atRunEnd = true
 				)
 			assertThat(panel.dockSource?.invoke(), name = "the frozen source").isEqualTo(shown)
 			panel.refreshDockLines()
 			assertThat(panel.queueText).isEqualTo("Queues: low 0 +E 1")
 			assertThat(panel.lastCycleText).isEqualTo("Last cycle: silent (TRANSPORT) at T=01:02:05, 2 trains skipped")
-			assertThat(panel.waitingLines).containsExactly("Train #1: no refusal recorded")
+			assertThat(panel.waitingLines).containsExactly("At run end:", "Train #1: no refusal recorded")
 		}
 	}
 

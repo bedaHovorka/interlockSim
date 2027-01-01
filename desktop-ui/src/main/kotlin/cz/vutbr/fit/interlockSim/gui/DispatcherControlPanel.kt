@@ -284,14 +284,18 @@ class DispatcherControlPanel : JPanel() {
 		val values = dockSource?.invoke()
 		show(queueLabel, DispatcherDockLines.queueLine(values?.queues))
 		show(lastCycleLabel, DispatcherDockLines.lastCycleLine(values?.lastSilentCycle))
-		showWaiting(if (values == null) emptyList() else values.waitingTrains)
+		showWaiting(if (values == null) emptyList() else values.waitingTrains, values?.atRunEnd == true)
 		val unreachable = DispatcherDockLines.unreachableLine(values?.reachability)
 		show(unreachableLabel, unreachable.orEmpty())
 		if (unreachableRow.isVisible != (unreachable != null)) unreachableRow.isVisible = unreachable != null
 	}
 
-	private fun showWaiting(waiting: List<WaitingTrain>?) {
-		waitingLines = DispatcherDockLines.waitingLines(waiting)
+	private fun showWaiting(
+		waiting: List<WaitingTrain>?,
+		atRunEnd: Boolean
+	) {
+		val lines = DispatcherDockLines.waitingLines(waiting)
+		waitingLines = if (atRunEnd && waiting != null) listOf(DispatcherDockLines.AT_RUN_END) + lines else lines
 		val text = MODEL_LINE_TAG + waitingLines.joinToString("<br>") { htmlEscaped(it) } + MODEL_LINE_END
 		if (waitingLabel.text != text) waitingLabel.text = text
 		val details =
