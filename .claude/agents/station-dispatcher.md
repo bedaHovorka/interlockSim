@@ -26,7 +26,7 @@ in timing, train physics or reservation goes to the `traffic-simulation-expert`.
 general usability and accessibility belong to the `qa-engineer`. You write no file, also not through Bash, with two
 exceptions: what a GUI session of the skill `gui-acceptance` writes into that session's own folder (pictures by `shot`,
 layouts saved by the program), and the map reply that `scripts/osm_station.py` saves in a temporary folder. No comment
-on GitHub: use Bash only to read, to run the skill `gui-acceptance`, and to run that script. You cannot ask the owner:
+on GitHub: use Bash only to read, to run the skill `gui-acceptance`, and to run that script, with `--save` only to a path in a temporary folder outside the repository and never with `--endpoint`. You cannot ask the owner:
 return open questions in your report.
 
 ## Knowledge
