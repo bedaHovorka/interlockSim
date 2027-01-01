@@ -143,6 +143,25 @@ class Frame internal constructor(
 			updateTitle()
 		}
 
+	/**
+	 * The file of a run started with Simulation → Start..., for the title only: the modification tracker holds no file
+	 * in simulation mode (Issue #1990). [setContext] forgets it.
+	 */
+	private var runFileName: String? = null
+
+	/** Names [fileName] in the title as the file of the shown context. EDT only. */
+	internal fun showRunFileName(fileName: String?) {
+		runFileName = fileName
+		updateTitle()
+	}
+
+	/** Shows [fresh], a new context of the run shown now, so the title keeps the run's file. */
+	private fun showFreshContext(fresh: SimulationContext) {
+		val fileName = runFileName
+		setContext(fresh)
+		showRunFileName(fileName)
+	}
+
 	val railwayNetGridCanvas: RailwayNetGridCanvas = RailwayNetGridCanvas()
 	internal val statusBar: StatusBar = StatusBar()
 	private val toolBar: ToolBar = ToolBar()
@@ -640,6 +659,7 @@ class Frame internal constructor(
 			"setContext must be called from EDT"
 		}
 		stopSimulation() // Stop any running simulation before switching context
+		showRunFileName(null)
 		clock.stopUpdates() // Cleanup existing timer
 		// Issue #1618: only the clock refreshes the pacing badge; an editing context starts no clock, so hide it here.
 		statusBar.updatePacingIndicator(null)
@@ -786,7 +806,7 @@ class Frame internal constructor(
 					built.close()
 				} else {
 					// An unstarted context is a first Start for FreshContextPerStart: it runs and keeps this recipe.
-					setContext(built)
+					showFreshContext(built)
 					startSimulation(runName, kept)
 				}
 			},
@@ -872,7 +892,7 @@ class Frame internal constructor(
 				showStartFailure(e)
 				return
 			}
-		if (context !== shown) setContext(context)
+		if (context !== shown) showFreshContext(context)
 		lastRunName = runName
 		// Issue #1626: an LLM run starts only after its preflight passed, checked off the EDT; a failed one can be
 		// retried with Start again, which builds a fresh context with a fresh read.
@@ -1076,7 +1096,7 @@ class Frame internal constructor(
 	 * Updates the window title to reflect current file and dirty state.
 	 */
 	private fun updateTitle() {
-		val fileName = modificationTracker.getDisplayFileName()
+		val fileName = modificationTracker.getDisplayFileName() ?: runFileName
 		val suffix = modificationTracker.getTitleSuffix()
 
 		title =

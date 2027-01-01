@@ -17,6 +17,7 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isNotEqualTo
 import assertk.assertions.isNotNull
+import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.PROGRAM_FULL_NAME
 import cz.vutbr.fit.interlockSim.context.SimulationContext
@@ -420,6 +421,35 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 			// Title should now contain the filename
 			assertThat(frame.title).contains("vyhybna.xml")
 			assertThat(frame.title).isNotEqualTo(PROGRAM_FULL_NAME)
+		}
+	}
+
+	@Test
+	@DisplayName("Simulation Start from a file names the file in the title and leaves the tracker empty (#1990)")
+	fun startFromFileNamesTheFileInTheTitle() {
+		val context = createMockShuntingContext()
+		runOnEDT {
+			startSimulationFromFile(frame, context, File("dir", "vyhybna.xml"), RunRecipe { createMockShuntingContext() })
+		}
+		try {
+			runOnEDT {
+				assertThat(frame.title).isEqualTo("$PROGRAM_FULL_NAME - vyhybna.xml")
+				assertThat(frame.modificationTracker.getCurrentFile()).isNull()
+				assertThat(frame.modificationTracker.isDirty()).isFalse()
+			}
+		} finally {
+			frame.stopSimulationAndAwaitStopped()
+		}
+		// A second Start runs a fresh context of the same file, which keeps the name.
+		runOnEDT { frame.startSimulation() }
+		try {
+			runOnEDT { assertThat(frame.title, name = "second start").isEqualTo("$PROGRAM_FULL_NAME - vyhybna.xml") }
+		} finally {
+			frame.stopSimulationAndAwaitStopped()
+		}
+		runOnEDT {
+			frame.setContext(createMockShuntingContext())
+			assertThat(frame.title, name = "after another context").isEqualTo(PROGRAM_FULL_NAME)
 		}
 	}
 }
