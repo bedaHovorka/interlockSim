@@ -579,7 +579,7 @@ class ShuntingLoop(
 	private fun queueGeneratedTrain(train: Train) {
 		// Issue #1580: the train reads this loop's hold table for the hold-aware stall horizon.
 		train.holdEvaluatorSource = { holdEvaluator }
-		// Issue #1675: the train asks this loop's stall deferral at its 180 s horizon; null unless armed.
+		// Issues #1675, #1976: the train asks this loop's stall deferral whether its wait is normal; null unless armed.
 		train.stallDeferralSource = { stallDeferral }
 		unapprowedTrains.addLast(train)
 		trainsEnteredCount++
@@ -1109,36 +1109,31 @@ class ShuntingLoop(
 	 */
 	var holdEvaluator: TrainHoldEvaluator? = null
 
-	/** The stall deferral of Issue #1675, or `null` (the 180 s stop of Issue #943); see [installStallDeferral]. */
-	private var stallDeferral: StallDeferral? = null
+	/** The stall deferral of Issues #1675 and #1976, or `null` (the 180 s stop of #943); see [installStallDeferral]. */
+	internal var stallDeferral: StallDeferral? = null
+
+	/** Whether [installStallDeferral] was called. */
+	val isStallDeferralArmed: Boolean get() = stallDeferral != null
 
 	/**
-	 * Arms the stall deferral of Issue #1675 for a run with planned entries and a planned dwell: a train's wait that a
-	 * train ahead backs ([PlannedRunStallDeferral]) is not stopped at 180 s but re-checked every 60 s, up to
-	 * [StallDeferral.hardBoundFor] of [longestPlannedDwellSeconds], the longest planned dwell of the run's train list.
-	 * A no-op without planned entries or with no positive dwell, so every other run keeps the 180 s stop byte for
-	 * byte. Call it before `context.run()`, on the thread that builds the context.
+	 * Arms the stall rule of Issue #1976: a train waits as long as a train ahead can still clear its route, and the
+	 * run stops only at a standstill ([StallDeferral]). Every wiring with a dispatcher calls it, before
+	 * `context.run()`, on the thread that builds the context. It is never a default: without a dispatcher nobody can
+	 * set a route, so such a loop keeps the 180 s stop.
 	 */
-	fun installStallDeferral(longestPlannedDwellSeconds: Double) {
-		if (plannedArrivals == null || longestPlannedDwellSeconds <= 0.0) return
+	fun installStallDeferral() {
 		val routing = env.getRoutingServices()
 		stallDeferral =
-			PlannedRunStallDeferral(
-				hardBoundSeconds = StallDeferral.hardBoundFor(longestPlannedDwellSeconds),
+			LoopStallDeferral(
 				trains = { approwedTrains },
-				held = { holdEvaluator?.isHeld(it) == true },
+				holds = { holdEvaluator },
 				inputs = { latestObservation.innerBlockInputs + latestObservation.outerBlockInputs },
 				targetQuery = reservationTargetQuery,
 				discovery = ReservationTargetDiscovery(routing.getTopologyNavigator(), env),
+				navigation = trainNavigationService,
 				registry = registry
 			)
 	}
-
-	/** The hard bound of a deferred wait (Issue #1675); `null` while no stall deferral is armed. */
-	val stallDeferralBoundSeconds: Double? get() = stallDeferral?.hardBoundSeconds
-
-	/** Clause (c) of [hasActionableWork] (ADR part 1b O4): whether a held train has no route ahead. */
-	private fun heldWithoutRoute(): Boolean = holdEvaluator?.hasHeldTrainWithoutRoute() == true
 
 	/**
 	 * Whether some train has work that only a dispatcher command can move on (Issue #1485, the predicate of
@@ -1151,21 +1146,29 @@ class ShuntingLoop(
 	 *   station dwell, with the signal ahead within [STANDING_AT_SEPARATOR_TOLERANCE]
 	 *   (`distanceToSignalAhead() <= tolerance`, the test of [isStandingAwaitingExtension]); the code reads
 	 *   neither the signal's aspect nor a route, so a train held at a signal that shows free counts too;
-	 * - (c) a held train has no route ahead ([heldWithoutRoute], the hold table of [holdEvaluator]);
+	 * - (c) a held train has no route ahead (the hold table of [holdEvaluator]);
 	 * - (d) an InOut refuses a train's entry ([hasRefusedEntry], Issue #1457).
+	 *
+	 * With a stall deferral a train of (b) or (c) is no open work while it waits normally
+	 * ([WaitPicture.waitsNormally], Issue #1976): a train ahead will clear its route, or its hold ends without a
+	 * command, and none of its routes is free now. A free route that nobody sets is open work, also when another
+	 * route of the train is about to clear.
 	 *
 	 * Reads only kernel state that the simulation thread owns, so the verdict replays. **Simulation thread
 	 * only**, at the control step. `false` while the loop is not active ([isSimActive]): before its start and
 	 * after its end or stop nothing is actionable (and the InOut workers may not exist yet).
 	 */
-	fun hasActionableWork(): Boolean =
-		simActive &&
-			(
-				canAdmitQueuedTrain() ||
-					approwedTrains.any(::isStandingAtStopSignal) ||
-					heldWithoutRoute() ||
-					hasRefusedEntry()
-			)
+	fun hasActionableWork(): Boolean = simActive && (canAdmitQueuedTrain() || hasRefusedEntry() || hasStandingWork())
+
+	/** Clauses (b) and (c) of [hasActionableWork]. */
+	private fun hasStandingWork(): Boolean {
+		val standing =
+			approwedTrains.filter(::isStandingAtStopSignal).map { it.name } +
+				holdEvaluator?.heldTrainsWithoutRoute().orEmpty()
+		if (standing.isEmpty()) return false
+		val picture = stallDeferral?.picture() ?: return true
+		return standing.any { !picture.waitsNormally(it) }
+	}
 
 	/** Clause (a) of [hasActionableWork]: a queued train would pass the capacity gate. */
 	private fun canAdmitQueuedTrain(): Boolean = unapprowedTrains.isNotEmpty() && approwedTrains.size < stationCapacity

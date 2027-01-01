@@ -11,9 +11,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.acceptance
 
 import cz.vutbr.fit.interlockSim.dispatcher.ResettingServerSocketFactory
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
-import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
-import cz.vutbr.fit.interlockSim.dispatcher.planner.runSnapshot
 import cz.vutbr.fit.interlockSim.dispatcher.sweep.SweepGrid
 import cz.vutbr.fit.interlockSim.dispatcher.trial.ChatTurn
 import kotlinx.serialization.json.Json
@@ -244,16 +242,37 @@ object ScriptedAcceptance {
 	/** An `aiSweep` that writes [perCell] run JSONs per grid, each ending with [endCause]. */
 	class Sweep(
 		private val perCell: Int = 3,
-		private val endCause: RunEndCause? = RunEndCause.NATURAL_COMPLETION
+		private val endCause: RunEndCause? = RunEndCause.NATURAL_COMPLETION,
+		/** What the last of the runs shows ([WiredRunFixtures.lateSilentSnapshot] and friends). */
+		private val lateRun: LateRun = LateRun.NONE
 	) : WiredRunner {
+		/** What the last of [perCell] runs shows, for the item 8 verdicts. */
+		enum class LateRun {
+			NONE,
+			SILENT,
+			RAILWAY_REVIEW,
+			BREAKER_OPEN
+		}
+
 		override fun run(
 			grid: File,
 			out: File
 		): Int {
 			val sweep = Json.decodeFromString(SweepGrid.serializer(), grid.readText())
 			val store = DefaultRunSnapshotStore(out.toPath())
-			sweep.expand().take(perCell).forEach {
-				store.write(runSnapshot(runId = it.runId, arm = DispatcherArm.LLM_TOOL_CALLING).copy(endCause = endCause))
+			val points = sweep.expand().take(perCell)
+			points.forEach {
+				val snapshot =
+					if (it == points.last() && lateRun != LateRun.NONE) {
+						when (lateRun) {
+							LateRun.RAILWAY_REVIEW -> WiredRunFixtures.railwayReviewSnapshot(it.runId)
+							LateRun.BREAKER_OPEN -> WiredRunFixtures.breakerOpenSnapshot(it.runId)
+							else -> WiredRunFixtures.lateSilentSnapshot(it.runId)
+						}
+					} else {
+						WiredRunFixtures.cleanSnapshot(it.runId, endCause)
+					}
+				store.write(snapshot)
 			}
 			return 0
 		}
@@ -286,7 +305,7 @@ object ScriptedAcceptance {
 			sweep.expand().filter { it.runId !in existing }.forEach {
 				val attempt = attempts.merge(it.runId, 1, Int::plus)!!
 				val cause = if (it.runId in crashing && attempt <= crashes) RunEndCause.CRASH else RunEndCause.NATURAL_COMPLETION
-				store.write(runSnapshot(runId = it.runId, arm = DispatcherArm.LLM_TOOL_CALLING).copy(endCause = cause))
+				store.write(WiredRunFixtures.cleanSnapshot(it.runId, cause))
 			}
 			return 0
 		}

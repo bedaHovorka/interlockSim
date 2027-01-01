@@ -33,7 +33,7 @@ import org.junit.jupiter.api.Test
 import org.koin.core.component.get
 
 /**
- * The verdict of [PlannedRunStallDeferral] backs a wait only over a route that leaves through the forward section of the
+ * The verdict of [LoopStallDeferral] backs a wait only over a route that leaves through the forward section of the
  * signal the train waits at and ends facing the train (Issue #1986, the rule of Issue #1922).
  *
  * The layout is the resource [NetworkResources.FORWARD_ROUTE_RING_XML]: vyhybna with one signal-free closing
@@ -52,7 +52,7 @@ import org.koin.core.component.get
  * ```
  */
 @DisplayName("Stall deferral reads only the forward routes (Issue #1986)")
-class PlannedRunStallDeferralForwardRouteTest : KoinTestBase() {
+class LoopStallDeferralForwardRouteTest : KoinTestBase() {
 	private lateinit var context: DefaultSimulationContext
 	private lateinit var registry: PathReservationRegistry
 
@@ -108,15 +108,15 @@ class PlannedRunStallDeferralForwardRouteTest : KoinTestBase() {
 		val waiter = train(WAITER, stand = FrontStand.PATH_WAIT, at = semaphore("doB1"))
 		val trains =
 			listOf(waiter, train(STANDING, stand = FrontStand.SIGNAL), train(MOVING, stand = null, velocity = 10.0))
-		return PlannedRunStallDeferral(
-			hardBoundSeconds = 600.0,
+		return LoopStallDeferral(
 			trains = { trains },
-			held = { false },
+			holds = { null },
 			inputs = { emptyList() },
 			targetQuery = context.getRoutingServices().getReservationTargetQuery(),
 			discovery = ReservationTargetDiscovery(context.getRoutingServices().getTopologyNavigator(), context),
+			navigation = context.getRoutingServices().getTrainNavigationService(),
 			registry = registry
-		).verdict(WAITER)
+		).picture().verdictOf(WAITER)
 	}
 
 	private fun train(
@@ -129,7 +129,7 @@ class PlannedRunStallDeferralForwardRouteTest : KoinTestBase() {
 			every { name } returns trainName
 			every { terminated() } returns false
 			every { frontStand } returns stand
-			every { pathWaitAt } returns at
+			every { standsAt } returns at
 			every { getVelocity() } returns velocity
 			every { isStationDwelling } returns false
 			every { plannedReadySecond } returns null

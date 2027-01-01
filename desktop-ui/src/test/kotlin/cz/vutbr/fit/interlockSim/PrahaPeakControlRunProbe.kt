@@ -34,7 +34,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * - every control step on the simulation thread ([attach]): whether some train has actionable work, read after the
  *   wired control step ([ShuntingLoop.hasActionableWork], the predicate of the idle-work trigger, in its order);
  * - the WARN and ERROR lines of the simulation package ([StallLogCapture]): the 60 s stall WARNs and the
- *   180 s error stops of `Train.waitForPathOrReportStall`, each with the simulated second it was logged at.
+ *   error stops of `Train.waitForPathOrReportStall`, each with the simulated second it was logged at.
  *
  * The rule-based arm sends no hold (R44), so no wait of a control run is a held wait.
  */
@@ -206,28 +206,20 @@ internal class PrahaPeakControlRunProbe {
 	) : AppenderBase<ILoggingEvent>() {
 		private val logger = LoggerFactory.getLogger(SIM_PACKAGE) as Logger
 
-		/** `Train`'s logger, raised to INFO during the capture for its one deferral line per wait (Issue #1675). */
-		private val trainLogger = LoggerFactory.getLogger(TRAIN_LOGGER) as Logger
-		private var trainLevel: Level? = null
-
 		override fun append(event: ILoggingEvent) {
-			val deferral = event.level == Level.INFO && STALL_DEFERRAL in event.formattedMessage
-			if (!deferral && !event.level.isGreaterOrEqual(Level.WARN)) return
+			if (!event.level.isGreaterOrEqual(Level.WARN)) return
 			probe.loggedLines += LoggedLine(currentSimulationTimeOrNull(), event.level.toString(), event.formattedMessage)
 		}
 
 		/** Starts the capture. */
 		fun install() {
 			start()
-			trainLevel = trainLogger.level
-			trainLogger.level = Level.INFO
 			logger.addAppender(this)
 		}
 
 		/** Stops the capture. */
 		fun uninstall() {
 			logger.detachAppender(this)
-			trainLogger.level = trainLevel
 			stop()
 		}
 	}
@@ -285,14 +277,11 @@ internal class PrahaPeakControlRunProbe {
 	/** The 60 s stall WARNs of `Train.waitForPathOrReportStall`. */
 	fun stallWarns(): List<LoggedLine> = loggedLines.filter { it.level == "WARN" && STALL_WARN in it.message }
 
-	/** The 180 s error stops of `Train.waitForPathOrReportStall`. */
+	/** The error stops of `Train.waitForPathOrReportStall` that the simulation package logged. */
 	fun stallErrorStops(): List<LoggedLine> = loggedLines.filter { line -> STALL_STOPS.any { it in line.message } }
 
-	/** The deferrals of the 180 s stop (Issue #1675): one INFO line per deferred wait, naming its backing train. */
-	fun stallDeferrals(): List<LoggedLine> = loggedLines.filter { it.level == "INFO" && STALL_DEFERRAL in it.message }
-
-	/** The error stops at the hard bound of a deferred wait (Issue #1675). */
-	fun boundStops(): List<LoggedLine> = stallErrorStops().filter { STALL_BOUND in it.message }
+	/** The WARN about a normal wait of 600 s (Issue #1976), at most one per run, naming its backing train. */
+	fun longWaitWarns(): List<LoggedLine> = loggedLines.filter { it.level == "WARN" && LONG_WAIT_WARN in it.message }
 
 	/** The decisions per planner call, all calls. */
 	fun decisionsPerTick(): List<Int> = planTicks.map { it.decisions }
@@ -371,16 +360,10 @@ internal class PrahaPeakControlRunProbe {
 		/** The text of the 60 s stall WARN of `Train.waitForPathOrReportStall`. */
 		const val STALL_WARN: String = "still waiting at"
 
-		/** `Train`'s logger name (Issue #1675). */
-		const val TRAIN_LOGGER: String = "cz.vutbr.fit.interlockSim.sim.Train"
+		/** The text of the one WARN about a long normal wait (Issue #1976). */
+		const val LONG_WAIT_WARN: String = "It is a normal wait"
 
-		/** The text of a deferral line (Issue #1675). */
-		const val STALL_DEFERRAL: String = "which progresses on its own"
-
-		/** The text of a stop at the hard bound (Issue #1675). */
-		const val STALL_BOUND: String = "passed the bound of"
-
-		/** The texts of the 180 s error stops of `Train.waitForPathOrReportStall`. */
+		/** The texts of the error stops of `Train.waitForPathOrReportStall`. */
 		val STALL_STOPS: List<String> = listOf("no entry route reserved at InOut", "no route extension at")
 
 		private const val SECONDS_PER_MINUTE = 60.0

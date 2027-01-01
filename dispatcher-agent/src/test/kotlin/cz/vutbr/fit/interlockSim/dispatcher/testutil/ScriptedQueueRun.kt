@@ -48,6 +48,7 @@ import cz.vutbr.fit.interlockSim.ports.RouteRelease
 import cz.vutbr.fit.interlockSim.ports.RouteTable
 import cz.vutbr.fit.interlockSim.sim.ControlStepListener
 import cz.vutbr.fit.interlockSim.sim.IdleWorkWatchdog
+import cz.vutbr.fit.interlockSim.sim.PlannedArrivals
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.armCommandExecution
 import cz.vutbr.fit.interlockSim.sim.metrics.RunRecord
@@ -110,6 +111,7 @@ class ScriptedQueueRun(
  *   kernel automatic the sweeper would otherwise act on first;
  * - a [ScriptedStepObserver] sees the step's phases (start, every commit, apply end, sweep, end), so the SP6 proof
  *   can tell which command or sweep a state change belongs to (Issue #1584, PR 2);
+ * - the stall deferral is armed, as in every production wiring with a dispatcher (Issue #1976);
  * - the run watchdog's idle-work trigger is armed around the step (Issue #1485, ruling R8: the CI twin of
  *   an LLM run arms it), with [idleBoundSimSeconds] as its bound; a run it ends is recorded as
  *   [RunEndCause.DISPATCHER_IDLE].
@@ -136,7 +138,8 @@ fun runScriptedThroughQueue(
 /**
  * The wiring half of [runScriptedThroughQueue]: builds the loop, the applier, the recorder and the idle-work
  * step on [context] once. A [watchdog] passed in is shared with an earlier wiring, so a test can run a second
- * fresh loop around the clock of the first (Issue #1485).
+ * fresh loop around the clock of the first (Issue #1485). [plannedArrivals] and [maxConcurrentTrains] go to the loop
+ * as they are (Issue #1976: a run with exactly the trains it needs); the defaults give the seeded random trains.
  */
 fun wireScriptedThroughQueue(
 	context: DefaultSimulationContext,
@@ -147,10 +150,14 @@ fun wireScriptedThroughQueue(
 		IdleWorkWatchdog(IdleWorkWatchdog.boundFor(idleBoundSimSeconds, longestPlannedDwellSeconds = 0.0)),
 	commitObserver: (CommandCommit) -> Unit = {},
 	wireSweeper: Boolean = true,
-	stepObserver: ScriptedStepObserver = ScriptedStepObserver.NONE
+	stepObserver: ScriptedStepObserver = ScriptedStepObserver.NONE,
+	plannedArrivals: PlannedArrivals? = null,
+	maxConcurrentTrains: Int? = null
 ): ScriptedWiring {
 	context.getInOuts()
-	val loop = ShuntingLoop(context, endTime)
+	val loop =
+		ShuntingLoop(context, endTime, maxConcurrentTrains = maxConcurrentTrains, plannedArrivals = plannedArrivals)
+	loop.installStallDeferral()
 	val perception = DefaultNetworkPerceptionPort(env = context, activeTrains = loop::getApprovedTrains)
 	val recorder = scriptedRecorder(planner)
 	val actuator = DefaultNetworkActuatorPort(env = context)

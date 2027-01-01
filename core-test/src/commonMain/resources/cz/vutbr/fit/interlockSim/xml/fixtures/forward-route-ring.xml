@@ -5,7 +5,7 @@
   switches X and Y. The waiter stands at doB1: its target doB2 is reachable round the closing track
   (a forward route, the only kind of route that backs its wait) and over a rear route that leaves
   doB1 at its back. The planned-run stall deferral counts only the forward routes (#1922 rule);
-  the rear one backs nothing. Pinned by PlannedRunStallDeferralForwardRouteTest, and the layout
+  the rear one backs nothing. Pinned by LoopStallDeferralForwardRouteTest, and the layout
   must carry a shunting loop (ShuntingLoop.compatibilityIssues is empty).
 
                   doA1 - k1 - doB1

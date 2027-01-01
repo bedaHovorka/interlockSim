@@ -1017,7 +1017,7 @@ too, so `releasePhantom` (C6) frees the route in the same control step.
 | Verdict (symbol) | Where it runs today | End cause |
 |---|---|---|
 | `DeadlockWatchdog` → `SimulationStalled` → `errorStop` | **only `MultiTrainLoop`**. In `ShuntingLoop` (shuntingLoopAI, cervenyUjezdAI) the 180 s horizon (suspended while a hold is live on the train; #1486 §2.5) and #1485 trigger 2 are the stops | existing |
-| `Train.OWNERSHIP_CONFLICT_ERROR_HORIZON_SECONDS` (180 s) → `errorStop`, suspended while a hold is live on the train (#1486 §2.5) | every loop | existing |
+| `Train.OWNERSHIP_CONFLICT_ERROR_HORIZON_SECONDS` (180 s) → `errorStop`, suspended while a hold is live on the train (#1486 §2.5); since #1976, with a dispatcher, only when for 60 s no train ahead could clear the route (`StallDeferral`) | every loop | existing |
 | Other `errorStop`s: `MAX_ORIGIN_NO_PATH_RETRIES`, `MAX_MID_JOURNEY_NO_PATH_RETRIES`, the `InOutWorker` exception stop | every loop | existing |
 | #1485 trigger 1 and trigger 2 (§1b.1) | trigger 2 armed in the LLM examples and the scripted CI twin (#1485 PR A); trigger 1 in every run (#1485 PR B) | `ENGINE_STALLED` (trigger 1), `DISPATCHER_IDLE` (trigger 2), both in the aborted causes; author `WATCHDOG`, row `WATCHDOG_STOP` (confirmed by #1485) |
 | #612 **live** conflict: `CandidateCommitter` emits `ReservationConflictDetected` with `atRunEnd` false → `DefaultCollisionDetectionService.handleReservationConflictDetected` → CRITICAL → `autoPauseOnCritical` | every context run | none: O4 resolved by #1485 — no run ends by the auto-pause (headless `requestPause` is a no-op; the GUI operator resumes or stops); the conflict stays in `RailwayOutcome.conflicts` |
@@ -1633,7 +1633,9 @@ routing thread has no retry loop and reads no live state (#1474 §3.3). The rule
     held train is bounded by the run's one idle clock: the #1485 idle-work trigger where the arm arms it, else
     the hold clock of #1580. The train reads the hold table of its `ShuntingLoop`
     (`TrainHoldEvaluator.isHeld`, `holdEndedAt`). Known limit: a train that waits more than 180 s behind a held
-    train is not exempt and still ends the run.
+    train is not exempt and still ends the run. (Since #1976 a held train that still moves supports the waits behind
+    it, whatever its hold. Once it stands, a hold until a known time does, and a give-way hold does while its other
+    train can move; a hold on release does not.)
   - This hold-aware horizon was ruled by the repository owner on 2026-11-28 in the review of PR #1512; the
     `sim/` change is made in #1580 (ruling R31) with traffic-simulation-expert review, heavyTest and the #895
     bracket. It replaces the "no train-side change" statement of the signed-off #1486 review (TSE item 3).

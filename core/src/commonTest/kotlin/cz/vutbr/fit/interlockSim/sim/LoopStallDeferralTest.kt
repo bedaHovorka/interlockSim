@@ -18,18 +18,19 @@ import cz.vutbr.fit.interlockSim.objects.core.TrackFacility
 import kotlin.test.Test
 
 /**
- * Pins the two route rules of [PlannedRunStallDeferral] (Issue #1675, traffic-simulation-expert review):
+ * Pins the two route rules of [LoopStallDeferral] (Issue #1675, traffic-simulation-expert review):
  *
  * - a route with a busy block that has no attributed owner backs nothing, even when its other blockers progress
- *   ([PlannedRunStallDeferral.routeBlockers]);
+ *   ([LoopStallDeferral.routeBlockers]);
  * - a waiter's routes are only the targets the reservation policy can grant it now
- *   ([PlannedRunStallDeferral.grantsTarget]): its own exit while the pick holds out for it (Issue #1299), a track
- *   that reaches its own exit while a planned train holds out for one (Issue #1655), else every candidate.
+ *   ([LoopStallDeferral.grantsTarget]): its own exit while the pick holds out for it (Issue #1299), a track
+ *   that reaches its own exit while a planned train holds out for one (Issue #1655), else every candidate; never a
+ *   track too short for the train (Issue #1976).
  */
-class PlannedRunStallDeferralTest {
+class LoopStallDeferralTest {
 	@Test
 	fun routeWithAnUnattributedBusyBlockAndADwellingOwnerBacksNothing() {
-		val blockers = PlannedRunStallDeferral.routeBlockers(listOf(null, "Train #16"), emptyList())
+		val blockers = LoopStallDeferral.routeBlockers(listOf(null, "Train #16"), emptyList())
 		val graph = WaitForGraph().also { it.addRoute("Train #6", blockers) }
 
 		assertThat(graph.backedWaiters(progressing = setOf("Train #16")), name = "backed waiters").isEmpty()
@@ -37,14 +38,14 @@ class PlannedRunStallDeferralTest {
 
 	@Test
 	fun routeOfAttributedBlocksAndSwitchClaimsNamesEveryOwner() {
-		val blockers = PlannedRunStallDeferral.routeBlockers(listOf("Train #16", "Train #16"), listOf("Train #3"))
+		val blockers = LoopStallDeferral.routeBlockers(listOf("Train #16", "Train #16"), listOf("Train #3"))
 
 		assertThat(blockers, name = "blockers").containsOnly("Train #16", "Train #3")
 	}
 
 	@Test
 	fun waiterWithNoPublishedInputMayTakeEveryCandidate() {
-		assertThat(PlannedRunStallDeferral.grantsTarget(null, "S-1", SeparatorKind.SEMAPHORE), name = "no input")
+		assertThat(LoopStallDeferral.grantsTarget(null, "S-1", SeparatorKind.SEMAPHORE), name = "no input")
 			.isEqualTo(true)
 	}
 
@@ -57,11 +58,11 @@ class PlannedRunStallDeferralTest {
 				destinationWaitSeconds = 10.0
 			)
 
-		assertThat(PlannedRunStallDeferral.grantsTarget(input, "N-Lib-1", SeparatorKind.IN_OUT), name = "own exit")
+		assertThat(LoopStallDeferral.grantsTarget(input, "N-Lib-1", SeparatorKind.IN_OUT), name = "own exit")
 			.isEqualTo(true)
-		assertThat(PlannedRunStallDeferral.grantsTarget(input, "N-Vys-1", SeparatorKind.IN_OUT), name = "other exit")
+		assertThat(LoopStallDeferral.grantsTarget(input, "N-Vys-1", SeparatorKind.IN_OUT), name = "other exit")
 			.isEqualTo(false)
-		assertThat(PlannedRunStallDeferral.grantsTarget(input, "S-3", SeparatorKind.SEMAPHORE), name = "signal")
+		assertThat(LoopStallDeferral.grantsTarget(input, "S-3", SeparatorKind.SEMAPHORE), name = "signal")
 			.isEqualTo(false)
 	}
 
@@ -75,9 +76,9 @@ class PlannedRunStallDeferralTest {
 				plannedVia = setOf("S-2")
 			)
 
-		assertThat(PlannedRunStallDeferral.grantsTarget(input, "S-5", SeparatorKind.SEMAPHORE), name = "reaching")
+		assertThat(LoopStallDeferral.grantsTarget(input, "S-5", SeparatorKind.SEMAPHORE), name = "reaching")
 			.isEqualTo(true)
-		assertThat(PlannedRunStallDeferral.grantsTarget(input, "S-9", SeparatorKind.SEMAPHORE), name = "not reaching")
+		assertThat(LoopStallDeferral.grantsTarget(input, "S-9", SeparatorKind.SEMAPHORE), name = "not reaching")
 			.isEqualTo(false)
 	}
 
@@ -92,10 +93,19 @@ class PlannedRunStallDeferralTest {
 				tooShortVia = setOf("S-2")
 			)
 
-		assertThat(PlannedRunStallDeferral.grantsTarget(input, "S-2", SeparatorKind.SEMAPHORE), name = "too short")
+		assertThat(LoopStallDeferral.grantsTarget(input, "S-2", SeparatorKind.SEMAPHORE), name = "too short")
 			.isEqualTo(false)
-		assertThat(PlannedRunStallDeferral.grantsTarget(input, "S-5", SeparatorKind.SEMAPHORE), name = "usable")
+		assertThat(LoopStallDeferral.grantsTarget(input, "S-5", SeparatorKind.SEMAPHORE), name = "usable")
 			.isEqualTo(true)
+	}
+
+	@Test
+	fun trackTooShortForTheTrainIsNeverATarget() {
+		// Issue #1976: with no exit to hold out for, a track too short for the train still counted.
+		val input = input(listOf(signal("S-2", false), signal("S-5", false)), tooShortVia = setOf("S-2"))
+
+		val granted = listOf("S-2", "S-5").filter { LoopStallDeferral.grantsTarget(input, it, SeparatorKind.SEMAPHORE) }
+		assertThat(granted, name = "targets that count").isEqualTo(listOf("S-5"))
 	}
 
 	@Test
@@ -107,7 +117,7 @@ class PlannedRunStallDeferralTest {
 				destinationWaitSeconds = ReservationTargetPolicy.OWN_EXIT_WAIT_BOUND_SECONDS
 			)
 
-		assertThat(PlannedRunStallDeferral.grantsTarget(input, "N-Vys-1", SeparatorKind.IN_OUT), name = "other exit")
+		assertThat(LoopStallDeferral.grantsTarget(input, "N-Vys-1", SeparatorKind.IN_OUT), name = "other exit")
 			.isEqualTo(true)
 	}
 
@@ -117,9 +127,9 @@ class PlannedRunStallDeferralTest {
 		val beyond = input(emptyList(), blockId = "k2", approaching = false)
 		val other = input(emptyList(), blockId = "k3", approaching = true, owner = "Train #2")
 
-		assertThat(PlannedRunStallDeferral.waiterInput(listOf(beyond, other, behind), "Train #1", "zB")?.blockId)
+		assertThat(LoopStallDeferral.waiterInput(listOf(beyond, other, behind), "Train #1", "zB")?.blockId)
 			.isEqualTo("k1")
-		assertThat(PlannedRunStallDeferral.waiterInput(listOf(behind), "Train #1", "zA"), name = "other signal").isNull()
+		assertThat(LoopStallDeferral.waiterInput(listOf(behind), "Train #1", "zA"), name = "other signal").isNull()
 	}
 
 	private fun input(

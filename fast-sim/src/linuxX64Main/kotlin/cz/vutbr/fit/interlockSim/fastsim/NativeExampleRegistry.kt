@@ -72,6 +72,7 @@ internal object NativeExampleRegistry {
 		val ctx = factory.createFromXml(xml)
 		try {
 			val loop = ShuntingLoop(ctx, endTime)
+			loop.installStallDeferral()
 			wireSynchronousDispatcher(ctx, loop)
 			ctx.setMainProcess(loop)
 		} catch (e: Exception) {

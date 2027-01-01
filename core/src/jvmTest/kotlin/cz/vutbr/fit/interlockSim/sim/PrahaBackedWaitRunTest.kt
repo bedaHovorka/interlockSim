@@ -11,12 +11,16 @@ package cz.vutbr.fit.interlockSim.sim
 
 import assertk.assertThat
 import assertk.assertions.contains
-import assertk.assertions.doesNotContain
 import assertk.assertions.endsWith
 import assertk.assertions.isEqualTo
 import assertk.assertions.isGreaterThan
+import assertk.assertions.isNotEmpty
 import assertk.assertions.isNotNull
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
+import cz.vutbr.fit.interlockSim.exceptions.SimulationException
 import cz.vutbr.fit.interlockSim.testutil.CommonTestFixtures
 import cz.vutbr.fit.interlockSim.testutil.FirstTrainOwnershipConflict
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
@@ -29,44 +33,57 @@ import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.koin.test.get
+import org.slf4j.LoggerFactory
 
 /**
- * The stall deferral of Issue #1675 on control runs of the Praha timetable with the synchronous rule-based
- * dispatcher: a wait backed by a train in its planned dwell is not stopped at 180 s but re-checked every 60 s, and the
- * first re-check that finds it unbacked ends the run naming a wait-for cycle ([LateAndBunched] seed 20 under this
- * dispatcher), a wait whose trains ahead stop progressing ends the run and names the cycle (seed 13), a loop without
- * the deferral keeps today's 180 s stop and message, and a never-extended train in a timetable run (the #943 case:
- * its route ahead is free, so nothing backs it) still stops at the same second as without the deferral.
+ * The stall deferral of Issues #1675 and #1976 on control runs of the Praha timetable with the synchronous rule-based
+ * dispatcher: a wait backed by a train in its planned dwell is not stopped at 180 s, and the run ends 60 s after the
+ * wait lost its last support, with the wait-for cycle in the error ([LateAndBunched] seed 20 under this dispatcher, and
+ * seed 13), a loop without the deferral keeps the 180 s stop, and a never-extended train in a timetable run (the #943
+ * case: its route ahead is free, so nothing backs it) still stops at the same second as without the deferral.
  */
 @Tag("integration-test")
 class PrahaBackedWaitRunTest : KoinTestBase() {
 	private class Run(
 		val endTime: Double?,
-		val errors: List<String>
-	)
+		val failures: List<Throwable>,
+		val warnings: List<String>
+	) {
+		val errors: List<String> = failures.map { it.message.orEmpty() }
+
+		/** What the one standstill stop of this run carries beside its message. */
+		val standstill: StandstillDetails
+			get() = checkNotNull((failures.single() as SimulationException).getObject()) as StandstillDetails
+	}
 
 	private fun run(
 		arrivals: PlannedArrivals,
 		deferral: Boolean,
 		endTime: Long = LATE_BUNCHED_HORIZON,
 		stallFirstTrain: Boolean = false,
-		longestDwell: Double = LateAndBunched.LEVEL.longestPlannedDwellSeconds,
 		holdEveryTrainNotInAPathWait: Boolean = false
 	): Run {
 		val ctx: DefaultSimulationContext =
 			CommonTestFixtures.parseSimulationContext(NetworkResources.PRAHA_HLAVNI_NADRAZI_STATION_XML, get()).tracked()
 		ctx.getInOuts()
-		val errors = mutableListOf<String>()
+		val errors = mutableListOf<Throwable>()
 		val realNav = ctx.getRoutingServices().getTrainNavigationService()
 		val nav = if (stallFirstTrain) FirstTrainOwnershipConflict(realNav).navigation else realNav
-		val env = NavigationDecoratingContext(ctx, nav) { errors += it.message.orEmpty() }
+		val env = NavigationDecoratingContext(ctx, nav) { errors += it }
 		val loop = ShuntingLoop(env, endTime, plannedArrivals = arrivals)
-		if (deferral) loop.installStallDeferral(longestDwell)
+		if (deferral) loop.installStallDeferral()
 		wireSynchronousDispatcher(env, loop)
 		if (holdEveryTrainNotInAPathWait) loop.holdEvaluator = HoldEveryTrainNotInAPathWait(loop)
 		ctx.setMainProcess(loop)
-		ctx.run()
-		return Run(ctx.lastRunEndTime, errors)
+		val logger = LoggerFactory.getLogger(Train::class.java) as Logger
+		val appender = ListAppender<ILoggingEvent>().apply { start() }
+		logger.addAppender(appender)
+		try {
+			ctx.run()
+		} finally {
+			logger.detachAppender(appender)
+		}
+		return Run(ctx.lastRunEndTime, errors, appender.list.map { it.formattedMessage })
 	}
 
 	/**
@@ -78,7 +95,7 @@ class PrahaBackedWaitRunTest : KoinTestBase() {
 	) : TrainHoldEvaluator {
 		override fun evaluateHolds() = Unit
 
-		override fun hasHeldTrainWithoutRoute(): Boolean = false
+		override fun heldTrainsWithoutRoute(): List<String> = emptyList()
 
 		override fun isHeld(trainId: String): Boolean =
 			loop.getApprovedTrains().any { it.name == trainId && it.frontStand != FrontStand.PATH_WAIT }
@@ -89,14 +106,17 @@ class PrahaBackedWaitRunTest : KoinTestBase() {
 	private fun lateAndBunched(seed: Long) = PlannedArrivals { PlannedEntries.ofLateAndBunched(LateAndBunched(seed)) }
 
 	@Test
-	fun `a wait deferred past 180 s that loses its backing stops at a 60 s re-check and names the cycle`() {
+	fun `a wait past 180 s that loses its backing stops and carries the cycle`() {
 		val run = run(lateAndBunched(20L), deferral = true)
 
 		val message = run.errors.single()
 		val waited = checkNotNull(WAITED.find(message)) { "no wait length in: $message" }.groupValues[1].toInt()
-		assertThat(message, name = "error stop").contains("No train ahead can progress: wait-for cycle")
+		assertThat(message, name = "error stop").endsWith("The train holds track it cannot leave.")
+		assertThat(run.standstill.cycle, name = "wait-for cycle").isNotNull().isNotEmpty()
+		assertThat(run.warnings.last(), name = "the cause in the log")
+			.contains("These trains wait for each other: ${run.standstill.cycle?.joinToString()}.")
+		assertThat(run.standstill.waitedSeconds, name = "wait length in the details").isEqualTo(waited)
 		assertThat(waited, name = "wait length: deferred past the 180 s horizon").isGreaterThan(180)
-		assertThat((waited - 180) % 60, name = "stopped at a 60 s re-check").isEqualTo(0)
 	}
 
 	@Test
@@ -111,33 +131,22 @@ class PrahaBackedWaitRunTest : KoinTestBase() {
 	}
 
 	@Test
-	fun `a deferred wait still backed at the hard bound stops there and names the bound`() {
-		val run = run(lateAndBunched(20L), deferral = true, longestDwell = SHORT_DWELL)
-
-		val message = run.errors.single()
-		assertThat(message, name = "error stop").contains("after $SHORT_BOUND s of waiting")
-		assertThat(message, name = "error stop")
-			.contains("The trains ahead still progressed, but the wait passed the bound of $SHORT_BOUND s.")
-	}
-
-	@Test
 	fun `a wait whose only backers are held stops at 180 s as without the deferral`() {
 		val plain = run(lateAndBunched(20L), deferral = false)
 		val held = run(lateAndBunched(20L), deferral = true, holdEveryTrainNotInAPathWait = true)
 
 		// The deferral is armed and the wait is unbacked at the horizon: the stop carries the wait-for cycle
 		// the graph reports, at the same second the plain (no-deferral) run stopped at.
-		val message = held.errors.single()
-		assertThat(message, name = "error stop").contains("after 180 s of waiting")
-		assertThat(message, name = "error stop").contains("No train ahead can progress: wait-for cycle")
+		assertThat(held.errors.single(), name = "error stop").contains("after 180 s of waiting")
+		assertThat(held.standstill.cycle, name = "wait-for cycle").isNotNull().isNotEmpty()
 		assertThat(held.endTime, name = "stop second").isEqualTo(plain.endTime)
 	}
 
 	@Test
-	fun `a wait whose trains ahead stop progressing ends the run and names the wait-for cycle`() {
+	fun `a wait whose trains ahead stop progressing ends the run and carries the wait-for cycle`() {
 		val run = run(lateAndBunched(13L), deferral = true)
 
-		assertThat(run.errors.single(), name = "error stop").contains("No train ahead can progress: wait-for cycle")
+		assertThat(run.standstill.cycle, name = "wait-for cycle").isNotNull().isNotEmpty()
 		assertThat(
 			run.endTime,
 			name = "end second, not before the old stop"
@@ -151,17 +160,13 @@ class PrahaBackedWaitRunTest : KoinTestBase() {
 		val plain = run(peak, deferral = false, endTime = PEAK_HORIZON, stallFirstTrain = true)
 
 		assertThat(deferred.errors.single(), name = "error stop").contains("no route extension")
-		assertThat(deferred.errors.single(), name = "error stop").doesNotContain("bound")
+		assertThat(deferred.standstill.routeFree, name = "a route was free").isEqualTo(true)
 		assertThat(deferred.endTime, name = "stop second").isEqualTo(plain.endTime)
 	}
 
 	private companion object {
 		const val LATE_BUNCHED_HORIZON = 7200L
 		const val PEAK_HORIZON = 5400L
-
-		/** A longest dwell that puts the hard bound at the first 60 s re-check: 180 s + 60 s. */
-		const val SHORT_DWELL = 60.0
-		const val SHORT_BOUND = 240
 
 		/** The wait length of a stall stop message. */
 		val WAITED = Regex("after (\\d+) s of waiting")

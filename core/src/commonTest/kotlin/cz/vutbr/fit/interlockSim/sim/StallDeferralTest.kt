@@ -3,94 +3,92 @@
  *
  * BSc Thesis  2006/2007
  *
- * Railway Interlocking Simulator - Test Suite
+ * Railway Interlocking Simulator
  *
- * Goal 9B SP13.11 (Issue #1675): the decision at the 180 s stall horizon.
+ * Issues #1675 and #1976: when a wait ends the run, and which train progresses on its own.
  */
 package cz.vutbr.fit.interlockSim.sim
 
 import assertk.assertThat
 import assertk.assertions.isEqualTo
-import assertk.assertions.isLessThan
+import assertk.assertions.isFalse
+import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.sim.Train.Companion.OWNERSHIP_CONFLICT_ERROR_HORIZON_SECONDS
-import cz.vutbr.fit.interlockSim.sim.Train.Companion.OWNERSHIP_CONFLICT_WARN_HORIZON_SECONDS
 import kotlin.test.Test
 
 /**
- * Pins [StallDeferral.decideAtHorizon] and [StallDeferral.hardBoundFor] (Issue #1675): at the 180 s horizon and at
- * each 60 s re-check, an unbacked wait stops at once (with a wait-for cycle in the message when one is known), a backed
- * wait shorter than the hard bound is deferred to the next re-check, never past the bound, and a backed wait that
- * reaches the bound stops with the bound in the message.
+ * Pins [StandstillClock] and [StallDeferral.progresses] (Issues #1675, #1976): a wait is a standstill when it was not
+ * backed for 60 s without a break, and never before 180 s; a backed wait has no upper limit.
  */
 class StallDeferralTest {
-	private val bound = StallDeferral.hardBoundFor(longestPlannedDwellSeconds = 1500.0)
+	private val clock = StandstillClock()
 
-	@Test
-	fun hardBoundIsTheErrorHorizonPlusTheLongestPlannedDwell() {
-		assertThat(bound, name = "Praha bound").isEqualTo(1680.0)
-		assertThat(StallDeferral.hardBoundFor(0.0), name = "no timetable")
-			.isEqualTo(OWNERSHIP_CONFLICT_ERROR_HORIZON_SECONDS)
-	}
-
-	@Test
-	fun hardBoundStaysBelowTheIdleBoundWheneverTheDwellTermIsPositive() {
-		for (dwell in listOf(1.0, 600.0, 1500.0, 7200.0)) {
-			for (configured in listOf(0.0, 20.0, 300.0)) {
-				assertThat(StallDeferral.hardBoundFor(dwell), name = "bound for dwell $dwell, configured $configured")
-					.isLessThan(IdleWorkWatchdog.boundFor(configured, dwell))
-			}
+	/** Asks [clock] once a second, as the events of a run do; returns the wait length at the standstill. */
+	private fun standstillAfter(
+		until: Int = LONG_RUN,
+		isBacked: (Int) -> Boolean
+	): Int? =
+		(0..until).firstOrNull { waited ->
+			clock.isStandstill(WAIT_START, WAIT_START + waited) { isBacked(waited) }
 		}
+
+	@Test
+	fun waitThatIsNeverBackedStopsAtTheOldHorizon() {
+		assertThat(standstillAfter { false }, name = "stop").isEqualTo(OWNERSHIP_CONFLICT_ERROR_HORIZON_SECONDS.toInt())
 	}
 
 	@Test
-	fun unbackedWaitWithoutAKnownCycleStopsWithTodaysMessage() {
-		val decision = StallVerdict(backedBy = null, cycle = null).decideAtHorizon(WAIT_START, AT_HORIZON, bound)
-
-		assertThat(decision, name = "decision").isEqualTo(StallDecision.Stop(reason = null))
+	fun backedWaitHasNoUpperLimit() {
+		assertThat(standstillAfter { true }, name = "stop").isEqualTo(null)
 	}
 
 	@Test
-	fun unbackedWaitStopsAndNamesTheWaitForCycle() {
-		val decision =
-			StallVerdict(backedBy = null, cycle = listOf("Train #6", "Train #11"))
-				.decideAtHorizon(WAIT_START, AT_HORIZON, bound)
-
-		assertThat(decision, name = "decision")
-			.isEqualTo(StallDecision.Stop("No train ahead can progress: wait-for cycle Train #6 -> Train #11 -> Train #6."))
+	fun waitStopsSixtySecondsAfterItsLastSupport() {
+		assertThat(standstillAfter { it <= 500 }, name = "stop").isEqualTo(560)
 	}
 
 	@Test
-	fun backedWaitIsDeferredToTheNextRecheck() {
-		val decision = StallVerdict(backedBy = "Train #16", cycle = null).decideAtHorizon(WAIT_START, AT_HORIZON, bound)
-
-		assertThat(decision, name = "decision")
-			.isEqualTo(StallDecision.Defer("Train #16", AT_HORIZON + OWNERSHIP_CONFLICT_WARN_HORIZON_SECONDS))
+	fun shortSupportRestartsTheSixtySeconds() {
+		assertThat(standstillAfter { it <= 500 || it in 553..555 }, name = "stop").isEqualTo(614)
 	}
 
 	@Test
-	fun recheckNeverLiesPastTheBound() {
-		val now = WAIT_START + bound - 10.0
-		val decision = StallVerdict(backedBy = "Train #16", cycle = null).decideAtHorizon(WAIT_START, now, bound)
-
-		assertThat(decision, name = "decision").isEqualTo(StallDecision.Defer("Train #16", WAIT_START + bound))
+	fun supportThatEndsEarlyDoesNotStopTheRunBeforeTheOldHorizon() {
+		assertThat(standstillAfter { it <= 100 }, name = "ends before the observed part").isEqualTo(180)
+		clock.reset()
+		assertThat(standstillAfter { it <= 119 }, name = "ends just before the observed part").isEqualTo(180)
+		clock.reset()
+		assertThat(standstillAfter { it <= 130 }, name = "ends inside the observed part").isEqualTo(190)
 	}
 
 	@Test
-	fun backedWaitThatReachesTheBoundStopsAndNamesIt() {
-		val decision =
-			StallVerdict(backedBy = "Train #16", cycle = null).decideAtHorizon(WAIT_START, WAIT_START + bound, bound)
+	fun supportIsAlwaysAskedBeforeTheStop() {
+		fun standstillAt(
+			waited: Double,
+			backed: Boolean
+		) = clock.isStandstill(WAIT_START, WAIT_START + waited) { backed }
 
-		assertThat(decision, name = "decision")
-			.isEqualTo(StallDecision.Stop("The trains ahead still progressed, but the wait passed the bound of 1680 s."))
+		assertThat(standstillAt(120.0, backed = true), name = "backed").isFalse()
+		assertThat(standstillAt(179.5, backed = false), name = "before the horizon").isFalse()
+		assertThat(standstillAt(180.0, backed = true), name = "due, asked again after 0.5 s and backed").isFalse()
+		assertThat(standstillAt(239.5, backed = false), name = "59.5 s after the last support").isFalse()
+		assertThat(standstillAt(240.0, backed = false), name = "60 s after the last support").isTrue()
 	}
 
 	@Test
-	fun withNoDwellTermABackedWaitStillStopsAtTheErrorHorizon() {
-		val noDwell = StallDeferral.hardBoundFor(0.0)
-		val decision = StallVerdict(backedBy = "Train #16", cycle = null).decideAtHorizon(WAIT_START, AT_HORIZON, noDwell)
+	fun supportIsNotAskedWhileItCannotMatter() {
+		val askedAt = mutableListOf<Int>()
+		standstillAfter(until = 125) { askedAt.add(it) }
 
-		assertThat(decision, name = "decision")
-			.isEqualTo(StallDecision.Stop("The trains ahead still progressed, but the wait passed the bound of 180 s."))
+		assertThat(askedAt, name = "wait lengths at which support was asked").isEqualTo(listOf(120, 122, 124))
+	}
+
+	@Test
+	fun resetForgetsTheSupportOfAnEarlierWait() {
+		standstillAfter(until = 200) { true }
+		clock.reset()
+
+		assertThat(clock.isStandstill(WAIT_START, WAIT_START + 200.0) { false }, name = "a new wait, never backed").isTrue()
 	}
 
 	@Test
@@ -98,23 +96,29 @@ class StallDeferralTest {
 		assertThat(
 			StallDeferral.progresses(stand = null, moving = true, dwelling = false, held = false, terminated = false),
 			name = "running"
-		).isEqualTo(true)
+		).isTrue()
 		assertThat(
 			StallDeferral.progresses(FrontStand.PATH_WAIT, moving = false, dwelling = true, held = false, terminated = false),
 			name = "dwelling (a dwell outranks a stand flag)"
-		).isEqualTo(true)
+		).isTrue()
 	}
 
 	@Test
-	fun standingHeldOrTerminatedTrainDoesNotProgress() {
+	fun standingOrTerminatedTrainDoesNotProgress() {
 		for (stand in FrontStand.entries) {
 			val progresses = StallDeferral.progresses(stand, moving = true, dwelling = false, held = false, terminated = false)
-			assertThat(progresses, name = "$stand").isEqualTo(false)
+			assertThat(progresses, name = "$stand").isFalse()
 		}
-		assertThat(StallDeferral.progresses(null, moving = true, dwelling = true, held = true, terminated = false), "held")
-			.isEqualTo(false)
 		assertThat(StallDeferral.progresses(null, moving = true, dwelling = false, held = false, terminated = true), "gone")
-			.isEqualTo(false)
+			.isFalse()
+	}
+
+	@Test
+	fun heldTrainProgressesOnlyWhileItMoves() {
+		assertThat(StallDeferral.progresses(null, moving = true, dwelling = false, held = true, terminated = false), "moves")
+			.isTrue()
+		assertThat(StallDeferral.progresses(null, moving = false, dwelling = true, held = true, terminated = false), "dwells")
+			.isFalse()
 	}
 
 	@Test
@@ -122,11 +126,12 @@ class StallDeferralTest {
 		assertThat(
 			StallDeferral.progresses(stand = null, moving = false, dwelling = false, held = false, terminated = false),
 			name = "stands with no mark (an unmarked stop, e.g. a mid-block standstill)"
-		).isEqualTo(false)
+		).isFalse()
 	}
 
 	private companion object {
+		/** Whole seconds, so that the sums in this test are exact. */
 		const val WAIT_START = 1144.25
-		const val AT_HORIZON = WAIT_START + OWNERSHIP_CONFLICT_ERROR_HORIZON_SECONDS
+		const val LONG_RUN = 5000
 	}
 }

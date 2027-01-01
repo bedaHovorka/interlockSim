@@ -34,6 +34,12 @@ applies, said plainly:
 > golden row is re-pinned. R12 was decided on the old outcome and stays as the owner decided: the 16-train level stays
 > the exit level, and the peak pair keeps no exit bar.
 
+> Note of 2027-01-01 (#1976): the bound of 180 s + the longest planned dwell is gone. In every run with a dispatcher a
+> train waits as long as a train ahead can still clear its route; the run stops at a standstill (60 s without that, and
+> at least 180 s of waiting), and a normal wait is no open work of the idle-work trigger. The golden rows of the control
+> arms did not change. End causes, exits and passes of LLM runs before and after #1976 cannot be compared, so a campaign
+> never pools runs from both sides of it.
+
 **Goal 9B exits at the 16-train level of the #1489 timetable (R46), not at the scaled peak of 24 trains.**
 
 Both campaigns of this protocol run the 16-train level. They are separate campaigns: each has its own identity binding

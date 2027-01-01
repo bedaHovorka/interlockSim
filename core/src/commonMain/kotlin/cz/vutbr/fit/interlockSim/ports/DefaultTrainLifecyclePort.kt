@@ -157,6 +157,8 @@ class DefaultTrainLifecyclePort internal constructor(
 	/** Whether [trainId] is held now. */
 	override fun isHeld(trainId: String): Boolean = trainId in holds
 
+	override fun holdReleaseOf(trainId: String): HoldRelease? = holds[trainId]?.release
+
 	override fun holdEndedAt(trainId: String): Double? = holdEnds[trainId]
 
 	override fun hold(
@@ -265,8 +267,8 @@ class DefaultTrainLifecyclePort internal constructor(
 		}
 	}
 
-	override fun hasHeldTrainWithoutRoute(): Boolean =
-		holds.isNotEmpty() && holds.keys.any { world.isActive(it) && !world.hasRouteAhead(it) }
+	override fun heldTrainsWithoutRoute(): List<String> =
+		holds.keys.filter { world.isActive(it) && !world.hasRouteAhead(it) }
 
 	/** Whether [hold] ends now; for a give-way hold it first updates the hold's latch and its forTrainSeen flag. */
 	private fun isDue(hold: Hold): Boolean =

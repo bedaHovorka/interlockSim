@@ -10,10 +10,9 @@
 package cz.vutbr.fit.interlockSim.ports
 
 import assertk.assertThat
+import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
-import assertk.assertions.isFalse
-import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.command.HoldRelease
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import kotlin.test.Test
@@ -36,7 +35,7 @@ class HoldTableEmptyNoOpTest {
 
 		assertThat(world.reads, name = "world reads").isEqualTo(0)
 		assertThat(world.aspectWrites).isEmpty()
-		assertThat(port.hasHeldTrainWithoutRoute()).isFalse()
+		assertThat(port.heldTrainsWithoutRoute()).isEmpty()
 		assertThat(world.reads, name = "world reads after the actionable-work query").isEqualTo(0)
 	}
 
@@ -47,7 +46,7 @@ class HoldTableEmptyNoOpTest {
 		world.aspects["S1"] = Signal.FREE
 		port.hold("T1", HoldRelease.OnRelease)
 
-		assertThat(port.hasHeldTrainWithoutRoute()).isTrue()
+		assertThat(port.heldTrainsWithoutRoute()).containsExactly("T1")
 	}
 
 	@Test
@@ -57,6 +56,6 @@ class HoldTableEmptyNoOpTest {
 		world.withRouteAhead += "T1"
 		port.hold("T1", HoldRelease.OnRelease)
 
-		assertThat(port.hasHeldTrainWithoutRoute()).isFalse()
+		assertThat(port.heldTrainsWithoutRoute()).isEmpty()
 	}
 }

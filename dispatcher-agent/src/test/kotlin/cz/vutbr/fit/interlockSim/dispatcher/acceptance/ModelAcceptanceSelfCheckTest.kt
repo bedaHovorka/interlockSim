@@ -640,6 +640,47 @@ class ModelAcceptanceSelfCheckTest : DispatcherKoinTestBase() {
 	}
 
 	@Test
+	fun `one wired run that goes silent late fails item 8, though all three end naturally`() {
+		val run = runFile(toolModes = listOf(ToolMode.INLINED_TOOL_CALLS), items = wiredOnly)
+
+		val result =
+			harness(run, {
+				ScriptedAcceptance.GoodModel()
+			}, sweep = ScriptedAcceptance.Sweep(lateRun = ScriptedAcceptance.Sweep.LateRun.SILENT)).runAll().single()
+
+		assertThat(verdicts(result).getValue("8")).isEqualTo(setOf(Verdict.FAIL))
+		assertThat(result.passLines.single { it.item == "8" }.figure).contains("3/3 runs ended NATURAL_COMPLETION")
+	}
+
+	@Test
+	fun `a long skipped offer in a run with an accepted hold becomes a railway review`() {
+		val run = runFile(toolModes = listOf(ToolMode.INLINED_TOOL_CALLS), items = wiredOnly)
+
+		val result =
+			harness(
+				run,
+				{ ScriptedAcceptance.GoodModel() },
+				sweep = ScriptedAcceptance.Sweep(lateRun = ScriptedAcceptance.Sweep.LateRun.RAILWAY_REVIEW)
+			).runAll().single()
+
+		assertThat(verdicts(result).getValue("8")).isEqualTo(setOf(Verdict.RAILWAY_REVIEW))
+	}
+
+	@Test
+	fun `a wired run whose circuit breaker is open at the end fails item 8`() {
+		val run = runFile(toolModes = listOf(ToolMode.INLINED_TOOL_CALLS), items = wiredOnly)
+
+		val result =
+			harness(
+				run,
+				{ ScriptedAcceptance.GoodModel() },
+				sweep = ScriptedAcceptance.Sweep(lateRun = ScriptedAcceptance.Sweep.LateRun.BREAKER_OPEN)
+			).runAll().single()
+
+		assertThat(verdicts(result).getValue("8")).isEqualTo(setOf(Verdict.FAIL))
+	}
+
+	@Test
 	fun `a wired run that aborts with no model output is rerun - the rest resume and the exit codes are recorded`() {
 		val run = runFile(toolModes = listOf(ToolMode.INLINED_TOOL_CALLS), items = wiredOnly)
 

@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.acceptance
 
+import cz.vutbr.fit.interlockSim.dispatcher.planner.LlmCircuitBreaker
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import kotlinx.serialization.Serializable
 import kotlin.math.ceil
@@ -23,6 +24,9 @@ enum class Verdict {
 
 	/** The figure exists but the rule's minimum sample was not reached, or the profile gives the rule nothing to read. */
 	NOT_MEASURED,
+
+	/** Not an automatic fail and not a pass: a railway reviewer reads the run (item 8, ruling of 2027-01-01). */
+	RAILWAY_REVIEW,
 
 	/** The run plan does not run this item in this cell. */
 	NOT_RUN,
@@ -83,6 +87,9 @@ object AcceptanceRules {
 	const val MIN_RUNAWAY_CALLS: Int = 200
 	const val WIRED_RUNS: Int = 3
 	const val MAX_RERUNS: Int = 2
+
+	/** Item 8: the longest a wired run may leave a NEXT SECTION offer skipped, in simulated seconds. */
+	const val MAX_SKIPPED_OFFER_STREAK_SECONDS: Double = 60.0
 
 	/** The enforced GPU power limit below which a measurement is not taken (skill `dispatcher-run`: at least 95 W). */
 	const val MIN_ENFORCED_POWER_WATTS: Double = 95.0
@@ -339,30 +346,72 @@ object AcceptanceRules {
 	data class WiredRun(
 		val runId: String,
 		val endCause: String?,
-		val contextShiftCalls: Long? = null
+		val contextShiftCalls: Long? = null,
+		val longestSkippedOfferStreakSimSeconds: Double? = null,
+		/** Whether the command stream has an accepted `HoldTrain`; `null` without a command stream. */
+		val holdTrainAccepted: Boolean? = null,
+		val circuitBreakerState: String? = null,
+		/** Report only: simulated seconds from the last accepted command to the end time. */
+		val quietSeconds: Double? = null,
+		/** Report only: a train is queued at the end while present trains are below the capacity shown. */
+		val queuedTrainCouldEnter: Boolean? = null,
+		/** Report only, when [queuedTrainCouldEnter]: seconds from the last accepted command or EXIT to the end. */
+		val queuedQuietSeconds: Double? = null
 	)
 
 	/**
 	 * Item 8 by station (arbiter ruling of 2026-12-20, Issue #1737): [WIRED_RUNS] wired runs of the cell's station, and
 	 * each ends `NATURAL_COMPLETION` at its end time. A run that ends on the #943 stall bound, on the idle-work stop
 	 * (`DISPATCHER_IDLE`), on an abort or on any other early end fails the cell (R7: a watchdog stop is a failed run).
-	 * The quality of the dispatching is recorded, not judged.
+	 *
+	 * A natural end alone does not show that the dispatcher worked to the end (ruling of the railway-civil-engineer,
+	 * 2027-01-01, Issue #1976). So a run also fails when its longest skipped offer streak is over
+	 * [MAX_SKIPPED_OFFER_STREAK_SECONDS] or its circuit breaker is open at the end; a long streak in a run with an
+	 * accepted `HoldTrain` is a [Verdict.RAILWAY_REVIEW] instead. A run without a judged figure is not measured.
+	 * The quiet times are reported and never judged; the quality of the dispatching is recorded, not judged.
 	 */
 	fun wired(
 		cell: String,
 		runs: List<WiredRun>
 	): PassLine {
 		val natural = runs.count { it.endCause == NATURAL_COMPLETION }
+		val longStreak = runs.filter { (it.longestSkippedOfferStreakSimSeconds ?: 0.0) > MAX_SKIPPED_OFFER_STREAK_SECONDS }
+		val failed =
+			runs.size != WIRED_RUNS ||
+				natural != runs.size ||
+				runs.any { it.circuitBreakerState == BREAKER_OPEN } ||
+				longStreak.any { it.holdTrainAccepted == false }
+		val unmeasured =
+			runs.any { it.longestSkippedOfferStreakSimSeconds == null || it.circuitBreakerState == null } ||
+				longStreak.any { it.holdTrainAccepted == null }
+		val verdict =
+			when {
+				failed -> Verdict.FAIL
+				unmeasured -> Verdict.NOT_MEASURED
+				longStreak.isNotEmpty() -> Verdict.RAILWAY_REVIEW
+				else -> Verdict.PASS
+			}
 		return PassLine(
 			"8",
 			cell,
-			verdict = if (runs.size == WIRED_RUNS && natural == runs.size) Verdict.PASS else Verdict.FAIL,
-			figure = "$natural/${runs.size} runs ended $NATURAL_COMPLETION: ${runs.map { it.endCause ?: "none" }}",
-			rule = "$WIRED_RUNS wired runs of the cell's station, each ending $NATURAL_COMPLETION at its end time"
+			verdict = verdict,
+			figure =
+				"$natural/${runs.size} runs ended $NATURAL_COMPLETION: ${runs.map { it.endCause ?: "none" }}; " +
+					"longest skipped offer streak s ${runs.map { it.longestSkippedOfferStreakSimSeconds.fmt() }}, " +
+					"accepted HoldTrain ${runs.map { it.holdTrainAccepted ?: "-" }}; " +
+					"breaker at end ${runs.map { it.circuitBreakerState ?: "-" }}; " +
+					"not judged: quiet s at end ${runs.map { it.quietSeconds.fmt() }}, " +
+					"queued train could enter ${runs.map { it.queuedTrainCouldEnter ?: "-" }}, " +
+					"s since the last command or exit then ${runs.map { it.queuedQuietSeconds.fmt() }}",
+			rule =
+				"$WIRED_RUNS wired runs of the cell's station, each ending $NATURAL_COMPLETION at its end time, with no " +
+					"skipped offer streak over ${MAX_SKIPPED_OFFER_STREAK_SECONDS.fmt()} s (with an accepted HoldTrain: " +
+					"railway review) and the circuit breaker not $BREAKER_OPEN at the end"
 		)
 	}
 
 	private val NATURAL_COMPLETION: String = RunEndCause.NATURAL_COMPLETION.name
+	private val BREAKER_OPEN: String = LlmCircuitBreaker.State.OPEN.name
 
 	private fun verdictOf(
 		void: Boolean,

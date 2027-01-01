@@ -104,26 +104,22 @@ internal class WaitForGraph {
 	 *
 	 * The dual of [findKnot], with one difference toward safety: a train that is neither in [progressing] nor a
 	 * backed waiter backs nothing, so a standing train that is not a recorded waiter never backs a wait, and a route
-	 * with no blocker (a free route) backs nothing either. A train of [held] is never backed and never backs, even
-	 * when it is also named in [progressing] or waits itself. A partial set of routes can only miss a backing, never
-	 * fabricate one.
+	 * with no blocker (a free route) backs nothing either. So the caller leaves out a train that is held with no known
+	 * end. A partial set of routes can only miss a backing, never fabricate one.
 	 *
 	 * Computed in rounds from the empty set, so each backed waiter is backed by a route whose blockers were known
 	 * before its round: the train it names is reached through that chain, without a cycle.
 	 *
 	 * @return the backed waiters, each mapped to the progressing train at the end of its backing chain
 	 */
-	fun backedWaiters(
-		progressing: Set<String>,
-		held: Set<String> = emptySet()
-	): Map<String, String> {
-		val backers: Map<String, String> = progressing.filter { it !in held }.associateWith { it }
+	fun backedWaiters(progressing: Set<String>): Map<String, String> {
+		val backers: Map<String, String> = progressing.associateWith { it }
 		val alternativesOf: Map<String, List<Set<String>>> = routes
 		var backed: Map<String, String> = emptyMap()
 		do {
 			val known = backed
 			val round =
-				alternativesOf.filterKeys { it !in known && it !in held }.mapNotNull { (waiter, alternatives) ->
+				alternativesOf.filterKeys { it !in known }.mapNotNull { (waiter, alternatives) ->
 					alternatives
 						.firstOrNull { route -> route.isNotEmpty() && route.all { it in backers || it in known } }
 						?.let { route -> waiter to route.first().let { backers[it] ?: known.getValue(it) } }
@@ -133,6 +129,16 @@ internal class WaitForGraph {
 		return backed
 	}
 
+	/** The trains [waiter] waits for, directly or over others, nearest first and without [waiter] (Issue #1976). */
+	fun reachableFrom(waiter: String): Set<String> {
+		val seen = linkedSetOf(waiter)
+		val queue = ArrayDeque(listOf(waiter))
+		while (queue.isNotEmpty()) {
+			edges[queue.removeFirst()].orEmpty().filterTo(queue) { seen.add(it) }
+		}
+		return seen - waiter
+	}
+
 	/** Every edge, as each waiter's holders (Issue #1269); a snapshot, not a live view. */
 	fun edges(): Map<String, Set<String>> = edges.mapValues { it.value.toSet() }
 
@@ -140,12 +146,17 @@ internal class WaitForGraph {
 	 * Finds one cycle, or `null` when the graph is acyclic.
 	 *
 	 * @param within when given, only these nodes and the edges between them are searched
+	 * @param from when given, only a cycle that this node is part of or waits behind
 	 * @return the trains of the cycle in wait order (each waits for the next, the last for the
 	 *   first); a tail leading into the cycle is not part of the result
 	 */
-	fun findCycle(within: Set<String>? = null): List<String>? {
+	fun findCycle(
+		within: Set<String>? = null,
+		from: String? = null
+	): List<String>? {
 		val done: MutableSet<String> = hashSetOf()
-		for (start in edges.keys.filter { within == null || it in within }) {
+		val starts = if (from == null) edges.keys else setOf(from)
+		for (start in starts.filter { within == null || it in within }) {
 			val cycle = visit(start, done, mutableListOf(), within)
 			if (cycle != null) {
 				return cycle

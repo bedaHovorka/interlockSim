@@ -58,6 +58,7 @@ class FileRunWiringIntegrationTest : KoinTestBase() {
 
 		/** Past the 180 s stop of a run without a dispatcher. */
 		const val PAST_THE_OLD_END = 250.0
+		const val PAST_THE_ISSUE_1976_STOP = 500.0
 		const val POLL_MILLIS = 5L
 	}
 
@@ -258,6 +259,18 @@ class FileRunWiringIntegrationTest : KoinTestBase() {
 		assertThat(observed.exitedAt, name = "InOuts that trains left at").containsOnly("A", "B")
 		assertThat(observed.doubleOwners, name = "blocks with two owners").isEmpty()
 		assertThat(observed.failure, name = "failure").isNull()
+	}
+
+	@Test
+	fun `a train that waits long for a moving train does not end the run`() {
+		// Issue #1976: on this layout the run stopped at 293 s, while a train crossed the long track between the loops.
+		val context = contextOf(LayoutVariants.twoLoopsInSeries(linkMetres = 1500.0))
+
+		val observed = run(context) { it.simTime > PAST_THE_ISSUE_1976_STOP && it.exitedAt.size == 2 }
+
+		assertThat(observed.failure, name = "failure").isNull()
+		assertThat(observed.exitedAt, name = "InOuts that trains left at").containsOnly("A", "B")
+		assertThat(observed.doubleOwners, name = "blocks with two owners").isEmpty()
 	}
 
 	@Test
