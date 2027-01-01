@@ -28,6 +28,7 @@ import cz.vutbr.fit.interlockSim.testutil.CommonTestFixtures
 import cz.vutbr.fit.interlockSim.testutil.NetworkResources
 import org.koin.core.component.get
 import kotlin.test.Test
+import kotlin.test.assertFailsWith
 
 /**
  * Issue #1977: a run with no end time keeps at most [ShuntingLoop.ENDLESS_RUN_QUEUE_LIMIT] trains waiting at each
@@ -82,15 +83,6 @@ class ShuntingLoopQueueLimitTest : CommonKoinTestBase() {
 		val entered: Int
 	)
 
-	private fun runLongEntries(
-		endTime: Long,
-		limit: Int?
-	): QueueRun {
-		val context = longEntryContext()
-		val loop = ShuntingLoop(context, endTime, maxQueuedTrainsPerEntry = limit)
-		return runQueueRun(context, loop)
-	}
-
 	private fun runQueueRun(
 		context: DefaultSimulationContext,
 		loop: ShuntingLoop
@@ -134,6 +126,15 @@ class ShuntingLoopQueueLimitTest : CommonKoinTestBase() {
 
 		assertThat(loop.maxQueuedTrainsPerEntry, name = "limit of a run with an end time").isNull()
 		assertThat(longest, name = "longest queue without a limit").isGreaterThan(ShuntingLoop.ENDLESS_RUN_QUEUE_LIMIT)
+	}
+
+	@Test
+	fun `the queue limit must be positive`() {
+		val context = vyhybnaContext()
+
+		assertFailsWith<IllegalArgumentException> {
+			ShuntingLoop(context, SHORT_RUN_END, maxQueuedTrainsPerEntry = 0)
+		}
 	}
 
 	private fun eventsOfVyhybna(limit: Int?): List<RailwayEvent> {

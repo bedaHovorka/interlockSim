@@ -135,7 +135,10 @@ class ShuntingLoop(
 	/**
 	 * Issue #1977: how many trains of the random generator may wait for approval at one entry. While any entry has
 	 * this many, the generator draws no train, for no entry, and looks again every second. The default limits only a
-	 * run with no end time ([NO_END_TIME]); `null` is no limit. Planned arrivals are never held back.
+	 * run with no end time ([NO_END_TIME]); `null` is no limit. Planned arrivals are never held back. The count
+	 * groups the queued trains by their entry's name ([Train.timetableOriginName]); every shipped network names its
+	 * InOuts uniquely, so a group is exactly one entry's queue. A run whose defaulting sees an endTime of
+	 * [NO_END_TIME], explicit or not, gets the limit; an explicit [maxQueuedTrainsPerEntry] always decides.
 	 */
 	val maxQueuedTrainsPerEntry: Int? = if (endTime == NO_END_TIME) ENDLESS_RUN_QUEUE_LIMIT else null
 ) : Interlocking(context),
@@ -508,7 +511,10 @@ class ShuntingLoop(
 			queueGeneratedTrain(train)
 		}
 
-		/** Issue #1977: whether the generator waits because an entry queue is full. */
+		/**
+		 * Issue #1977: whether the generator waits because an entry queue is full. Simulation thread only, like every
+		 * state of this process.
+		 */
 		var paused = false
 			private set
 
