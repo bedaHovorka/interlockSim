@@ -57,6 +57,8 @@ If the superpowers plugin is installed, this skill works together with `superpow
    For small bug fixes and test work from an election list, start from 0.1 days per pull request: #1964, #1965,
    #1966, #1970 and #1972 had 0.2 to 0.4 days in the plan and took about 0.1 or less to the handover. For a stack of
    them, do not add the days of the rows: #1975 to #1984 (7 rows) had 1.0 days in the plan and took 0.2.
+   For a sweep over many files, ask first if one default or a script does it, and do not count places as hand work:
+   #1935 (310 limits) had 0.8 days in the plan and took 0.1 to the handover.
    Calculate run hours
    from code and measured rates (runs x cycles x seconds per cycle). If no similar past work exists, say
    so. For dispatcher or prompt work the estimate comes from the `agent-design` skill.

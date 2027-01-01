@@ -37,7 +37,7 @@ Every request gets an ID that is never used again. The first line says it all, b
 [<topic>-<nn> <KIND>] <what you need or report, in one line>
 From: <session, machine>  To: <session>  Commit: <full sha and branch, or none>
 <the full text, unchanged>
-Reply now: [<topic>-<nn> ACK] <ETA in UTC>. At the end: [<topic>-<nn> RESULT] <tested sha> <result>
+Reply now: [<topic>-<nn> ACK] <ETA in UTC; read the clock first>. At the end: [<topic>-<nn> RESULT] <tested sha> <result>
 ```
 
 `KIND` is ORDER, QUESTION, RULING, GO, QUIET-START, QUIET-END, STANDUP or STATUS. ACK, RESULT and STATUS need no
@@ -89,7 +89,10 @@ Keep one queue per machine: session, job, heavy or light or quiet, ETA. The owne
   keep the pair, and tell each side the sha that it knows. On one machine the sha alone is enough.
 - **A result belongs to a commit.** Compare the tested sha (for a copy, the PR side of its pair) with the head
   (`gh pr view <n> --json headRefOid`) before you say "tested". Each new head, also after a rebase or a changed comment,
-  needs one new check on the other system. Tell the owner the merge order of a stack: a merge changes the next head.
+  needs one new check on the other system. If the head changes before the RESULT, send a new order with a new ID; its
+  first line says which ID it cancels, because an offline machine gets both. Check its scope against your own
+  `git diff --stat <old> <new>`, never against a report. Tell the owner the merge order of a stack: a merge changes
+  the next head.
 - **Platform rule.** On Linux everything must work. What Windows lacks (for example Ollama) is proven on Linux, and
   the report says so. A light check on the other system is worth it for scripts too.
 - **A failure** goes to the session that fixes, else to the session that owns the issue. Name an issue that is open
