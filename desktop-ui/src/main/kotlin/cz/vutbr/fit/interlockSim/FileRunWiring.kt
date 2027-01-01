@@ -52,9 +52,6 @@ internal fun fileRunFindingsOf(context: SimulationContext): FileRunFindings? =
  * without a common switch (limitation B6, a notice names them) and flank protection (B2). A layout that does not fit runs without a dispatcher.
  */
 internal object FileRunWiring {
-	/** A run from a file has no end time (owner, 2026-12-30): the loop only compares it with the simulation time. */
-	const val NO_END_TIME: Long = Long.MAX_VALUE
-
 	/**
 	 * Wires [context] and publishes its [FileRunFindings]. Shows nothing, so call it off the event dispatch thread, on
 	 * the thread that builds the context, before the run. [capacityOf] and [conflictsOf] are test seams.
@@ -88,7 +85,8 @@ internal object FileRunWiring {
 		if (fit.reasons.isEmpty()) {
 			registry.wireGuiLoop(
 				context,
-				NO_END_TIME,
+				// A run from a file has no end time (owner, 2026-12-30), so its entry queues are limited (#1977).
+				ShuntingLoop.NO_END_TIME,
 				ExampleRegistry.LoopTraffic(
 					maxConcurrentTrains = fit.usableTracks,
 					seed = 0L,

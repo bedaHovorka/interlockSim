@@ -192,6 +192,13 @@ class FileRunWiringIntegrationTest : KoinTestBase() {
 	}
 
 	@Test
+	fun `a run from a file has no end time, so its entry queues are limited`() {
+		val loop = loopOf(contextOf(LayoutVariants.vyhybna()))
+
+		assertThat(loop.maxQueuedTrainsPerEntry, name = "queue limit per entry").isEqualTo(3)
+	}
+
+	@Test
 	fun `two signals with one name are a reason`() {
 		val context = contextOf(LayoutVariants.vyhybna().replace("name=\"zB\"", "name=\"zA\""))
 
