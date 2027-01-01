@@ -131,7 +131,16 @@ class ShuntingLoop(
 	 * random generator's settings ([seed], [maxTrains], [switchLegalPairsOnly]) do not apply to a
 	 * plan, and giving one of them with a plan is rejected; the plan carries its own disturbance.
 	 */
-	private val plannedArrivals: PlannedArrivals? = null
+	private val plannedArrivals: PlannedArrivals? = null,
+	/**
+	 * Issue #1977: how many trains of the random generator may wait for approval at one entry. While any entry has
+	 * this many, the generator draws no train, for no entry, and looks again every second. The default limits only a
+	 * run with no end time ([NO_END_TIME]); `null` is no limit. Planned arrivals are never held back. The count
+	 * groups the queued trains by their entry's name ([Train.timetableOriginName]); every shipped network names its
+	 * InOuts uniquely, so a group is exactly one entry's queue. A run whose defaulting sees an endTime of
+	 * [NO_END_TIME], explicit or not, gets the limit; an explicit [maxQueuedTrainsPerEntry] always decides.
+	 */
+	val maxQueuedTrainsPerEntry: Int? = if (endTime == NO_END_TIME) ENDLESS_RUN_QUEUE_LIMIT else null
 ) : Interlocking(context),
 	SpeedControllable,
 	KoinComponent,
@@ -147,6 +156,9 @@ class ShuntingLoop(
 	init {
 		require(initialSpeedMultiplier > 0.0) {
 			"Speed multiplier must be positive, got: $initialSpeedMultiplier"
+		}
+		require(maxQueuedTrainsPerEntry == null || maxQueuedTrainsPerEntry > 0) {
+			"maxQueuedTrainsPerEntry must be positive, got: $maxQueuedTrainsPerEntry"
 		}
 		require(maxConcurrentTrains == null || maxConcurrentTrains > 0) {
 			"maxConcurrentTrains must be positive, got: $maxConcurrentTrains"
@@ -179,6 +191,12 @@ class ShuntingLoop(
 
 	companion object {
 		private val logger = KotlinLogging.logger {}
+
+		/** The end time of a run that has none: the loop only compares it with the simulation time. */
+		const val NO_END_TIME: Long = Long.MAX_VALUE
+
+		/** The queue limit per entry of a run with no end time (Issue #1977). */
+		const val ENDLESS_RUN_QUEUE_LIMIT: Int = 3
 
 		/** Distance to the signal ahead (m) at or under which a train counts as standing at it. */
 		private const val STANDING_AT_SEPARATOR_TOLERANCE = 1e-6
@@ -265,6 +283,12 @@ class ShuntingLoop(
 	private var approwedTrains: List<Train> = emptyList()
 	private val generator: Generator =
 		plannedArrivals?.let { PlannedGenerator(context, it) } ?: InnerGenerator(context, seed, maxTrains)
+
+	/** The train generator of this loop, for tests. */
+	internal val trainGenerator: Generator get() = generator
+
+	/** Whether the random generator waits for a full entry queue (Issue #1977), for tests. */
+	internal val isTrainGeneratorPaused: Boolean get() = (generator as? InnerGenerator)?.paused == true
 
 	/** The planned trains queued so far, in queue order (Issue #1590); written on the simulation thread. */
 	private val plannedEntryLog: MutableList<EnteredPlannedTrain> = mutableListOf()
@@ -485,6 +509,39 @@ class ShuntingLoop(
 
 		override fun placeTrain(train: Train) {
 			queueGeneratedTrain(train)
+		}
+
+		/**
+		 * Issue #1977: whether the generator waits because an entry queue is full. Simulation thread only, like every
+		 * state of this process.
+		 */
+		var paused = false
+			private set
+
+		override suspend fun iteration() {
+			val wasPaused = paused
+			paused = isAnEntryQueueFull()
+			if (!paused) {
+				super.iteration()
+			} else if (!wasPaused) {
+				logger.info {
+					"Train generator paused: $maxQueuedTrainsPerEntry trains wait at one entry (t=${time()})"
+				}
+			}
+		}
+
+		override suspend fun interLoopSleep() {
+			// A pause draws no random number, so the trains after it are drawn in the same order.
+			if (paused) hold(1.0) else super.interLoopSleep()
+		}
+
+		private fun isAnEntryQueueFull(): Boolean {
+			val limit = maxQueuedTrainsPerEntry ?: return false
+			return unapprowedTrains
+				.groupingBy { it.timetableOriginName }
+				.eachCount()
+				.values
+				.any { it >= limit }
 		}
 	}
 

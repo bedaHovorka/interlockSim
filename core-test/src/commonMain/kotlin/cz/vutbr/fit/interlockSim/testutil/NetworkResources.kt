@@ -37,6 +37,14 @@ object NetworkResources {
 		return block.replace(VYHYBNA_XML) { "${it.groupValues[1]}$lengthMetres" }
 	}
 
+	/** [VYHYBNA_XML] with the entry blocks at both InOuts [lengthMetres] long instead of 100 m (Issue #1977). */
+	fun vyhybnaWithEntryBlocks(lengthMetres: Double): String {
+		val block = Regex("""(<SimpleTrackBlock fromX="30" fromY="8"[^>]*length=")[0-9.]+""")
+		val withA = vyhybnaWithEntryBlockA(lengthMetres)
+		check(block.containsMatchIn(withA)) { "vyhybna.xml has no entry block at B any more" }
+		return block.replace(withA) { "${it.groupValues[1]}$lengthMetres" }
+	}
+
 	/** Two-node linear track connecting InOut A and InOut B. */
 	val LINEAR_TRACK_XML: String by lazy { fixture("linear-track.xml") }
 
