@@ -89,6 +89,18 @@ class OllamaModelfileHashSource(
 		private const val HTTP_NOT_FOUND = 404
 
 		/**
+		 * Whether [failure] of the `/api/show` read means that a bound expired (Issue #1995): of the whole call, the
+		 * request, the connect or the socket. A [CancellationException] here is `withTimeout`'s own: `runBlocking`
+		 * is the outermost coroutine, so no parent cancellation can arrive through it. [ConnectTimeoutException] is a
+		 * subclass of `java.net.ConnectException`, which a refused connection throws, so only the subclass counts.
+		 */
+		internal fun isExpiredBound(failure: Throwable): Boolean =
+			failure is CancellationException ||
+				failure is HttpRequestTimeoutException ||
+				failure is ConnectTimeoutException ||
+				failure is SocketTimeoutException
+
+		/**
 		 * The capability names of an `/api/show` reply (Issue #1626): the strings of its `capabilities` array; empty
 		 * when the reply has none (an Ollama too old to report them), so such a model does not pass as tool-capable.
 		 */
@@ -184,20 +196,13 @@ class OllamaModelfileHashSource(
 	override fun show(tag: String): ModelShowReply =
 		try {
 			runBlocking { withTimeout(timeout.toMillis()) { request(tag) } }
-		} catch (e: CancellationException) {
-			// withTimeout's TimeoutCancellationException: the bound expired. runBlocking is the
-			// outermost coroutine here, so no parent cancellation can arrive through it.
-			timedOut(tag, e)
-		} catch (e: HttpRequestTimeoutException) {
-			timedOut(tag, e)
-		} catch (e: ConnectTimeoutException) {
-			// A subclass of java.net.ConnectException, which a refused connection throws: catch only this one.
-			timedOut(tag, e)
-		} catch (e: SocketTimeoutException) {
-			timedOut(tag, e)
 		} catch (e: Exception) {
-			val reason = e.message ?: e.javaClass.simpleName
-			ModelShowReply(unmeasured(tag, reason, e), ModelAvailability.Unreachable(reason))
+			if (isExpiredBound(e)) {
+				timedOut(tag, e)
+			} else {
+				val reason = e.message ?: e.javaClass.simpleName
+				ModelShowReply(unmeasured(tag, reason, e), ModelAvailability.Unreachable(reason))
+			}
 		}
 
 	private fun timedOut(

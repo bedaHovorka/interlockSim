@@ -14,6 +14,8 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
 import cz.vutbr.fit.interlockSim.dispatcher.SHOW_READ_GUARD
+import io.ktor.client.network.sockets.ConnectTimeoutException
+import io.ktor.client.plugins.HttpRequestTimeoutException
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
@@ -21,7 +23,11 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.nio.channels.UnresolvedAddressException
 import java.time.Duration
+import java.util.concurrent.CancellationException
 
 /** What the one `/api/show` read learns about the model's availability (Issue #1626). No live Ollama is called. */
 @DisplayName("OllamaModelfileHashSource.show: availability (Issue #1626)")
@@ -79,7 +85,7 @@ class OllamaModelShowAvailabilityTest {
 
 	@Test
 	fun `a closed port is unreachable`() {
-		// The long bound: a refused connect takes 2 to 4 s on Windows.
+		// The long bound: a loaded machine must not turn a refused connect into TimedOut.
 		val closed = OllamaModelfileHashSource("http://127.0.0.1:9", SHOW_READ_GUARD)
 
 		assertThat(closed.show(TAG).availability).isInstanceOf(ModelAvailability.Unreachable::class)
@@ -93,6 +99,21 @@ class OllamaModelShowAvailabilityTest {
 
 		assertThat(silent.show(TAG).availability)
 			.isEqualTo(ModelAvailability.TimedOut("the call did not finish within $BOUND_MILLIS ms"))
+	}
+
+	@Test
+	fun `only an expired bound counts as timed out`() {
+		val expired =
+			listOf(
+				CancellationException("whole call"),
+				HttpRequestTimeoutException("http://ollama", BOUND_MILLIS),
+				ConnectTimeoutException("connect"),
+				SocketTimeoutException("socket")
+			)
+		val notExpired = listOf(ConnectException("refused"), UnresolvedAddressException())
+
+		assertThat(expired.map(OllamaModelfileHashSource::isExpiredBound)).isEqualTo(List(expired.size) { true })
+		assertThat(notExpired.map(OllamaModelfileHashSource::isExpiredBound)).isEqualTo(List(notExpired.size) { false })
 	}
 
 	@Test
