@@ -96,7 +96,7 @@ internal class LoopStallDeferral(
 			return WaitPicture(
 				progressing = progressing,
 				backed = graph.backedWaiters(progressing),
-				freeRoute = waiting.filter { (name, routes) -> routes.any { route -> route.isEmpty() } }.keys,
+				freeRoute = waiting.filter { (_, routes) -> routes.any { route -> route.isEmpty() } }.keys,
 				atStop = stances.filterValues { it == Stance.AtStop }.keys,
 				waiters = waiting.keys,
 				graph = graph
