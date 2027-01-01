@@ -18,11 +18,15 @@ import assertk.assertions.isFalse
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.PROGRAM_NAME
 import cz.vutbr.fit.interlockSim.objects.core.ContextChangeEvent
+import cz.vutbr.fit.interlockSim.objects.core.PathSeparator
+import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
+import cz.vutbr.fit.interlockSim.objects.tracks.SimpleTrackBlock
 import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.HOLD_GUARD_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.flushEDT
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import org.junit.jupiter.api.BeforeEach
@@ -78,8 +82,10 @@ class StatusBarTest : KoinTestBase() {
 	@Test
 	@DisplayName("a report naming a track block does not show the block's internal text (#1990)")
 	fun trackBlockInternalsAreNotShown() {
-		val block =
-			"DynamicTrackBlock[staticRef=[Dynamic[A], Dynamic[B]], state=FREE, occupant=null, from=Dynamic[A], trainId=T1]"
+		// The block's own text, so the test follows a change of it. The ends name themselves with brackets, as real ones do.
+		val end1 = mockk<PathSeparator> { every { this@mockk.toString() } returns "Dynamic[A]" }
+		val end2 = mockk<PathSeparator> { every { this@mockk.toString() } returns "Dynamic[B]" }
+		val block = DynamicTrackBlock(SimpleTrackBlock(end1, end2, 100.0, 30.0, 30.0), mockk(), mockk())
 
 		SwingUtilities.invokeAndWait {
 			statusBar.propertyChange(ContextChangeEvent("NODE_EVENTS", null, "5.0 Dynamic[In] Path reserved for $block"))

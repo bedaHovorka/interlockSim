@@ -452,6 +452,30 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 			assertThat(frame.title, name = "after another context").isEqualTo(PROGRAM_FULL_NAME)
 		}
 	}
+
+	@Test
+	@DisplayName("Simulation > Start again keeps the file in the title (#1990)")
+	fun startAgainKeepsTheFileInTheTitle() {
+		val built = CopyOnWriteArrayList<SimulationContext>()
+		val builtRan = CountDownLatch(1)
+		val recipe =
+			RunRecipe {
+				createMockShuntingContext().also {
+					it.addPropertyChangeListener { _ -> builtRan.countDown() }
+					built += it
+				}
+			}
+		runOnEDT {
+			startSimulationFromFile(frame, createMockShuntingContext(), File("dir", "vyhybna.xml"), recipe)
+		}
+		frame.stopSimulationAndAwaitStopped()
+		runOnEDT { frame.startAgain() }
+
+		assertThat(builtRan.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS), name = "the built context ran").isTrue()
+		runOnEDT { assertThat(frame.title).isEqualTo("$PROGRAM_FULL_NAME - vyhybna.xml") }
+		frame.stopSimulationAndAwaitStopped()
+		built.forEach { it.close() }
+	}
 }
 
 /** Bound on the wait for the monitor to clear a reported STOPPED; a guard, never a duration under test. */

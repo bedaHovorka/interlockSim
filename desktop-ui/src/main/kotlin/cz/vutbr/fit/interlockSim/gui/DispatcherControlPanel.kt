@@ -137,6 +137,19 @@ class DispatcherControlPanel : JPanel() {
 	private var lastDecisionRationale: List<String> = emptyList()
 
 	/**
+	 * Whether the run wired a dispatcher. Without one the indicator reads "No dispatcher" in grey, whatever the mode,
+	 * and the mode box and "Why this route?" are disabled (Issue #1990). A replaced context resets it to `true`.
+	 * EDT only.
+	 */
+	var hasDispatcher: Boolean = true
+		set(value) {
+			field = value
+			activeIndicator.text = if (value) ACTIVE_TEXT else NO_DISPATCHER_TEXT
+			if (!value) activeIndicator.foreground = Color.GRAY
+			enableControls()
+		}
+
+	/**
 	 * The [DispatcherModeState] instance currently wired to this panel, or `null`.
 	 *
 	 * Setting this property:
@@ -157,26 +170,18 @@ class DispatcherControlPanel : JPanel() {
 
 			if (value != null) {
 				syncUiToMode(value.getEffectiveMode())
-				modeComboBox.isEnabled = true
-				whyButton.isEnabled = true
 			} else {
-				// When value is null: disable controls
-				modeComboBox.isEnabled = false
-				whyButton.isEnabled = false
 				activeIndicator.foreground = Color.GRAY
 			}
+			enableControls()
 		}
 
-	/**
-	 * Whether the run wired a dispatcher. Without one the indicator reads "No dispatcher" in grey, whatever the mode
-	 * (Issue #1990). Set it before [modeState]. EDT only.
-	 */
-	var hasDispatcher: Boolean = true
-		set(value) {
-			field = value
-			activeIndicator.text = if (value) ACTIVE_TEXT else NO_DISPATCHER_TEXT
-			if (!value) activeIndicator.foreground = Color.GRAY
-		}
+	/** The mode box and "Why this route?" act only on a wired mode state of a run with a dispatcher. */
+	private fun enableControls() {
+		val usable = hasDispatcher && modeState != null
+		modeComboBox.isEnabled = usable
+		whyButton.isEnabled = usable
+	}
 
 	/**
 	 * Optional callback invoked when the user selects a new mode from the combo box.

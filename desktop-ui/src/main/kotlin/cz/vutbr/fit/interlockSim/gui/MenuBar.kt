@@ -163,8 +163,11 @@ class MenuBar : JMenuBar() {
 				// Unexpected error during parsing
 				JOptionPane.showMessageDialog(
 					this@MenuBar,
-					"Failed to open file: ${exception.message}\n\n" +
-						"An unexpected error occurred while loading the file.",
+					multiLineText(
+						"Failed to open file: ${exception.message}\n\n" +
+							"An unexpected error occurred while loading the file.",
+						8
+					),
 					"Cannot Open File",
 					JOptionPane.ERROR_MESSAGE
 				)

@@ -17,6 +17,7 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
 import org.junit.jupiter.api.DisplayName
@@ -33,7 +34,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Pins what a user reads on the console of the `example` and `sim` modes (Issue #1990): the texts, the train and
- * block names and the order of the lines. Simulated times read T, speeds V and wall-clock figures N, so a change
+ * block names and the order of the lines. For `example` all lines of the output are pinned; for `sim` only the
+ * first messages listed in `SIM_EVENTS`, without the periodic train telemetry. Simulated times read T, speeds V and wall-clock figures N, so a change
  * of physics does not move them. Train numbers are counted from the first one of the output, because the number
  * counter lives as long as the JVM.
  */
@@ -71,7 +73,7 @@ class MainConsoleOutputTest : KoinTestBase() {
 
 	@Test
 	@Timeout(value = 60, unit = TimeUnit.SECONDS)
-	@DisplayName("sim of a layout file logs the train events of its run")
+	@DisplayName("sim of a layout file logs the first train events of its run")
 	fun simOutput(
 		@TempDir runsRoot: Path
 	) {
@@ -81,16 +83,16 @@ class MainConsoleOutputTest : KoinTestBase() {
 		// The test configuration hides INFO; the shipped one prints these messages.
 		simulationLogger.level = Level.INFO
 		simulationLogger.addAppender(appender)
-		val previousRunsRoot = System.setProperty(RUNS_ROOT_PROPERTY, runsRoot.toString())
+		val previousRunsRoot = System.setProperty(DispatcherRunConfig.PROP_RUNS_ROOT, runsRoot.toString())
 		try {
 			get<Main>().loadSim(arrayOf("sim", LAYOUT))
 		} finally {
 			simulationLogger.detachAppender(appender)
 			simulationLogger.level = level
 			if (previousRunsRoot == null) {
-				System.clearProperty(RUNS_ROOT_PROPERTY)
+				System.clearProperty(DispatcherRunConfig.PROP_RUNS_ROOT)
 			} else {
-				System.setProperty(RUNS_ROOT_PROPERTY, previousRunsRoot)
+				System.setProperty(DispatcherRunConfig.PROP_RUNS_ROOT, previousRunsRoot)
 			}
 		}
 		// The lines with a block's debug text are the periodic train telemetry, not events.
@@ -124,7 +126,6 @@ class MainConsoleOutputTest : KoinTestBase() {
 
 	private companion object {
 		const val LAYOUT = "src/main/resources/cz/vutbr/fit/interlockSim/resource/vyhybna.xml"
-		const val RUNS_ROOT_PROPERTY = "interlocksim.dispatcher.runsRoot"
 		val OUTPUT_PREFIXES = listOf("t=", "--- ", "Run record: ", "Performance: ")
 
 		const val RUN_RECORD =

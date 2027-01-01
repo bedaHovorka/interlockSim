@@ -421,7 +421,8 @@ class Frame internal constructor(
 								railwayNetGridCanvas.captureFinalFrameAndPause()
 							}
 							// One last dashboard poll, then stop (Issue #675 + #1326).
-							runWiring.stopDashboard(manual = runEndCause == RunEndCause.MANUAL_STOP)
+							// Issue #1990: an abandoned run's JSON reads ENGINE_STALLED, also after a user stop.
+							runWiring.stopDashboard(manual = runEndCause == RunEndCause.MANUAL_STOP && stalledAt == null)
 							// Finish the run record, release the Koog agent (issues #830, #930).
 							// runEndCause was captured above, before this runOnEdt block, from
 							// SimulationController.lastRunEnd -- the monitor thread is the only STOPPED

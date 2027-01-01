@@ -51,6 +51,7 @@ import cz.vutbr.fit.interlockSim.sim.DispatchDecisionListenerHub
 import cz.vutbr.fit.interlockSim.sim.DispatcherMode
 import cz.vutbr.fit.interlockSim.sim.DispatcherModeState
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
+import cz.vutbr.fit.interlockSim.sim.metrics.MetricsCollectionService
 import cz.vutbr.fit.interlockSim.testutil.findAllComponents
 import cz.vutbr.fit.interlockSim.testutil.findComponent
 import cz.vutbr.fit.interlockSim.testutil.longRunningShuntingLoop
@@ -66,6 +67,7 @@ import java.util.concurrent.atomic.AtomicReference
 import javax.imageio.ImageIO
 import javax.swing.JButton
 import javax.swing.JComboBox
+import javax.swing.JLabel
 import javax.swing.SwingUtilities
 
 /**
@@ -108,7 +110,14 @@ class FrameDispatcherControlPanelIntegrationTest : AbstractFrameTestBase() {
 	 * test exercises the GUI wiring seam, not the applier; the loop just needs to keep the
 	 * simulation thread alive until [Frame.stopSimulation] is called.
 	 */
-	private fun buildContext(): DefaultSimulationContext = longRunningShuntingLoop(get<SimulationContextFactory>())
+	private fun buildContext(withDispatcher: Boolean = true): DefaultSimulationContext =
+		longRunningShuntingLoop(get<SimulationContextFactory>()).also {
+			// A recorded capacity is what makes `DispatcherRunSummaries.wiresDispatcher` count a dispatcher.
+			if (withDispatcher) it.scope.get<MetricsCollectionService>().recordCapacity(2, 2)
+		}
+
+	private fun indicator(panel: DispatcherControlPanel): JLabel =
+		findAllComponents(panel, JLabel::class.java).first { it.text.startsWith("●") }
 
 	private fun findComboBox(panel: DispatcherControlPanel): JComboBox<DispatcherMode> {
 		@Suppress("UNCHECKED_CAST")
@@ -312,7 +321,7 @@ class FrameDispatcherControlPanelIntegrationTest : AbstractFrameTestBase() {
 	@Test
 	@DisplayName("a run without a dispatcher does not show a green Active indicator, also after a mode change (#1990)")
 	fun runWithoutDispatcherShowsNoActiveIndicator() {
-		val context = buildContext()
+		val context = buildContext(withDispatcher = false)
 		context.use {
 			runOnEDT { frame.setContext(it) }
 			runOnEDT { frame.startSimulation() }
@@ -321,13 +330,49 @@ class FrameDispatcherControlPanelIntegrationTest : AbstractFrameTestBase() {
 					val panel = frame.dispatcherControlPanel
 					findComboBox(panel).selectedItem = DispatcherMode.SEMI_AUTO
 					findComboBox(panel).selectedItem = DispatcherMode.AUTO
-					val indicator =
-						findAllComponents(panel, javax.swing.JLabel::class.java).first { label -> label.text.startsWith("●") }
-					assertThat(indicator.text).isEqualTo("● No dispatcher")
-					assertThat(indicator.foreground).isEqualTo(java.awt.Color.GRAY)
+					assertThat(indicator(panel).text).isEqualTo("● No dispatcher")
+					assertThat(indicator(panel).foreground).isEqualTo(java.awt.Color.GRAY)
+					assertThat(findComboBox(panel).isEnabled, name = "mode box").isFalse()
+					assertThat(findWhyButton(panel).isEnabled, name = "Why button").isFalse()
 				}
 			} finally {
 				frame.stopSimulationAndAwaitStopped()
+			}
+		}
+	}
+
+	@Test
+	@DisplayName("a run with a dispatcher shows a green Active indicator (#1990)")
+	fun runWithDispatcherShowsActiveIndicator() {
+		val context = buildContext()
+		context.use {
+			runOnEDT { frame.setContext(it) }
+			runOnEDT { frame.startSimulation() }
+			try {
+				runOnEDT {
+					val panel = frame.dispatcherControlPanel
+					assertThat(indicator(panel).text).isEqualTo("● Active")
+					assertThat(indicator(panel).foreground).isEqualTo(java.awt.Color.GREEN)
+				}
+			} finally {
+				frame.stopSimulationAndAwaitStopped()
+			}
+		}
+	}
+
+	@Test
+	@DisplayName("another context after a run without a dispatcher no longer reads No dispatcher (#1990)")
+	fun replacedContextForgetsThatThereWasNoDispatcher() {
+		val first = buildContext(withDispatcher = false)
+		val second = buildContext()
+		second.use {
+			runOnEDT { frame.setContext(first) }
+			runOnEDT { frame.startSimulation() }
+			frame.stopSimulationAndAwaitStopped()
+			runOnEDT {
+				frame.setContext(it)
+				assertThat(indicator(frame.dispatcherControlPanel).text).isEqualTo("● Active")
+				assertThat(findComboBox(frame.dispatcherControlPanel).isEnabled, name = "mode box before Start").isFalse()
 			}
 		}
 	}

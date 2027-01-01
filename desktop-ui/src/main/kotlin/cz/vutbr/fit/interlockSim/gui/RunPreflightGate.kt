@@ -31,7 +31,7 @@ fun interface PreflightFailurePresenter {
 		/** The production presenter: an error dialog over [owner]. */
 		fun dialog(owner: Component?): PreflightFailurePresenter =
 			PreflightFailurePresenter { message ->
-				JOptionPane.showMessageDialog(owner, message, TITLE, JOptionPane.ERROR_MESSAGE)
+				JOptionPane.showMessageDialog(owner, multiLineText(message, 8), TITLE, JOptionPane.ERROR_MESSAGE)
 			}
 	}
 }

@@ -69,8 +69,8 @@ internal data class DashboardReading(
  * The stall and the end cause come from the [RunRecord] the final poll read; until then they show a
  * dash. With the train-wait metric group off the capacity-pressure figures (queued, blocked, open
  * contentions) are not collected and show a dash, never a misleading zero. After a manual stop the end cause
- * reads MANUAL_STOP, as the run JSON says (Issue #1990), also for a stalled run, whose stall line stays; a natural
- * stop without a record shows a dash (Issue #1326).
+ * reads MANUAL_STOP, as the run JSON says (Issue #1990), also for a stalled run that returned, whose stall line
+ * stays; a natural stop or an abandoned run without a record shows a dash (Issue #1326).
  *
  * @since Issue #675 (Goal 6 SP3)
  */
