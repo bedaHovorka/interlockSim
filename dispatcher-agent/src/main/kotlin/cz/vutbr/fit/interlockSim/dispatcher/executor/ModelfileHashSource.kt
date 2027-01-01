@@ -43,7 +43,7 @@ import java.time.Duration
 fun interface ModelfileHashSource {
 	/**
 	 * Returns the profile of [tag]. Never throws: a failed read returns the tag with both figures
-	 * `null` (not measured), and the run continues.
+	 * `null` (not measured).
 	 */
 	fun fetch(tag: String): ModelProfileRecord
 
@@ -266,7 +266,7 @@ class OllamaModelfileHashSource(
 	): ModelProfileRecord {
 		logger.warn {
 			"OllamaModelfileHashSource: could not read the Modelfile hash of '$tag' from $endpoint$SHOW_PATH " +
-				"($reason); the run record keeps it absent and the run continues" +
+				"($reason); the profile is recorded as not measured" +
 				(cause?.let { " [${it.javaClass.simpleName}]" } ?: "")
 		}
 		return ModelProfileRecord(tag = tag, modelfileSha256 = null, numPredict = null)

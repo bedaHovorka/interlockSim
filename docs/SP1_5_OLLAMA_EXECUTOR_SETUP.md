@@ -188,7 +188,7 @@ What the dispatcher does with the cap:
   by key (`stableModelfileText`, Issue #1835). A run JSON written before #1835 hashes the raw text, so
   do not compare its hash with a newer one. Two runs on the same tag name but a rebuilt Modelfile
   therefore never look like one configuration. A failed
-  call records both figures `null` (not measured), logs one warning, and the run continues.
+  call records both figures `null` (not measured), logs one warning; the preflight then refuses the run.
   A non-positive `num_predict` (`-1` is Ollama's "no cap") records `null` too: no cap is configured.
 - **A cut generation acts on nothing.** Koog drops Ollama's `done_reason`, so `OllamaReplyObserver`
   (a Ktor plugin on the dispatcher's own base HTTP client) reads it from every `/api/chat` reply. A

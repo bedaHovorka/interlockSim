@@ -38,7 +38,7 @@ import ch.qos.logback.classic.Logger as LogbackLogger
 /**
  * [OllamaModelfileHashSource] (Issue #1342): the run record names the derived local tag, the
  * SHA-256 of its Modelfile as `/api/show` returns it, and the `num_predict` value of its parameters.
- * A failed call records the tag with both figures absent and logs one warning; the run continues.
+ * A failed call records the tag with both figures absent and logs one warning.
  */
 @DisplayName("Modelfile hash from Ollama /api/show (Issue #1342)")
 class OllamaModelfileHashSourceTest {
