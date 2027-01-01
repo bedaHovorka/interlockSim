@@ -126,6 +126,17 @@ class MetricsDashboardPanelTest {
 		assertThat(fake.runRecordReads.get()).isGreaterThanOrEqualTo(reads)
 	}
 
+	/** Waits until [p] has processed its last poll of the run and dropped the run. */
+	private fun awaitRunClosed(p: MetricsDashboardPanel) {
+		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(AWAIT_BUDGET_SECONDS)
+		var open = true
+		while (open && System.nanoTime() < deadline) {
+			onEdt { open = p.hasOpenRun }
+			if (open) Thread.sleep(20)
+		}
+		assertThat(open).isFalse()
+	}
+
 	@Nested
 	@DisplayName("DashboardText formatting")
 	inner class Formatting {
@@ -268,9 +279,10 @@ class MetricsDashboardPanelTest {
 
 			onEdt { p.stop(manual = false) }
 			awaitReads(fake, readsBefore + 1 + MetricsDashboardPanel.RECORD_RETRIES)
-			awaitText(p, MetricsDashboardPanel.CONFLICTS_NAME, "Conflicts: 11")
-			flushEDT()
+			// Only the last retry's done() shows the end cause as it stays (#1942).
+			awaitRunClosed(p)
 
+			assertThat(p.textOf(MetricsDashboardPanel.CONFLICTS_NAME)).isEqualTo("Conflicts: 11")
 			assertThat(p.textOf(MetricsDashboardPanel.END_CAUSE_NAME)).isEqualTo(DashboardText.EMPTY.endCause)
 			assertThat(p.textOf(MetricsDashboardPanel.STALL_NAME)).isEqualTo(DashboardText.EMPTY.stall)
 			assertThat(fake.runEndSummaryReads.get()).isEqualTo(0)

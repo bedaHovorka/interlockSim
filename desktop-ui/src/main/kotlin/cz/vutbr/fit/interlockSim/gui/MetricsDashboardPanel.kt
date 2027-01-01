@@ -353,6 +353,9 @@ class MetricsDashboardPanel : JPanel() {
 	/** Whether the polling timer is running. @since Issue #675 (Goal 6 SP3) */
 	val isPolling: Boolean get() = timer.isRunning
 
+	/** Whether a run is still attached: false once the final poll of [stop] was shown, or after [detach]. */
+	internal val hasOpenRun: Boolean get() = run != null
+
 	/** The text currently shown by the label named [labelName]. @since Issue #675 (Goal 6 SP3) */
 	fun textOf(labelName: String): String = labels.getValue(labelName).text
 
