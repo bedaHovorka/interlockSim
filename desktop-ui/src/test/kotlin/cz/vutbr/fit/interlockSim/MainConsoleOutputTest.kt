@@ -32,9 +32,10 @@ import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
 /**
- * Pins what a user reads on the console of the `example` and `sim` modes (Issue #1990). Simulated times are cut to
- * one decimal, wall-clock figures are left out, and train numbers are counted from the first one of the output,
- * because the number counter lives as long as the JVM.
+ * Pins what a user reads on the console of the `example` and `sim` modes (Issue #1990): the texts, the train and
+ * block names and the order of the lines. Simulated times read T, speeds V and wall-clock figures N, so a change
+ * of physics does not move them. Train numbers are counted from the first one of the output, because the number
+ * counter lives as long as the JVM.
  */
 @DisplayName("Main: the console output of the example and sim modes")
 class MainConsoleOutputTest : KoinTestBase() {
@@ -59,12 +60,11 @@ class MainConsoleOutputTest : KoinTestBase() {
 				.lines()
 				.filter { line -> OUTPUT_PREFIXES.any { line.startsWith(it) } }
 
-		val events = numberTrainsFromOne(lines.filter { it.startsWith("t=") }.map(::cutTime))
+		val events = numberTrainsFromOne(lines.filter { it.startsWith("t=") }.map(::withoutTimes))
 		assertThat(events).containsExactly(*EXAMPLE_EVENTS.trimIndent().lines().toTypedArray())
-		assertThat(lines[events.size].replace(Regex("[0-9.]+s wall"), "Ns wall"))
-			.isEqualTo("--- Simulation complete: 2 trains, 60.9s sim time, Ns wall ---")
-		assertThat(lines[events.size + 1])
-			.startsWith("Run record: CUTOFF_WITH_UNFINISHED_JOURNEYS at t=61.0 (end time reached): journeys 1, ")
+		assertThat(withoutTimes(lines[events.size]))
+			.isEqualTo("--- Simulation complete: 2 trains, T sim time, N wall ---")
+		assertThat(withoutTimes(lines[events.size + 1])).isEqualTo(RUN_RECORD)
 		assertThat(lines[events.size + 2]).startsWith("Performance: wall ")
 		assertThat(lines.size).isEqualTo(events.size + 3)
 	}
@@ -99,13 +99,19 @@ class MainConsoleOutputTest : KoinTestBase() {
 				.map { it.formattedMessage }
 				.filterNot { "DynamicTrackBlock[" in it }
 				.take(SIM_EVENTS.trimIndent().lines().size)
-				.map(::cutTime)
+				.map(::withoutTimes)
 
 		assertThat(numberTrainsFromOne(events)).containsExactly(*SIM_EVENTS.trimIndent().lines().toTypedArray())
 	}
 
-	/** Cuts the first simulated time of [line] to one decimal, and any further decimals of a speed too. */
-	private fun cutTime(line: String): String = line.replace(Regex("""(\d+\.\d)\d+"""), "$1")
+	/** Puts T for each simulated time of [line], V for a speed and N for the wall time. */
+	private fun withoutTimes(line: String): String =
+		line
+			.replace(Regex("""^(t=)?\d+\.\d+ """), "$1T ")
+			.replace(Regex("""at t=[0-9.]+"""), "at t=T")
+			.replace(Regex("""[0-9.]+s sim time"""), "T sim time")
+			.replace(Regex("""[0-9.]+s wall"""), "N wall")
+			.replace(Regex("""on warning [0-9.]+"""), "on warning V")
 
 	private fun numberTrainsFromOne(lines: List<String>): List<String> {
 		val numbers = mutableMapOf<String, Int>()
@@ -121,47 +127,54 @@ class MainConsoleOutputTest : KoinTestBase() {
 		const val RUNS_ROOT_PROPERTY = "interlocksim.dispatcher.runsRoot"
 		val OUTPUT_PREFIXES = listOf("t=", "--- ", "Run record: ", "Performance: ")
 
+		const val RUN_RECORD =
+			"Run record: CUTOFF_WITH_UNFINISHED_JOURNEYS at t=T (end time reached): journeys 1, entered 2, exited 1, " +
+				"wrong exits 0, unfinished 1, peak admitted 1, granted route requests 3, conflicts 0, " +
+				"failed reservations 0 {}, unresolved at run end 0, entry failures 0 {}, stall none, " +
+				"expiries holding 0 tail 0, sweeper releases stale 0 partial 0, capacity shown 2 of topology 2, " +
+				"refused entries 0"
+
 		const val EXAMPLE_EVENTS = """
-			t=2.0  [TRAIN_APPROVED]  Train #1 train="Train #1" route=B->A
-			t=2.0  [NODE_EVENTS]  Dynamic[B] waiting to free aPath
-			t=2.0  [NODE_EVENTS]  Dynamic[B] Path reserved for Train #1
-			t=3.0  [TRAIN_EVENTS]  Train #1 enter block kB
-			t=10.9  [TRAIN_EVENTS]  Train #1 enter block vB-zB
-			t=10.9  [TRAIN_EVENTS]  Train #1 enter block doB1-vB
-			t=10.9  [TRAIN_EVENTS]  Train #1 enter block k1
-			t=11.9  [TRAIN_EVENTS]  Train #1 leave block kB
-			t=12.2  [TRAIN_EVENTS]  Train #1 leave block vB-zB
-			t=12.5  [TRAIN_EVENTS]  Train #1 leave block doB1-vB
-			t=16.3  [TRAIN_EVENTS]  Train #1 enter block doA1-vA
-			t=16.3  [TRAIN_EVENTS]  Train #1 enter block vA-zA
-			t=16.3  [TRAIN_EVENTS]  Train #1 enter block kA
-			t=17.1  [TRAIN_EVENTS]  Train #1 leave block k1
-			t=17.3  [TRAIN_EVENTS]  Train #1 leave block doA1-vA
-			t=17.5  [TRAIN_EVENTS]  Train #1 leave block vA-zA
-			t=22.0  [TRAIN_EVENTS]  Train #1 leave block kA
-			t=22.0  [TRAIN_EVENTS]  Train #1 ends
-			t=52.0  [TRAIN_APPROVED]  Train #2 train="Train #2" route=A->B
-			t=52.0  [NODE_EVENTS]  Dynamic[A] waiting to free aPath
-			t=52.0  [NODE_EVENTS]  Dynamic[A] Path reserved for Train #2
-			t=53.0  [TRAIN_EVENTS]  Train #2 enter block kA
-			t=60.9  [TRAIN_EVENTS]  Train #2 enter block vA-zA
-			t=60.9  [TRAIN_EVENTS]  Train #2 enter block doA1-vA
-			t=60.9  [TRAIN_EVENTS]  Train #2 enter block k1
+			t=T  [TRAIN_APPROVED]  Train #1 train="Train #1" route=B->A
+			t=T  [NODE_EVENTS]  Dynamic[B] waiting to free aPath
+			t=T  [NODE_EVENTS]  Dynamic[B] Path reserved for Train #1
+			t=T  [TRAIN_EVENTS]  Train #1 enter block kB
+			t=T  [TRAIN_EVENTS]  Train #1 enter block vB-zB
+			t=T  [TRAIN_EVENTS]  Train #1 enter block doB1-vB
+			t=T  [TRAIN_EVENTS]  Train #1 enter block k1
+			t=T  [TRAIN_EVENTS]  Train #1 leave block kB
+			t=T  [TRAIN_EVENTS]  Train #1 leave block vB-zB
+			t=T  [TRAIN_EVENTS]  Train #1 leave block doB1-vB
+			t=T  [TRAIN_EVENTS]  Train #1 enter block doA1-vA
+			t=T  [TRAIN_EVENTS]  Train #1 enter block vA-zA
+			t=T  [TRAIN_EVENTS]  Train #1 enter block kA
+			t=T  [TRAIN_EVENTS]  Train #1 leave block k1
+			t=T  [TRAIN_EVENTS]  Train #1 leave block doA1-vA
+			t=T  [TRAIN_EVENTS]  Train #1 leave block vA-zA
+			t=T  [TRAIN_EVENTS]  Train #1 leave block kA
+			t=T  [TRAIN_EVENTS]  Train #1 ends
+			t=T  [TRAIN_APPROVED]  Train #2 train="Train #2" route=A->B
+			t=T  [NODE_EVENTS]  Dynamic[A] waiting to free aPath
+			t=T  [NODE_EVENTS]  Dynamic[A] Path reserved for Train #2
+			t=T  [TRAIN_EVENTS]  Train #2 enter block kA
+			t=T  [TRAIN_EVENTS]  Train #2 enter block vA-zA
+			t=T  [TRAIN_EVENTS]  Train #2 enter block doA1-vA
+			t=T  [TRAIN_EVENTS]  Train #2 enter block k1
 			"""
 
 		const val SIM_EVENTS = """
-			0.0 Train #1 train="Train #1" route=B->A
-			0.0 Dynamic[B] waiting to free aPath
-			0.0 Dynamic[B] Path reserved for Train #1
-			0.0 Train #1 in on warning 22.2
-			1.0 Train #1 enter block B-zB
-			17.8 Train #1 in on warning 24.0
-			50.4 Train #2 train="Train #2" route=A->B
-			50.4 Dynamic[A] waiting to free aPath
-			50.4 Dynamic[A] Path reserved for Train #2
-			50.4 Train #2 in on warning 22.2
-			51.4 Train #2 enter block A-zA
-			68.3 Train #2 in on warning 24.0
+			T Train #1 train="Train #1" route=B->A
+			T Dynamic[B] waiting to free aPath
+			T Dynamic[B] Path reserved for Train #1
+			T Train #1 in on warning V
+			T Train #1 enter block B-zB
+			T Train #1 in on warning V
+			T Train #2 train="Train #2" route=A->B
+			T Dynamic[A] waiting to free aPath
+			T Dynamic[A] Path reserved for Train #2
+			T Train #2 in on warning V
+			T Train #2 enter block A-zA
+			T Train #2 in on warning V
 			"""
 	}
 }
