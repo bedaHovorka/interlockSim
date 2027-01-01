@@ -9,8 +9,12 @@
  */
 package cz.vutbr.fit.interlockSim.dispatcher.acceptance
 
+import cz.vutbr.fit.interlockSim.command.HighLevelCommand
+import cz.vutbr.fit.interlockSim.command.LowLevelCommand
+import cz.vutbr.fit.interlockSim.command.replay.RailwayEventKind
 import cz.vutbr.fit.interlockSim.dispatcher.ToolMode
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
+import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
 import cz.vutbr.fit.interlockSim.dispatcher.sweep.SweepAxes
 import cz.vutbr.fit.interlockSim.dispatcher.sweep.SweepGrid
 import kotlinx.serialization.json.Json
@@ -143,6 +147,49 @@ object WiredRuns {
 		return snapshots
 			.filter { it.runId in ids }
 			.sortedBy { it.runId }
-			.map { AcceptanceRules.WiredRun(it.runId, it.endCause?.name, it.ollamaReplyStats?.contextShiftCalls) }
+			.map(::wiredRunOf)
 	}
+
+	/**
+	 * The figures of item 8 of one run JSON. The quiet times need the command stream and the end time; the queued
+	 * figures also the capacity shown. A value whose source the file lacks stays `null`.
+	 */
+	private fun wiredRunOf(snapshot: DispatcherRunSnapshot): AcceptanceRules.WiredRun {
+		val stream = snapshot.commandStream?.toRecording()
+		val accepted = stream?.commands?.filter { it.result in ACCEPTED_RESULTS }
+		val endTime = snapshot.railwayOutcome.endTime
+		// A renewal keeps a route that stands; it moves nothing, so it does not end a quiet time.
+		val lastCommand =
+			accepted
+				?.filterNot { it.command is LowLevelCommand.RenewRoute }
+				?.maxOfOrNull { stream.drainSimTime(it) }
+				?: 0.0
+		var queuedTrainCouldEnter: Boolean? = null
+		var queuedQuiet: Double? = null
+		val capacity = snapshot.railwayOutcome.capacityShownToDispatcher
+		if (stream != null && endTime != null && capacity != null) {
+			val entered = stream.outcome.events.count { it.kind == RailwayEventKind.ENTER }
+			val present = entered - stream.outcome.exits.size
+			val waits = stream.trains.size > entered && present < capacity
+			queuedTrainCouldEnter = waits
+			if (waits) {
+				queuedQuiet = endTime - maxOf(lastCommand, stream.outcome.exits.maxOfOrNull { it.simTime } ?: 0.0)
+			}
+		}
+		return AcceptanceRules.WiredRun(
+			runId = snapshot.runId,
+			endCause = snapshot.endCause?.name,
+			contextShiftCalls = snapshot.ollamaReplyStats?.contextShiftCalls,
+			longestSkippedOfferStreakSimSeconds = snapshot.longestSkippedOfferStreakSimSeconds,
+			holdTrainAccepted = accepted?.any { it.parent is HighLevelCommand.HoldTrain },
+			circuitBreakerState = snapshot.circuitBreakerState?.name,
+			quietSeconds = if (stream != null && endTime != null) endTime - lastCommand else null,
+			queuedTrainCouldEnter = queuedTrainCouldEnter,
+			queuedQuietSeconds = queuedQuiet
+		)
+	}
+
+	/** The result words of a command that was carried out (`RailwayEventLog.successOf`); a renewal's is `Done`. */
+	private val ACCEPTED_RESULTS: Set<String> =
+		setOf("Admitted", "Done", "Held", "NOTHING_RELEASED", "RELEASED", "Reserved")
 }

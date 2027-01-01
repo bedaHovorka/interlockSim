@@ -342,25 +342,86 @@ class AcceptanceRulesTest {
 
 	@Test
 	fun `item 8 needs 3 runs and each must end NATURAL_COMPLETION - a stall, an idle stop or an abort fails the cell`() {
-		val ok = List(3) { AcceptanceRules.WiredRun("r$it", "NATURAL_COMPLETION") }
+		val ok = List(3) { wiredRun("r$it") }
 
 		assertThat(AcceptanceRules.wired("c", ok).verdict).isEqualTo(Verdict.PASS)
 		assertThat(AcceptanceRules.wired("c", ok.take(2)).verdict).isEqualTo(Verdict.FAIL)
 		// The ruled bar is exactly 3 wired runs: a larger grid is a run-file error, never more evidence.
 		assertThat(
-			AcceptanceRules.wired("c", ok + AcceptanceRules.WiredRun("r3", "NATURAL_COMPLETION")).verdict
+			AcceptanceRules.wired("c", ok + wiredRun("r3")).verdict
 		).isEqualTo(Verdict.FAIL)
 		assertThat(AcceptanceRules.wired("c", ok + ok + ok).verdict).isEqualTo(Verdict.FAIL)
-		assertThat(AcceptanceRules.wired("c", ok.take(2) + AcceptanceRules.WiredRun("x", "TIMEOUT_ABORT")).verdict)
+		assertThat(AcceptanceRules.wired("c", ok.take(2) + wiredRun("x", "TIMEOUT_ABORT")).verdict)
 			.isEqualTo(Verdict.FAIL)
 		assertThat(
-			AcceptanceRules.wired("c", ok.take(2) + AcceptanceRules.WiredRun("x", null)).verdict
+			AcceptanceRules.wired("c", ok.take(2) + wiredRun("x", null)).verdict
 		).isEqualTo(Verdict.FAIL)
 		listOf("DISPATCHER_IDLE", "TERMINATED_EARLY", "STARVED", "MANUAL_STOP").forEach { early ->
-			val line = AcceptanceRules.wired("c", ok.take(2) + AcceptanceRules.WiredRun("x", early))
+			val line = AcceptanceRules.wired("c", ok.take(2) + wiredRun("x", early))
 			assertThat(line.verdict, name = early).isEqualTo(Verdict.FAIL)
 			assertThat(line.figure, name = early).contains("2/3 runs ended NATURAL_COMPLETION")
 		}
+	}
+
+	private fun wiredRun(
+		id: String,
+		endCause: String? = "NATURAL_COMPLETION"
+	) = AcceptanceRules.WiredRun(
+		id,
+		endCause,
+		longestSkippedOfferStreakSimSeconds = 0.0,
+		holdTrainAccepted = false,
+		circuitBreakerState = "CLOSED"
+	)
+
+	/** Item 8 over two clean runs and [third]. */
+	private fun withThird(third: AcceptanceRules.WiredRun) =
+		AcceptanceRules.wired("c", listOf(wiredRun("r0"), wiredRun("r1"), third))
+
+	@Test
+	fun `item 8 passes a skipped offer streak of 60 s and fails at 61 s`() {
+		assertThat(withThird(wiredRun("x").copy(longestSkippedOfferStreakSimSeconds = 60.0)).verdict)
+			.isEqualTo(Verdict.PASS)
+		assertThat(withThird(wiredRun("x").copy(longestSkippedOfferStreakSimSeconds = 61.0)).verdict)
+			.isEqualTo(Verdict.FAIL)
+	}
+
+	@Test
+	fun `item 8 asks for a railway review of a long streak in a run with an accepted HoldTrain`() {
+		val held = wiredRun("x").copy(longestSkippedOfferStreakSimSeconds = 61.0, holdTrainAccepted = true)
+
+		assertThat(withThird(held).verdict).isEqualTo(Verdict.RAILWAY_REVIEW)
+		// A hold excuses no other failure.
+		assertThat(withThird(held.copy(circuitBreakerState = "OPEN")).verdict).isEqualTo(Verdict.FAIL)
+		assertThat(withThird(held.copy(endCause = "STARVED")).verdict).isEqualTo(Verdict.FAIL)
+	}
+
+	@Test
+	fun `item 8 fails on a breaker that is open at the end`() {
+		assertThat(withThird(wiredRun("x").copy(circuitBreakerState = "OPEN")).verdict).isEqualTo(Verdict.FAIL)
+		assertThat(withThird(wiredRun("x").copy(circuitBreakerState = "HALF_OPEN")).verdict).isEqualTo(Verdict.PASS)
+	}
+
+	@Test
+	fun `item 8 is not measured on a missing value, and never passes`() {
+		listOf(
+			wiredRun("x").copy(longestSkippedOfferStreakSimSeconds = null),
+			wiredRun("x").copy(circuitBreakerState = null),
+			wiredRun("x").copy(longestSkippedOfferStreakSimSeconds = 61.0, holdTrainAccepted = null)
+		).forEach {
+			assertThat(withThird(it).verdict, name = "$it").isEqualTo(Verdict.NOT_MEASURED)
+		}
+	}
+
+	@Test
+	fun `item 8 reports the quiet times and does not judge them`() {
+		val quiet = wiredRun("x").copy(quietSeconds = 500.0, queuedTrainCouldEnter = true, queuedQuietSeconds = 300.0)
+
+		val line = withThird(quiet)
+
+		assertThat(line.verdict).isEqualTo(Verdict.PASS)
+		assertThat(line.figure).contains("500")
+		assertThat(line.figure).contains("300")
 	}
 
 	@Test

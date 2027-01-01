@@ -11,9 +11,7 @@ package cz.vutbr.fit.interlockSim.dispatcher.acceptance
 
 import cz.vutbr.fit.interlockSim.dispatcher.ResettingServerSocketFactory
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
-import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
-import cz.vutbr.fit.interlockSim.dispatcher.planner.runSnapshot
 import cz.vutbr.fit.interlockSim.dispatcher.sweep.SweepGrid
 import cz.vutbr.fit.interlockSim.dispatcher.trial.ChatTurn
 import kotlinx.serialization.json.Json
@@ -244,7 +242,9 @@ object ScriptedAcceptance {
 	/** An `aiSweep` that writes [perCell] run JSONs per grid, each ending with [endCause]. */
 	class Sweep(
 		private val perCell: Int = 3,
-		private val endCause: RunEndCause? = RunEndCause.NATURAL_COMPLETION
+		private val endCause: RunEndCause? = RunEndCause.NATURAL_COMPLETION,
+		/** The last of the runs goes silent late ([WiredRunFixtures.lateSilentSnapshot]). */
+		private val lateSilent: Boolean = false
 	) : WiredRunner {
 		override fun run(
 			grid: File,
@@ -252,8 +252,16 @@ object ScriptedAcceptance {
 		): Int {
 			val sweep = Json.decodeFromString(SweepGrid.serializer(), grid.readText())
 			val store = DefaultRunSnapshotStore(out.toPath())
-			sweep.expand().take(perCell).forEach {
-				store.write(runSnapshot(runId = it.runId, arm = DispatcherArm.LLM_TOOL_CALLING).copy(endCause = endCause))
+			val points = sweep.expand().take(perCell)
+			points.forEach {
+				val silent = lateSilent && it == points.last()
+				store.write(
+					if (silent) {
+						WiredRunFixtures.lateSilentSnapshot(it.runId)
+					} else {
+						WiredRunFixtures.cleanSnapshot(it.runId, endCause)
+					}
+				)
 			}
 			return 0
 		}
@@ -286,7 +294,7 @@ object ScriptedAcceptance {
 			sweep.expand().filter { it.runId !in existing }.forEach {
 				val attempt = attempts.merge(it.runId, 1, Int::plus)!!
 				val cause = if (it.runId in crashing && attempt <= crashes) RunEndCause.CRASH else RunEndCause.NATURAL_COMPLETION
-				store.write(runSnapshot(runId = it.runId, arm = DispatcherArm.LLM_TOOL_CALLING).copy(endCause = cause))
+				store.write(WiredRunFixtures.cleanSnapshot(it.runId, cause))
 			}
 			return 0
 		}
