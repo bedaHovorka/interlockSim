@@ -181,9 +181,8 @@ internal class SimulationRunWiring(
 	/**
 	 * One last dashboard poll, then stop (Issue #675). It reads the run record after any stop and
 	 * retries a missing one briefly (Issue #1326): since Issue #1586 STOPPED comes after the simulation thread
-	 * ended, so only a run whose RunEnded never came (an abandoned run) misses it. The cause only picks the label
-	 * when no record comes:
-	 * "stopped manually" for a manual stop, else a dash.
+	 * ended, so only a run whose RunEnded never came (an abandoned run) misses it. [manual] makes the end cause read
+	 * MANUAL_STOP, as the run JSON does (Issue #1990).
 	 */
 	fun stopDashboard(manual: Boolean) {
 		dashboardPanel.stop(manual = manual)
