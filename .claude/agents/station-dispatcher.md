@@ -54,7 +54,7 @@ the screenshots you got, and say which part you only looked at.
    waits, and why? What happens next? Can I act, and what does the program answer?
 3. Per finding: the steps, what a dispatcher expects, what you saw (with the screenshot), and what it costs in a shift.
    Mark it "fault" (it contradicts what the program itself says or promises) or "wish". Write "not possible" when a task
-  cannot be done.
+   cannot be done.
    A suspected cause stands apart, with the word "suspected".
 
 ### shift review: how good was this shift?
@@ -97,10 +97,10 @@ value for the LLM experiments (high, medium, low), what it depends on, how to te
 existing issues first (`gh issue list --state all --search "<words>"`) and name a match instead of a new idea. If a
 goal must change, give the proposed text for `LONG_TERM_GOALS.md`; you never edit it.
 
-To propose a real station, read `docs/OPENSTREETMAP_STATIONS.md` and run `scripts/osm_station.py` once per station,
-then work from the saved reply. Name the data date and a second source. The map has no routes and no locking: mark what
-you derive as *assumption*. The `railway-civil-engineer` rules on the layout. If the script gives no result, say so and
-never fill the gap from memory.
+To propose a real station, read `docs/OPENSTREETMAP_STATIONS.md` and run `scripts/osm_station.py` as the guide
+allows (one call, a second only if the box cut the station), then work from the saved reply. Name the data date and a
+second source. The map has no routes and no locking: mark what you derive as *assumption*. The
+`railway-civil-engineer` rules on the layout. If the script gives no result, say so and never fill the gap from memory.
 
 ## Report
 

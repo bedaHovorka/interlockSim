@@ -32,7 +32,7 @@ people, not an input of the program.
 | `--save PATH` | Where the reply goes. A missing folder is created. Without it, the script makes a new temporary folder and prints the path |
 | `--read PATH` | Work on a saved reply, without a call. Takes no box, `--save` or `--endpoint` |
 | `--endpoint URL` | Another Overpass server |
-| Exit code | 0 done, 2 no result (no full reply, no rails in the box, or the output cannot be written), 64 wrong arguments |
+| Exit code | 0 done, 2 no result (no full reply, no rails in the box, or a file or the output cannot be written), 64 wrong arguments |
 
 An empty value of an option, a box that is too large and a `--save` path that cannot be written end with 64 before any
 call.
@@ -44,8 +44,9 @@ call.
 - **Not too tight.** A box edge can cut a throat. Count the line tracks that leave the station against the second source:
   if one is missing, each count is only a lower bound.
 - **A dense box is slow.** With many thousand track pieces (a large city), the list of tracks that cross takes minutes
-  and prints nothing meanwhile. The reply is saved before that.
-- **One call per station, no loops.** The public server is shared. After error 429 or 504, wait before the next call.
+  and prints nothing meanwhile. The reply is saved before that; use `--save` for a dense box, so that you know where it is.
+- **One call per station, no loops.** Only if the box cut the station, make one second call with a corrected box; then
+  report what is still cut as a lower bound. The public server is shared. After error 429 or 504, wait before the next call.
 - **Only the box and the tags are sent.** Never add a project or personal name.
 - The first line of the output has the data date. Copy it into the text that uses the data.
 
@@ -53,11 +54,11 @@ call.
 
 | Thing | Tags |
 |---|---|
-| Switch | Node `railway=switch`, number in `ref`, kind in `railway:switch` (`default`, `wye`, `single_slip`, `double_slip`). Turnout side and normal position are often missing |
+| Switch | Node `railway=switch`, number in `ref`, kind in `railway:switch` (`default`, `wye`, `three_way`, `single_slip`, `double_slip`), turnout side in `railway:turnout_side` (`left` or `right`). Turnout side and normal position are often missing |
 | Track | Way `railway=rail`; `usage=main`; `service=siding`, `yard` or `crossover`; track number in `railway:track_ref` |
 | Speed | `maxspeed`. A crossover way has its own speed |
-| Signal | Node `railway=signal`, name in `ref`; `railway:signal:combined` and `railway:signal:combined_repeated` are main signals (the second also repeats the next one; intermediate signals in a station often have this tag), `railway:signal:shunting` a shunting signal. Many signals have a name but no kind |
-| Direction of a signal | `railway:signal:direction`, forward or backward along the node order of the way. *Not tested* |
+| Signal | Node `railway=signal`, name in `ref`; `railway:signal:main`, `railway:signal:combined` (main and distant in one) and, in Czech data, `railway:signal:combined_repeated` are on main signals. The wiki calls the last one a duplicated signal, but at Praha hl.n. it is on real intermediate signals, so check `ref` and the `:function` and `:states` tags. `railway:signal:shunting` is a shunting signal. Many signals have a name but no kind |
+| Direction of a signal | `railway:signal:direction`: `forward` is for trains that run in the node order of the way, `backward` against it, `both` for both (OSM wiki). *Not tested by us* |
 | End of track | Node `railway=buffer_stop` |
 | Derailer | Node `railway=derail` |
 | Platform | `railway=platform` or `public_transport=platform`. *Not tested*; the script does not ask for it |
@@ -69,11 +70,11 @@ file for their tags. The script also gives no count of line tracks: follow the w
 ### 3. Topology
 
 - `nodes` and `geometry` of a way have the same order. A switch belongs to a way if its node is in `nodes`.
-- **Legs** (the script prints them): the end of a way counts 1, the middle of a way 2. A normal switch has 3 legs, and a
-  single or double slip has 4. A switch at a box edge or at a mapping gap can show fewer.
-- **Which two legs are straight** is not in the list. Judge it from the angle or from `usage=main`. *Not tested.*
+- **Legs** (the script prints them): the end of a way counts 1, the middle of a way 2. A normal switch has 3 legs; a
+  single or double slip and a `three_way` switch have 4. A switch at a box edge or at a mapping gap can show fewer.
+- **Which two legs are straight** is not in the list. Judge it from the angle; `usage=main` helps only on the running line. *Not tested.*
 - **Two crossovers** have four switches with 3 legs each, no common node and no intersection.
-- **A diamond crossing** is a common node with 4 legs, normally `railway=railway_crossing`. At Praha hl.n. all ten such
+- **A diamond crossing** is a common node with 4 legs that is not a `railway=switch`, normally `railway=railway_crossing`. At Praha hl.n. all ten such
   nodes have 4 legs, but no second source confirms them.
 - **Tracks that meet without a common node**: on one level the script lists them in a count of their own, to check for a
   mapping error; they are not in the count of crossing nodes. With a different `layer`, `bridge` or `tunnel` it lists them
@@ -89,6 +90,8 @@ file for their tags. The script also gives no count of line tracks: follow the w
   no `railway=rail` way of the reply, so also one on a closed or removed track, and prints how many.
 - **Not every `railway:track_ref` is a station track.** At Praha hl.n. the short pieces between switches have a value too,
   with a capital letter at the end, and so have the tracks of the open line.
+- **`service=siding` is not our siding.** At Praha hl.n. OSM gives it to most through platform tracks, which SŽ lists
+  as main tracks. Take the kind of a track from the second source.
 - **The grid is not a map.** Our layouts need simplified lengths and their own names.
 
 ### 5. Second source

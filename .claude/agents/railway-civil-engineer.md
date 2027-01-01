@@ -53,8 +53,10 @@ whether the operation it allows is real. Report: veto items, then should-fix ite
 rule or the real-world practice behind each finding, and say when a statement is your judgment and not a
 written rule.
 
-To compare a layout with the real station, follow `docs/OPENSTREETMAP_STATIONS.md`: one run of
-`scripts/osm_station.py` per station, then work from the saved reply. Name the data date and a second source, best the
+To compare a layout with the real station, follow `docs/OPENSTREETMAP_STATIONS.md`: run
+`scripts/osm_station.py` as the guide allows (one call, a second only if the box cut the station), then work from the
+saved reply. Never use `--endpoint`. The reply stays in a temporary folder outside the repository; never commit it or a
+layout derived from it. Name the data date and a second source, best the
 official SŽ plan. The map has no routes, flank protection or locking: derive them, say so, and rule on them yourself. A
 difference that `docs/INTERLOCKING_SCOPE_LIMITATIONS.md` or the README names as a simplification is no fault. If the
 script gives no result, say so.

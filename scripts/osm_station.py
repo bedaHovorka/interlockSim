@@ -9,18 +9,21 @@ The box is in decimal degrees, with sides of at most 0.2. Take one small box per
 loop: the public server is shared, and after error 429 or 504 wait before the next call. Only the box
 and the tags are sent.
 Data: (c) OpenStreetMap contributors, ODbL. It has no routes, flank protection or locking.
-Exit code 0: done. 2: no result (no full reply, no rails in the box, or the output cannot be
-written). 64: wrong arguments, also a --save path that cannot be written.
+Exit code 0: done. 2: no result (no full reply, no rails in the box, or a file or the output cannot
+be written). 64: wrong arguments, also a --save path that cannot be written.
 """
 
 import argparse
+import errno
 import http.client
 import itertools
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -63,24 +66,37 @@ def not_empty(text):
     return text
 
 
+def http_url(text):
+    # urllib also opens file: and data: URLs.
+    if not text.startswith(("http://", "https://")):
+        raise argparse.ArgumentTypeError("must start with http:// or https://")
+    return text
+
+
 def file_path(text):
     return Path(not_empty(text))
+
+
+def refuse_special(path):
+    # To open a FIFO blocks, and to replace a device destroys it.
+    if path.exists() and not path.is_file():
+        raise OSError(errno.EINVAL, "not a regular file", str(path))
 
 
 def make_writable(path):
     """Creates the folder and tries the write, so that no call is made for a reply that cannot be saved."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    refuse_special(path)
     if path.exists():
         path.open("a", encoding="utf-8").close()
-    else:
-        with tempfile.TemporaryFile(dir=path.parent):
-            pass
+    with tempfile.TemporaryFile(dir=path.resolve().parent):
+        pass
 
 
 def arguments():
     parser = Parser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("box", type=float, nargs="*", metavar="SOUTH WEST NORTH EAST")
-    parser.add_argument("--endpoint", type=not_empty, help=f"Overpass interpreter (default {ENDPOINT})")
+    parser.add_argument("--endpoint", type=http_url, help=f"Overpass interpreter (default {ENDPOINT})")
     parser.add_argument("--save", type=file_path, help="where to save the reply (default: a new temporary folder)")
     parser.add_argument("--read", type=file_path, help="a saved reply; no call is made")
     args = parser.parse_args()
@@ -111,6 +127,13 @@ def query(box):
     return f"[out:json][timeout:80];({nodes};{ways};);out body geom;"
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib would repeat a redirected POST as a GET without the query, to any host."""
+
+    def redirect_request(self, *args):
+        return None  # The 3xx answer is then an HTTPError.
+
+
 def fetch(endpoint, box):
     """One POST without a retry. Returns the text of the reply."""
     try:
@@ -119,7 +142,7 @@ def fetch(endpoint, box):
             data=urllib.parse.urlencode({"data": query(box)}).encode("ascii"),
             headers={"User-Agent": USER_AGENT},
         )
-        with urllib.request.urlopen(request, timeout=100) as response:
+        with urllib.request.build_opener(NoRedirect).open(request, timeout=100) as response:
             if response.status != 200:
                 raise NoResult(f"the server answered HTTP {response.status}")
             return response.read().decode("utf-8")
@@ -139,6 +162,43 @@ def read(path):
         raise NoResult(NOT_JSON) from error
 
 
+def require(condition, fault):
+    if not condition:
+        raise ValueError(fault)
+
+
+def check_element(element):
+    """The fields of each node and way that the report reads."""
+    number = element["id"]
+    require(isinstance(number, int), f"an id is not a number: {number!r}")
+    tags = element.get("tags", {})
+    require(
+        isinstance(tags, dict) and all(isinstance(value, str) for value in tags.values()),
+        f"bad tags of element {number}",
+    )
+
+
+def check_point(point):
+    for key, limit in (("lat", 90), ("lon", 180)):
+        value = point[key]
+        # The range also refuses NaN.
+        require(isinstance(value, (int, float)) and -limit <= value <= limit, f"bad {key}: {value!r}")
+
+
+def check_node(node):
+    check_element(node)
+    check_point(node)
+
+
+def check_way(way):
+    check_element(way)
+    nodes, points = way["nodes"], way["geometry"]
+    require(all(isinstance(number, int) for number in nodes), f"bad nodes of way {way['id']}")
+    require(len(points) == len(nodes), f"way {way['id']} needs one point per node")
+    for point in points:
+        check_point(point)
+
+
 def parse(text):
     """The data date, the tagged nodes and the rail ways of a reply that is complete."""
     try:
@@ -147,22 +207,43 @@ def parse(text):
         if "remark" in reply:
             raise NoResult(f"Overpass remark: {reply['remark']}")
         date = reply["osm3s"]["timestamp_osm_base"]
+        require(isinstance(date, str), "the data date is not a text")
         elements = reply["elements"]
         nodes = {e["id"]: e for e in elements if e["type"] == "node"}
         ways = [e for e in elements if e["type"] == "way" and e.get("tags", {}).get("railway") == "rail"]
+        for node in nodes.values():
+            check_node(node)
+        for way in ways:
+            check_way(way)
     except json.JSONDecodeError as error:
         raise NoResult(NOT_JSON) from error
-    except (ValueError, KeyError, TypeError) as error:
-        raise NoResult(f"not a readable Overpass reply: {type(error).__name__}: {error}") from error
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        raise NoResult(f"not a readable Overpass reply: {type(error).__name__}: {printable(str(error))}") from error
     if not ways:
         raise NoResult("no rails in the box")
     return date, nodes, sorted(ways, key=lambda way: way["id"])
 
 
+def replace_file(text, path):
+    """In one step, so that a failed write leaves the old file."""
+    refuse_special(path)
+    target = path.resolve()  # A symbolic link stays one.
+    with tempfile.TemporaryDirectory(dir=target.parent) as folder:
+        draft = Path(folder) / target.name
+        draft.write_text(text, encoding="utf-8", newline="\n")
+        if target.exists():
+            shutil.copymode(target, draft)
+        os.replace(draft, target)
+
+
 def save(text, path):
-    if path is None:
-        path = Path(tempfile.mkdtemp(prefix="osm-station-")) / "reply.json"
-    path.write_text(text, encoding="utf-8", newline="\n")
+    try:
+        if path is None:
+            path = Path(tempfile.mkdtemp(prefix="osm-station-")) / "reply.json"
+        replace_file(text, path)
+    except OSError as error:
+        name = "the reply" if path is None else path.as_posix()
+        raise NoResult(f"cannot save {name}: {error.strerror}") from error
     return path
 
 
@@ -351,6 +432,16 @@ def station(args):
     return report(*data, save(text, args.save))
 
 
+BIDI_CONTROLS = frozenset(map(chr, [*range(0x202A, 0x202F), *range(0x2066, 0x206A)]))
+
+
+def printable(text):
+    """Anyone can edit OpenStreetMap: no value of it may move the cursor or start a line."""
+    return "".join(
+        "?" if unicodedata.category(char) in ("Cc", "Zl", "Zp") or char in BIDI_CONTROLS else char for char in text
+    )
+
+
 def main():
     # Output to a pipe or a file on Windows is not UTF-8 by default, and names hold any character.
     for stream in (sys.stdout, sys.stderr):
@@ -359,13 +450,13 @@ def main():
     try:
         lines = station(args)
     except NoResult as error:
-        print(f"No result: {error}", file=sys.stderr)
+        print(f"No result: {printable(str(error))}", file=sys.stderr)
         return 2
     except Exception as error:  # noqa: BLE001 - a crash must not end with 1.
-        print(f"No result, the script failed: {type(error).__name__}: {error}", file=sys.stderr)
+        print(f"No result, the script failed: {type(error).__name__}: {printable(str(error))}", file=sys.stderr)
         return 2
     try:
-        print("\n".join(lines), flush=True)
+        print("\n".join(map(printable, lines)), flush=True)
     except OSError as error:
         # Else the interpreter flushes again at its exit, fails again and ends with 120.
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())

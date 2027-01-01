@@ -39,6 +39,7 @@ def way(number, nodes, **tags):
 
 
 def node(number, **tags):
+    tags = {name.replace("__", ":"): value for name, value in tags.items()}
     return {"type": "node", "id": number, **at(number), "tags": tags}
 
 
@@ -67,12 +68,20 @@ class Overpass(BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"])).decode("ascii")
         self.server.requests.append((dict(self.headers), urllib.parse.parse_qs(body)))
+        self.server.meanwhile()
         status, text = self.server.answer
         data = text.encode("utf-8")
         self.send_response(status)
+        if 300 <= status < 400:
+            self.send_header("Location", "/elsewhere")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+    def do_GET(self):
+        # Only a followed redirect comes here.
+        self.server.requests.append((dict(self.headers), {}))
+        self.send_error(404)
 
     def log_message(self, *args):
         pass
@@ -232,12 +241,65 @@ class NoResult(Case):
         del content["elements"][3]["geometry"]
         self.check(content, "KeyError")
 
+    def test_fields_that_the_report_needs(self):
+        # Element 1 is a switch node, element 3 is a rail way of two nodes.
+        faults = (
+            (1, "lat", None),
+            (1, "lon", "14.5"),
+            (1, "id", "2"),
+            (1, "tags", []),
+            (1, "tags", {"railway": "switch", "ref": 1}),
+            (3, "id", "100"),
+            (3, "nodes", None),
+            (3, "nodes", [1, "2"]),
+            (3, "geometry", [at(1)]),
+            (3, "geometry", [at(1), None]),
+            (3, "geometry", [at(1), {"lat": 49.5}]),
+            (3, "geometry", [at(1), {"lat": float("nan"), "lon": 14.5}]),
+            (3, "tags", {"railway": "rail", "name": 5}),
+        )
+        for index, field, value in faults:
+            with self.subTest((index, field, value)):
+                content = station()
+                content["elements"][index][field] = value
+                self.check(content, "not a readable Overpass reply")
+        for index, field in ((1, "lat"), (1, "lon"), (3, "nodes")):
+            with self.subTest((index, field)):
+                content = station()
+                del content["elements"][index][field]
+                self.check(content, "not a readable Overpass reply")
+
     def test_missing_file_with_a_czech_name(self):
         code, _, err = self.run_script("--read", str(self.folder / "chybí-ř.json"), PYTHONIOENCODING="cp1252")
         self.assertEqual(code, 2)
         self.assertIn("No result: cannot read", err)
         self.assertIn("chybí-ř.json", err)
         self.assertNotIn("Error", err)
+
+
+class ControlCharacters(Case):
+    DIRTY = "a\x1b[2J\nb\x9b\u2028c"
+    CLEAN = "a?[2J?b??c"
+
+    def test_in_the_listing(self):
+        out = self.listing(
+            reply(
+                node(1, railway="station", name=self.DIRTY),
+                node(2, railway="switch", ref=self.DIRTY, railway__switch=self.DIRTY),
+                way(100, [1, 2], name=self.DIRTY, usage=self.DIRTY, service=self.DIRTY, maxspeed=self.DIRTY),
+                way(101, [2, 3], railway__track_ref=self.DIRTY),
+            )
+            | {"osm3s": {"timestamp_osm_base": self.DIRTY}}
+        )
+        self.assertNotIn("\x1b", out)
+        self.assertNotIn("\x9b", out)
+        self.assertNotIn("\u2028", out)
+        for text in ("Data date: ", "Station: ", "switch ", "track ", "name=", "usage=", "service=", "maxspeed="):
+            self.assertIn(text + self.CLEAN, out)
+
+    def test_in_the_remark(self):
+        code, _, err = self.run_script("--read", self.saved(station() | {"remark": self.DIRTY}))
+        self.assertEqual((code, err), (2, f"No result: Overpass remark: {self.CLEAN}\n"))
 
 
 class Output(Case):
@@ -272,6 +334,7 @@ class Call(Case):
         super().setUp()
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Overpass)
         self.server.requests = []
+        self.server.meanwhile = lambda: None  # what happens to the disk during the call
         self.server.answer = (200, json.dumps(station(), ensure_ascii=False))
         thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         thread.start()
@@ -355,6 +418,71 @@ class Call(Case):
         self.assertIn("out of memory", err)
         self.assertEqual(list(self.folder.iterdir()), [])
 
+    def test_bad_reply_leaves_the_old_file(self):
+        path = Path(self.saved("old", "old.json"))
+        content = station()
+        del content["elements"][1]["lat"]
+        self.server.answer = (200, json.dumps(content))
+        code, _, err = self.call("--save", str(path))
+        self.assertEqual(code, 2)
+        self.assertIn("not a readable Overpass reply", err)
+        self.assertEqual(path.read_text(encoding="utf-8"), "old")
+
+    def test_save_replaces_the_file_in_one_step(self):
+        path = Path(self.saved("old", "old.json"))
+        other = self.folder / "other-name.json"
+        os.link(path, other)
+        self.assertEqual(self.call("--save", str(path))[0], 0)
+        # A write into the old file would show here too, and a failed one would destroy it.
+        self.assertEqual(other.read_text(encoding="utf-8"), "old")
+        self.assertEqual(path.read_text(encoding="utf-8"), self.server.answer[1])
+        self.assertEqual(sorted(self.folder.iterdir()), [path, other])
+
+    @unittest.skipIf(os.name == "nt", "a symbolic link needs a privilege on Windows")
+    def test_save_through_a_symbolic_link(self):
+        target = Path(self.saved("old", "target.json"))
+        link = self.folder / "link.json"
+        link.symlink_to(target)
+        self.assertEqual(self.call("--save", str(link))[0], 0)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(target.read_text(encoding="utf-8"), self.server.answer[1])
+
+    def test_save_fails_after_the_call(self):
+        gone = self.folder / "gone"
+        taken = self.folder / "taken.json"
+        for path, meanwhile in ((gone / "reply.json", gone.rmdir), (taken, taken.mkdir)):
+            with self.subTest(path):
+                self.server.meanwhile = meanwhile
+                code, out, err = self.call("--save", str(path))
+                self.assertEqual((code, out), (2, ""))
+                self.assertIn(f"No result: cannot save {path.as_posix()}", err)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "no FIFO on this system")
+    def test_fifo_as_save_path(self):
+        path = self.folder / "pipe"
+        os.mkfifo(path)
+        code, _, err = self.call("--save", str(path))
+        self.assertEqual(code, 64)
+        self.assertIn("not a regular file", err)
+        self.assertEqual(self.server.requests, [])
+
+        late = self.folder / "late"
+        self.server.meanwhile = lambda: os.mkfifo(late)
+        code, _, err = self.call("--save", str(late))
+        self.assertEqual(code, 2)
+        self.assertIn("cannot save", err)
+        self.assertTrue(late.is_fifo())
+
+    def test_redirect_is_not_followed(self):
+        for status in (301, 302, 303, 307, 308):
+            with self.subTest(status):
+                self.server.requests.clear()
+                self.server.answer = (status, "")
+                code, out, err = self.call()
+                self.assertEqual((code, out), (2, ""))
+                self.assertIn(f"HTTP {status}", err)
+                self.assertEqual(len(self.server.requests), 1)
+
     def test_no_server(self):
         code, _, err = self.run_script(*BOX, "--endpoint", "http://127.0.0.1:1/")
         self.assertEqual(code, 2)
@@ -362,6 +490,14 @@ class Call(Case):
 
 
 class Arguments(Case):
+    def test_endpoint_must_be_http(self):
+        reply_url = Path(self.saved(station())).as_uri()
+        for endpoint in (reply_url, "ftp://127.0.0.1/", "127.0.0.1:1", "data:,x", " http://127.0.0.1:1/"):
+            with self.subTest(endpoint):
+                code, out, err = self.run_script(*BOX, "--endpoint", endpoint)
+                self.assertEqual((code, out), (64, ""))
+                self.assertIn("http://", err)
+
     def test_box_of_the_allowed_size(self):
         # Port 1 refuses the connection: code 2 says that the arguments were accepted.
         for box in (("49.52", "14.56", "49.65", "14.72"), ("49.5", "14.5", "49.7", "14.7")):
