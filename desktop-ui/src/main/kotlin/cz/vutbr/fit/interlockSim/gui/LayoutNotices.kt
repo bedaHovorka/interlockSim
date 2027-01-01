@@ -15,13 +15,10 @@ import cz.vutbr.fit.interlockSim.sim.collision.CollisionWarning
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.awt.Component
 import javax.swing.JOptionPane
-import javax.swing.JScrollPane
-import javax.swing.JTextArea
 
 private val logger = KotlinLogging.logger {}
 
 private const val TEXT_ROWS = 14
-private const val TEXT_COLUMNS = 60
 
 /** The kind of a [CollisionWarning.RunNotice] about the layout itself, not about a train. */
 internal const val LAYOUT_NOTICE_KIND: String = "LAYOUT"
@@ -59,13 +56,7 @@ internal fun showNoDispatcherDialog(
 	owner: Component,
 	reasons: List<String>
 ) {
-	val text =
-		JTextArea(noDispatcherText(reasons), TEXT_ROWS, TEXT_COLUMNS).apply {
-			isEditable = false
-			lineWrap = true
-			wrapStyleWord = true
-			caretPosition = 0
-		}
-	// Scrolls: a layout with many InOuts gives one reason per pair, and the button must stay on the screen.
-	JOptionPane.showMessageDialog(owner, JScrollPane(text), "No Dispatcher", JOptionPane.WARNING_MESSAGE)
+	// A layout with many InOuts gives one reason per pair: the text scrolls.
+	val text = multiLineText(noDispatcherText(reasons), TEXT_ROWS)
+	JOptionPane.showMessageDialog(owner, text, "No Dispatcher", JOptionPane.WARNING_MESSAGE)
 }
