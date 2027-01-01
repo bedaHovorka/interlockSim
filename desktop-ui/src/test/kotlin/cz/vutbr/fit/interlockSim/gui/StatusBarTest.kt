@@ -76,6 +76,19 @@ class StatusBarTest : KoinTestBase() {
 	}
 
 	@Test
+	@DisplayName("a report naming a track block does not show the block's internal text (#1990)")
+	fun trackBlockInternalsAreNotShown() {
+		val block =
+			"DynamicTrackBlock[staticRef=[Dynamic[A], Dynamic[B]], state=FREE, occupant=null, from=Dynamic[A], trainId=T1]"
+
+		SwingUtilities.invokeAndWait {
+			statusBar.propertyChange(ContextChangeEvent("NODE_EVENTS", null, "5.0 Dynamic[In] Path reserved for $block"))
+		}
+
+		assertThat(statusBar.text).isEqualTo("5.0 Dynamic[In] Path reserved for track block")
+	}
+
+	@Test
 	@DisplayName("status bar has correct preferred size")
 	fun statusBarHasCorrectPreferredSize() {
 		// Verify preferred size is set

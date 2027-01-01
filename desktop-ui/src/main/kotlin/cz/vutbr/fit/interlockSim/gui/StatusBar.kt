@@ -113,7 +113,7 @@ class StatusBar :
 
 	override fun propertyChange(event: ContextChangeEvent) {
 		val newValue = event.newValue ?: return
-		val newText = newValue.toString()
+		val newText = withoutBlockInternals(newValue.toString())
 		if (SwingUtilities.isEventDispatchThread()) {
 			text = newText
 		} else {
@@ -342,6 +342,36 @@ class StatusBar :
 	companion object {
 		/** A rate with at most two decimals and no trailing zeros: 0.4, 0.12, 2 (Issue #1618). */
 		private fun rateText(rate: Double): String = String.format(Locale.ROOT, "%.2f", rate).trimEnd('0').trimEnd('.')
+
+		private const val BLOCK_TEXT_START = "DynamicTrackBlock["
+
+		/**
+		 * [message] with the debug text of each track block replaced by "track block" (#1990). Only the status bar
+		 * does this: the report text itself also feeds the log and the timeline.
+		 */
+		private fun withoutBlockInternals(message: String): String {
+			var text = message
+			while (true) {
+				val start = text.indexOf(BLOCK_TEXT_START)
+				if (start < 0) return text
+				text = text.replaceRange(start, closingBracketEnd(text, start + BLOCK_TEXT_START.length), "track block")
+			}
+		}
+
+		/** The index after the bracket that closes the one before [from]; the length of [text] when none does. */
+		private fun closingBracketEnd(
+			text: String,
+			from: Int
+		): Int {
+			var depth = 1
+			var index = from
+			while (index < text.length && depth > 0) {
+				if (text[index] == '[') depth++
+				if (text[index] == ']') depth--
+				index++
+			}
+			return index
+		}
 
 		/** Text of the starved-run badge (Issue #930). */
 		internal const val STARVED_BADGE_TEXT = "⚠ RAILWAY STARVED"
