@@ -1,8 +1,9 @@
 # Retrospective 2026: what one year of work teaches about plans and estimates
 
-Written 2026-12-27 for issue #1874. It covers 2025-12-27 to 2026-12-27 (264 commits on `develop`). It is a
-record: it is not updated later. The living table of plans against real numbers is
-[ESTIMATE_ACTUALS.md](ESTIMATE_ACTUALS.md).
+Written 2026-12-27 for issue #1874. It covers 2025-12-27 to 2026-12-27 (264 commits on `develop`). The
+numbers of that year stand as written and are not updated later; the only later additions are rows in the lessons and
+Koog gap tables below, a lesson dated by its own issue, a gap updated by the Koog or Ollama version that retested it.
+The living table of plans against real numbers is [ESTIMATE_ACTUALS.md](ESTIMATE_ACTUALS.md).
 
 Sources: `git log`, GitHub issues and pull requests, the documents in this directory, and the notes of the
 Claude Code sessions. A number without a mark was checked against GitHub or git on 2026-12-27. A number
