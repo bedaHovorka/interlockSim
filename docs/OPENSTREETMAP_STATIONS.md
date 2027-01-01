@@ -43,6 +43,8 @@ call.
   first and last switch before the call, so start with a box of about 1 km by 1 km along the tracks and check the edges.
 - **Not too tight.** A box edge can cut a throat. Count the line tracks that leave the station against the second source:
   if one is missing, each count is only a lower bound.
+- **A dense box is slow.** With many thousand track pieces (a large city), the list of tracks that cross takes minutes
+  and prints nothing meanwhile. The reply is saved before that.
 - **One call per station, no loops.** The public server is shared. After error 429 or 504, wait before the next call.
 - **Only the box and the tags are sent.** Never add a project or personal name.
 - The first line of the output has the data date. Copy it into the text that uses the data.
@@ -79,7 +81,8 @@ file for their tags. The script also gives no count of line tracks: follow the w
 
 ### 4. Traps
 
-- **A neighbour station in the box.** All counts are for the whole box. Station names, switch numbers and track numbers repeat. The script puts all ways
+- **A neighbour station in the box.** All counts are for the whole box. Station names, switch numbers and track numbers
+  repeat. The script puts all ways
   with one `railway:track_ref` into one line, so track 1 of two stations looks like one track. If a smaller box cannot
   separate the stations, split the saved reply by connected tracks: keep the ways that hang together with one known switch.
 - **Trams.** `railway=switch` is also a tram switch. The script leaves out a switch or a diamond crossing that lies on
@@ -110,7 +113,8 @@ Done on 2027-01-01 by the `railway-civil-engineer`. © OpenStreetMap contributor
 
 **How the OSM numbers were made.** One call with the box 50.0780 14.4310 50.0880 14.4430. The box also holds
 Praha Masarykovo nádraží, metro stops and trams: of the 122 `railway=switch` nodes in the reply, 87 belong to
-Praha hl.n., 10 to Masarykovo nádraží, and 25 lie on no `railway=rail` way of the reply (the script leaves them out). The two stations are so close that no box separates
+Praha hl.n., 10 to Masarykovo nádraží, and 25 lie on no `railway=rail` way of the reply (the script leaves them out).
+The two stations are so close that no box separates
 them, so the numbers below count only the tracks that hang together with the switches of Praha hl.n.
 
 **Second sources**
@@ -141,8 +145,10 @@ them, so the numbers below count only the tracks that hang together with the swi
 None of these is a fault: the README and the network file state the simplification. They matter when a scenario or a result
 is called "real".
 
-1. **Most real through lines are two tracks one behind the other.** 14 of the 15 lines have a pair of intermediate main signals
-   (*cestová návěstidla*) near the middle in OSM, and SŽ lists two named tracks for each. Two short trains can stand in one line, one behind the other. Our
+1. **Most real through lines are two tracks one behind the other.** 14 of the 15 lines have a pair of intermediate main
+signals
+   (*cestová návěstidla*) near the middle in OSM, and SŽ lists two named tracks for each. Two short trains can stand in
+  one line, one behind the other. Our
    station track is one block for one train. This is the largest difference for a dispatcher: the real station holds more
    trains than its number of through lines says.
 2. **Nothing ends in our station.** Five real main tracks end at a buffer (ends from OSM). Our trains always run through, see
