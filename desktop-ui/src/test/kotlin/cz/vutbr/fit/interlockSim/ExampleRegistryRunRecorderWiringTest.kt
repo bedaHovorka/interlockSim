@@ -40,6 +40,7 @@ import org.junit.jupiter.api.Timeout
 import org.koin.core.module.Module
 import org.koin.dsl.module
 import org.koin.test.get
+import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -214,6 +215,17 @@ class ExampleRegistryRunRecorderWiringTest : KoinTestBase() {
 		val release = CountDownLatch(1)
 		val entered = CountDownLatch(1)
 		bindModelfileHashSource(blockingSource(release, entered))
+		// The holder's production read bound (10 s) is shorter than the observer window below: give the
+		// holder a bound that outlasts the window, so a starved test thread cannot let the read end before
+		// the check that the driver waits. Same shape as the LostOllamaCiGateTest holder override.
+		getKoin().loadModules(
+			listOf(
+				module {
+					scope<DefaultSimulationContext> { scoped { ModelProfileHolder(awaitBound = READ_BOUND) } }
+				}
+			),
+			allowOverride = true
+		)
 		val context = createExample("createShuntingLoopAIExample", ExampleNames.SHUNTING_LOOP_AI)
 		val holder = context.scope.get<ModelProfileHolder>()
 
@@ -282,7 +294,16 @@ class ExampleRegistryRunRecorderWiringTest : KoinTestBase() {
 	}
 
 	private companion object {
-		/** How long the slow fake blocks at most, so a regressed constructor cannot hang the run. */
-		const val SLOW_SOURCE_MILLIS = 8_000L
+		/** How long the slow fake blocks at most, so a regressed constructor cannot hang the run. Twice
+		 * the shared wait guard: the observer window of `driverLoopWaitsForTheRead` (one guard) ends well
+		 * before the fake gives up, so a starved test thread cannot let the read end early.
+		 */
+		const val SLOW_SOURCE_MILLIS = 2 * HANG_GUARD_MILLIS
+
+		/** The read bound of the holder in the driver test: as long as the fake hold, for the same reason
+		 * (the production bound of 10 s is shorter than the observer window). Never recorded; the read
+		 * ends through the released fake.
+		 */
+		val READ_BOUND: Duration = Duration.ofMillis(SLOW_SOURCE_MILLIS)
 	}
 }
