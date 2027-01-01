@@ -146,12 +146,17 @@ internal class WaitForGraph {
 	 * Finds one cycle, or `null` when the graph is acyclic.
 	 *
 	 * @param within when given, only these nodes and the edges between them are searched
+	 * @param from when given, only a cycle that this node is part of or waits behind
 	 * @return the trains of the cycle in wait order (each waits for the next, the last for the
 	 *   first); a tail leading into the cycle is not part of the result
 	 */
-	fun findCycle(within: Set<String>? = null): List<String>? {
+	fun findCycle(
+		within: Set<String>? = null,
+		from: String? = null
+	): List<String>? {
 		val done: MutableSet<String> = hashSetOf()
-		for (start in edges.keys.filter { within == null || it in within }) {
+		val starts = if (from == null) edges.keys else setOf(from)
+		for (start in starts.filter { within == null || it in within }) {
 			val cycle = visit(start, done, mutableListOf(), within)
 			if (cycle != null) {
 				return cycle

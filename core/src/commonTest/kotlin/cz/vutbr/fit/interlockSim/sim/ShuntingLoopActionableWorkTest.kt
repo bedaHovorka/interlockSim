@@ -158,6 +158,69 @@ class ShuntingLoopActionableWorkTest : CommonKoinTestBase() {
 		)
 	}
 
+	@Test
+	fun `with the deferral a held train is actionable work unless its hold ends without a command`() {
+		// The first train stands at its home signal with no route ahead while the second one runs in.
+		val context = loadVyhybnaContext(warmUpDynamicWrappers = true).tracked()
+		val loop = ShuntingLoop(context, endTime = END_TIME, maxConcurrentTrains = 2)
+		context.setMainProcess(loop)
+		loop.installStallDeferral()
+		val reservations = context.getRoutingServices().getPathReservationService()
+		val trains = mutableListOf<Train>()
+		val work = mutableMapOf<String, Boolean>()
+		loop.controlStepListener =
+			ControlStepListener {
+				if (trains.size < 2) {
+					admitNextQueuedTrain(loop, context, reservations) { trains += it }
+					return@ControlStepListener
+				}
+				val (standing, running) = trains
+				if (standing.getVelocity() > 0.0 || standing.frontSection == null || running.getVelocity() < RUNNING) {
+					return@ControlStepListener
+				}
+				val releases =
+					mapOf(
+						"until a time" to HoldRelease.AtSimTime(END_TIME.toDouble()),
+						"gives way to a running train" to HoldRelease.AfterTrainClears(running.name, "vA"),
+						"gives way to a train that is not there" to HoldRelease.AfterTrainClears("Nobody", "vA"),
+						"on release" to HoldRelease.OnRelease
+					)
+				for ((name, release) in releases) {
+					loop.holdEvaluator = OneHold(standing.name, release)
+					work[name] = loop.hasActionableWork()
+				}
+				loop.holdEvaluator = null
+				context.stop()
+			}
+
+		context.run()
+
+		assertThat(work, name = "actionable work by hold").isEqualTo(
+			mapOf(
+				"until a time" to false,
+				"gives way to a running train" to false,
+				"gives way to a train that is not there" to true,
+				"on release" to true
+			)
+		)
+	}
+
+	/** A hold table with one held train, which has no route ahead. */
+	private class OneHold(
+		private val train: String,
+		private val release: HoldRelease
+	) : TrainHoldEvaluator {
+		override fun evaluateHolds() = Unit
+
+		override fun heldTrainsWithoutRoute(): List<String> = listOf(train)
+
+		override fun isHeld(trainId: String): Boolean = trainId == train
+
+		override fun holdReleaseOf(trainId: String): HoldRelease? = release.takeIf { trainId == train }
+
+		override fun holdEndedAt(trainId: String): Double? = null
+	}
+
 	/** A deferral that shows one train in one of four situations. */
 	private class PictureStub : StallDeferral {
 		enum class Kind { BACKED, BACKED_AND_FREE, CYCLE, ROUTE_SET_AT_STOP }
@@ -250,6 +313,9 @@ class ShuntingLoopActionableWorkTest : CommonKoinTestBase() {
 		const val END_TIME = 600L
 		const val MIN_HALT_DISTANCE = 50.0
 
+		/** m/s: the train is under way. */
+		const val RUNNING = 1.0
+
 		/** Approves the first queued train and reserves its entry route to the home signal; hands it to [admitted]. */
 		fun admitFirstQueuedTrain(
 			loop: ShuntingLoop,
@@ -260,6 +326,23 @@ class ShuntingLoopActionableWorkTest : CommonKoinTestBase() {
 			val first = loop.getLatestObservation().queuedTrains.firstOrNull() ?: return
 			loop.approveQueuedTrain(first.trainId)
 			val train = loop.getApprovedTrains().single()
+			val entry = context.getInOuts().single { it.name == train.timetableOriginName }
+			val result = reservations.reservePathToAnyNextSemaphore(train.name, entry)
+			assertThat(result::class.simpleName, name = "entry route to the home signal")
+				.isEqualTo(PathReservationService.ReservationResult.Success::class.simpleName)
+			admitted(train)
+		}
+
+		/** As [admitFirstQueuedTrain], beside trains that are in the station already. */
+		fun admitNextQueuedTrain(
+			loop: ShuntingLoop,
+			context: DefaultSimulationContext,
+			reservations: PathReservationService,
+			admitted: (Train) -> Unit
+		) {
+			val next = loop.getLatestObservation().queuedTrains.firstOrNull() ?: return
+			loop.approveQueuedTrain(next.trainId)
+			val train = loop.getApprovedTrains().single { it.name == next.trainId }
 			val entry = context.getInOuts().single { it.name == train.timetableOriginName }
 			val result = reservations.reservePathToAnyNextSemaphore(train.name, entry)
 			assertThat(result::class.simpleName, name = "entry route to the home signal")

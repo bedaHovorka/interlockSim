@@ -26,10 +26,12 @@ import cz.vutbr.fit.interlockSim.objects.core.OrientedPathSeparator
  * The [StallDeferral] of a [ShuntingLoop] with a dispatcher (Issues #1675, #1976). Each [picture] is built fresh from
  * the live state, read only, over the loop's approved trains ([trains]):
  *
- * - **A held train** ([holds], Issue #1580) is judged by its hold alone, before its signal and route: a hold until a
- *   known time ends like a dwell, so it progresses; a give-way hold waits for its other train, as one route blocked by
- *   that train; an emergency hold, or one whose end is not known, backs nothing (railway-civil-engineer, #1976).
  * - **A train that progresses** by [StallDeferral.progresses], faster than [StallDeferral.MOVING_ABOVE_MPS] for "moving".
+ *   A held train that still moves is one of them, whatever its hold.
+ * - **A held train** ([holds], Issue #1580) that stands, also in a station stop, is judged by its hold alone, before its
+ *   signal and route: a hold until a known time ends like a dwell, so it progresses; a give-way hold waits for its other
+ *   train, as one route blocked by that train; an emergency hold, or one whose end is not known, backs nothing
+ *   (railway-civil-engineer, #1976).
  * - **A train at a signal** ([FrontStand.SIGNAL]) is judged by who ends its wait. With its route set and the signal
  *   allowing it starts in this instant and progresses. With its route set and the signal at STOP only the dispatcher
  *   can clear the signal, so it backs nothing. When its route was taken away it waits like the next group.
@@ -100,16 +102,17 @@ internal class LoopStallDeferral(
 		}
 
 		private fun stanceOf(train: Train): Stance {
-			if (holdTable?.isHeld(train.name) == true) return heldStance(holdTable.holdReleaseOf(train.name))
+			val held = holdTable?.isHeld(train.name) == true
 			val progresses =
 				StallDeferral.progresses(
 					stand = train.frontStand,
 					moving = train.getVelocity() > StallDeferral.MOVING_ABOVE_MPS,
 					dwelling = train.isStationDwelling || (train.plannedReadySecond != null && train.awaitsPlannedDeparture),
-					held = false,
+					held = held,
 					terminated = false
 				)
 			if (progresses) return Stance.Progresses
+			if (held) return heldStance(holdTable.holdReleaseOf(train.name))
 			return when (train.frontStand) {
 				FrontStand.PATH_WAIT -> Stance.Waits(routesOf(train))
 				FrontStand.SIGNAL -> signalStance(train)
@@ -183,6 +186,8 @@ internal class LoopStallDeferral(
 		 * ([ReservationTargetPolicy.isHoldingOutForReachingTrack], Issue #1655), else every candidate. Never a track
 		 * too short for the train ([BlockInputObservation.tooShortVia], the #1640 length filter). With no
 		 * published input (a waiter at an entry InOut, or before the first control step) every candidate counts.
+		 * Known limit (#1976): so does a track too short for the train then, which can show a support or a free
+		 * route that the train does not have.
 		 */
 		fun grantsTarget(
 			input: BlockInputObservation?,

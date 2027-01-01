@@ -717,7 +717,7 @@ internal class ReservationTargetDiscovery(
 	 * of [start] ([resolveForwardSection]) and ends facing the train ([isDrivableRoute]). Empty when [start] has no
 	 * forward section, when no switch-legal drivable route exists, or — fail-closed — when the enumeration answers
 	 * empty over the search-node budget (Issue #1151). Blocks and switch locks are not judged here. Read by the
-	 * stall deferral of a planned run (Issue #1986).
+	 * stall deferral (`LoopStallDeferral`, Issues #1986, #1976).
 	 */
 	fun forwardRoutesTo(
 		start: OrientedPathSeparator,

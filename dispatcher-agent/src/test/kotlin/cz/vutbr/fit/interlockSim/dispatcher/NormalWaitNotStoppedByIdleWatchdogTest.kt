@@ -14,6 +14,7 @@ import assertk.assertions.isBetween
 import assertk.assertions.isEqualTo
 import assertk.assertions.isGreaterThan
 import assertk.assertions.isNotNull
+import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.command.HighLevelCommand
 import cz.vutbr.fit.interlockSim.context.SimulationProcessFactory
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
@@ -93,17 +94,41 @@ class NormalWaitNotStoppedByIdleWatchdogTest : DispatcherKoinTestBase() {
 	}
 
 	@Test
-	fun `run A - a free route that is not set ends the run beside a normal wait`() {
+	fun `run A - a free exit that is not set ends the run beside a normal wait`() {
+		// Train 1 (A to B) runs to doB2 and stands there: its exit to B is free, and nobody sets it. Train 3 (B to A)
+		// waits at doA1 on k1, first for train 1 and then for train 2 (A to B) on the long entry block: a normal wait.
+		var firstAtExit: Double? = null
+		var thirdWaits = false
+		var trackSet = false
 		val planner =
-			ScriptedPlanner.fixedList(
-				"leaves the third train at zB",
-				FIRST_TWO_TRAINS +
-					mapOf(THIRD_TRAIN_TICK to listOf<ScriptedCommand>(ScriptedCommand.ApproveTrain(3)))
-			)
+			ScriptedPlanner.ruleDriven("forgets the exit of train 1") { observation, trains ->
+				val fixed = NEGLECTED_EXIT_TRAINS[observation.tick].orEmpty().map { it.resolve(trains) }
+				val first = if (trains.count > 0) trains.nameOf(1) else null
+				val firstStands = first != null && observation.tick > LAST_FIXED_TICK && observation.isStanding(first)
+				when {
+					fixed.isNotEmpty() -> {
+						fixed
+					}
 
-		val run = run(LONG_BLOCK, planner, listOf(FROM_A, FROM_B, SECOND_FROM_B), capacity = 3)
+					firstStands && !trackSet -> {
+						trackSet = true
+						listOf(HighLevelCommand.ReservePath(first, "zA", "doB2"))
+					}
 
-		assertIdle(run, from = THIRD_TRAIN_TICK * CONTROL_STEP + IDLE_BOUND)
+					else -> {
+						if (firstStands && firstAtExit == null && observation.isMoving(trains.nameOf(SECOND_FROM_A.number))) {
+							firstAtExit = observation.snapshot.simTime
+							thirdWaits = observation.isStanding(trains.nameOf(THIRD_TO_A.number))
+						}
+						emptyList()
+					}
+				}
+			}
+
+		val run = run(EXIT_BLOCK, planner, listOf(FROM_A, SECOND_FROM_A, THIRD_TO_A), capacity = 3)
+
+		assertThat(thirdWaits, name = "train 3 waits while train 2 runs").isTrue()
+		assertIdle(run, from = checkNotNull(firstAtExit) + IDLE_BOUND - CONTROL_STEP)
 	}
 
 	@Test
@@ -115,6 +140,10 @@ class NormalWaitNotStoppedByIdleWatchdogTest : DispatcherKoinTestBase() {
 		assertIdle(run, from = MEDIUM_BLOCK / MAX_SPEED + IDLE_BOUND)
 	}
 
+	/**
+	 * The trigger counts the station capacity only: a dispatcher that keeps the last free track for an opposing train
+	 * is right to let train 3 wait, and is stopped too. `DISPATCHER_IDLE` says "no command given", not "wrong decision".
+	 */
 	@Test
 	fun `a silent dispatcher is idle while a queued train could enter beside a normal wait`() {
 		val planner = ScriptedPlanner.fixedList("forgets the third train", FIRST_TWO_TRAINS)
@@ -136,6 +165,9 @@ class NormalWaitNotStoppedByIdleWatchdogTest : DispatcherKoinTestBase() {
 	private fun DispatchLoopSnapshot.isMoving(train: String): Boolean =
 		snapshot.trainPositions.any { it.trainId == train && it.velocity > 0.0 }
 
+	private fun DispatchLoopSnapshot.isStanding(train: String): Boolean =
+		snapshot.trainPositions.any { it.trainId == train && it.velocity == 0.0 && it.frontSectionName != null }
+
 	private fun DispatchLoopSnapshot.forTheRule(): DispatchObservation =
 		DispatchObservation(snapshot, queuedTrains, innerBlockInputs, outerBlockInputs)
 
@@ -150,7 +182,7 @@ class NormalWaitNotStoppedByIdleWatchdogTest : DispatcherKoinTestBase() {
 		/** For acceleration, braking and the way to the signal. */
 		const val SLACK = 60.0
 
-		const val THIRD_TRAIN_TICK = 25L
+		const val EXIT_BLOCK = 1500.0
 
 		/** Train 1 runs by then. */
 		const val LAST_FIXED_TICK = 10L
@@ -158,6 +190,16 @@ class NormalWaitNotStoppedByIdleWatchdogTest : DispatcherKoinTestBase() {
 		val FROM_A = entry(number = 1, from = "A", to = "B", second = 0.0)
 		val FROM_B = entry(number = 2, from = "B", to = "A", second = 1.0)
 		val SECOND_FROM_B = entry(number = 3, from = "B", to = "A", second = 40.0)
+
+		val SECOND_FROM_A = entry(number = 2, from = "A", to = "B", second = 1.0)
+		val THIRD_TO_A = entry(number = 3, from = "B", to = "A", second = 2.0)
+
+		/** Admits the trains of run A, and lets train 3 run to `doA1`. */
+		val NEGLECTED_EXIT_TRAINS: Map<Long, List<ScriptedCommand>> =
+			mapOf(
+				3L to listOf(ScriptedCommand.ApproveTrain(1), ScriptedCommand.ApproveTrain(2), ScriptedCommand.ApproveTrain(3)),
+				4L to listOf(ScriptedCommand.ReservePath(3, "zB", "doA1"))
+			)
 
 		/** Admits train 1 and train 2, and lets train 2 run to `doA1`. */
 		val FIRST_TWO_TRAINS: Map<Long, List<ScriptedCommand>> =

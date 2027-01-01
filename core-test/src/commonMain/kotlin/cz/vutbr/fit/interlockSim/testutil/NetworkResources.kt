@@ -103,7 +103,7 @@ object NetworkResources {
 	 * The ring of Issue #1986: vyhybna with one signal-free closing track between two new switches —
 	 * a target of the waiter at `doB1` is reachable round the ring (a forward route, the only kind of
 	 * route that backs its wait) and over a rear route that backs nothing. Read by the
-	 * PlannedRunStallDeferralForwardRouteTest of `:core` jvmTest.
+	 * LoopStallDeferralForwardRouteTest of `:core` jvmTest.
 	 */
 	val FORWARD_ROUTE_RING_XML: String by lazy { fixture("forward-route-ring.xml") }
 }

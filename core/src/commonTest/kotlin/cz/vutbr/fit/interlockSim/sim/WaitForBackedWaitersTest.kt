@@ -125,6 +125,16 @@ class WaitForBackedWaitersTest {
 	}
 
 	@Test
+	fun cycleSearchFromOneTrainFindsOnlyACycleAheadOfIt() {
+		val graph =
+			graph("a" to listOf(setOf("x")), "b" to listOf(setOf("c")), "c" to listOf(setOf("b")), "d" to listOf(setOf("c")))
+
+		assertThat(graph.findCycle(from = "a"), name = "a cycle elsewhere").isEqualTo(null)
+		assertThat(graph.findCycle(from = "d"), name = "behind the cycle").isEqualTo(listOf("c", "b"))
+		assertThat(graph.findCycle(from = "b"), name = "in the cycle").isEqualTo(listOf("b", "c"))
+	}
+
+	@Test
 	fun reachableTrainsAreNearestFirstAndWithoutTheWaiter() {
 		val graph = graph("a" to listOf(setOf("b"), setOf("c")), "b" to listOf(setOf("d")), "d" to listOf(setOf("a")))
 

@@ -16,6 +16,9 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isGreaterThan
 import assertk.assertions.isNotEmpty
 import assertk.assertions.isNotNull
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.exceptions.SimulationException
 import cz.vutbr.fit.interlockSim.testutil.CommonTestFixtures
@@ -30,6 +33,7 @@ import cz.vutbr.fit.interlockSim.timetable.PrahaPeakTimetable
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.koin.test.get
+import org.slf4j.LoggerFactory
 
 /**
  * The stall deferral of Issues #1675 and #1976 on control runs of the Praha timetable with the synchronous rule-based
@@ -42,7 +46,8 @@ import org.koin.test.get
 class PrahaBackedWaitRunTest : KoinTestBase() {
 	private class Run(
 		val endTime: Double?,
-		val failures: List<Throwable>
+		val failures: List<Throwable>,
+		val warnings: List<String>
 	) {
 		val errors: List<String> = failures.map { it.message.orEmpty() }
 
@@ -70,8 +75,15 @@ class PrahaBackedWaitRunTest : KoinTestBase() {
 		wireSynchronousDispatcher(env, loop)
 		if (holdEveryTrainNotInAPathWait) loop.holdEvaluator = HoldEveryTrainNotInAPathWait(loop)
 		ctx.setMainProcess(loop)
-		ctx.run()
-		return Run(ctx.lastRunEndTime, errors)
+		val logger = LoggerFactory.getLogger(Train::class.java) as Logger
+		val appender = ListAppender<ILoggingEvent>().apply { start() }
+		logger.addAppender(appender)
+		try {
+			ctx.run()
+		} finally {
+			logger.detachAppender(appender)
+		}
+		return Run(ctx.lastRunEndTime, errors, appender.list.map { it.formattedMessage })
 	}
 
 	/**
@@ -101,6 +113,8 @@ class PrahaBackedWaitRunTest : KoinTestBase() {
 		val waited = checkNotNull(WAITED.find(message)) { "no wait length in: $message" }.groupValues[1].toInt()
 		assertThat(message, name = "error stop").endsWith("The train holds track it cannot leave.")
 		assertThat(run.standstill.cycle, name = "wait-for cycle").isNotNull().isNotEmpty()
+		assertThat(run.warnings.last(), name = "the cause in the log")
+			.contains("These trains wait for each other: ${run.standstill.cycle?.joinToString()}.")
 		assertThat(run.standstill.waitedSeconds, name = "wait length in the details").isEqualTo(waited)
 		assertThat(waited, name = "wait length: deferred past the 180 s horizon").isGreaterThan(180)
 	}

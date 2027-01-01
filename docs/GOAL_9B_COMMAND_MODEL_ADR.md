@@ -1633,8 +1633,9 @@ routing thread has no retry loop and reads no live state (#1474 §3.3). The rule
     held train is bounded by the run's one idle clock: the #1485 idle-work trigger where the arm arms it, else
     the hold clock of #1580. The train reads the hold table of its `ShuntingLoop`
     (`TrainHoldEvaluator.isHeld`, `holdEndedAt`). Known limit: a train that waits more than 180 s behind a held
-    train is not exempt and still ends the run. (Since #1976 a hold until a known time, and a give-way hold whose
-    other train can move, support the waits behind them; a hold on release does not.)
+    train is not exempt and still ends the run. (Since #1976 a held train that still moves supports the waits behind
+    it, whatever its hold. Once it stands, a hold until a known time does, and a give-way hold does while its other
+    train can move; a hold on release does not.)
   - This hold-aware horizon was ruled by the repository owner on 2026-11-28 in the review of PR #1512; the
     `sim/` change is made in #1580 (ruling R31) with traffic-simulation-expert review, heavyTest and the #895
     bracket. It replaces the "no train-side change" statement of the signed-off #1486 review (TSE item 3).

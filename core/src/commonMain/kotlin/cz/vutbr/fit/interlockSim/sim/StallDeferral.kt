@@ -17,8 +17,10 @@ import cz.vutbr.fit.interlockSim.sim.Train.Companion.OWNERSHIP_CONFLICT_ERROR_HO
  * A wait is **normal** while some chain of trains ahead leads to a train that moves on without help
  * ([WaitForGraph.backedWaiters]): such a wait has no upper limit. The run stops at a **standstill**: no such chain for
  * [StandstillClock.STANDSTILL_SECONDS] without a break, and never before
- * [OWNERSHIP_CONFLICT_ERROR_HORIZON_SECONDS] of waiting. A free route that nobody sets is no support. A train with no
- * port (a run without a dispatcher, [MultiTrainLoop]) keeps the 180 s stop of Issue #943.
+ * [OWNERSHIP_CONFLICT_ERROR_HORIZON_SECONDS] of waiting. The support is sampled every
+ * [StandstillClock.ASK_EVERY_SECONDS] and asked once more before a stop, so a shorter support can be missed. A free
+ * route that nobody sets is no support. A train with no port (a run without a dispatcher, [MultiTrainLoop]) keeps the
+ * 180 s stop of Issue #943.
  *
  * Simulation thread only. It is asked inside a wait condition, so it must schedule, activate and terminate nothing.
  */
@@ -35,11 +37,12 @@ internal interface StallDeferral {
 
 		/**
 		 * Whether a train progresses on its own (Issue #1675, traffic-simulation-expert ruling): it needs nothing
-		 * from another train or from the dispatcher to move on. That is a train in its planned or commanded dwell
-		 * ([dwelling]) or a running train: no [stand] mark and [moving]. A train that stands
+		 * from another train or from the dispatcher to move on. That is a running train (no [stand] mark and
+		 * [moving]) or a train in its planned or commanded dwell ([dwelling]). A train that stands
 		 * without a mark (a stop no [FrontStand] names, such as a mid-block standstill, or an approved train still
-		 * waiting for its entry) does not progress (kotlin-tech-lead review of #1680). Never a [held] train, whose
-		 * hold decides instead ([LoopStallDeferral]), and never a [terminated] one.
+		 * waiting for its entry) does not progress (kotlin-tech-lead review of #1680). A [held] train progresses while
+		 * it runs; once it stands, also in a dwell, its hold decides instead ([LoopStallDeferral];
+		 * railway-civil-engineer, #1976). Never a [terminated] one.
 		 */
 		fun progresses(
 			stand: FrontStand?,
@@ -47,7 +50,7 @@ internal interface StallDeferral {
 			dwelling: Boolean,
 			held: Boolean,
 			terminated: Boolean
-		): Boolean = !terminated && !held && (dwelling || (stand == null && moving))
+		): Boolean = !terminated && ((stand == null && moving) || (dwelling && !held))
 	}
 }
 
@@ -90,11 +93,15 @@ internal class WaitPicture(
 	fun verdictOf(train: String): StallVerdict {
 		val backer = backed[train]
 		if (backer != null) return StallVerdict(backer, cycle = null)
+		val ahead = graph.reachableFrom(train)
+		// A train with a free route is no part of a deadlock: a command resolves it.
+		val stuck = waiters.filterTo(linkedSetOf()) { it !in backed && it !in freeRoute }
 		return StallVerdict(
 			backedBy = null,
-			cycle = graph.findCycle(within = waiters.filterTo(linkedSetOf()) { it !in backed }),
+			cycle = graph.findCycle(within = stuck, from = train),
 			routeFree = train in freeRoute,
-			signalTrain = graph.reachableFrom(train).firstOrNull { it in atStop }
+			signalTrain = ahead.firstOrNull { it in atStop },
+			freeRouteTrain = ahead.firstOrNull { it in freeRoute }
 		)
 	}
 }
@@ -103,16 +110,26 @@ internal class WaitPicture(
  * The answer about one wait (Issues #1675, #1976).
  *
  * @property backedBy a progressing train at the end of the wait's backing chain; `null` when the wait is not backed
- * @property cycle a wait-for cycle among the unbacked waiters, in wait order; `null` when none is known
+ * @property cycle a wait-for cycle that the train is part of or waits behind, in wait order; `null` when none is known
  * @property routeFree whether a route of the train is free and only nobody sets it
  * @property signalTrain a train ahead that stands at a signal at STOP with its route set; `null` when there is none
+ * @property freeRouteTrain a train ahead whose route is free and only nobody sets it; `null` when there is none
  */
 internal data class StallVerdict(
 	val backedBy: String?,
 	val cycle: List<String>?,
 	val routeFree: Boolean = false,
-	val signalTrain: String? = null
-)
+	val signalTrain: String? = null,
+	val freeRouteTrain: String? = null
+) {
+	/** What holds the trains ahead, as sentences for the log; `null` when nothing is known. */
+	fun causeAhead(): String? =
+		listOfNotNull(
+			cycle?.let { "These trains wait for each other: ${it.joinToString()}." },
+			freeRouteTrain?.let { "$it ahead has a free route, but it is not set." },
+			signalTrain?.let { "$it ahead stands at a signal at STOP with its route set." }
+		).joinToString(" ").ifEmpty { null }
+}
 
 /**
  * When an unbroken wait becomes a standstill (Issue #1976). It holds the one fact the rule needs beside the clock: the
@@ -184,6 +201,7 @@ internal class StandstillClock {
  * @property cycle trains that wait for each other, in wait order; `null` when none is known
  * @property routeFree whether a route was free and only nobody set it
  * @property signalTrain a train ahead that stood at a signal at STOP with its route set; `null` when none is known
+ * @property freeRouteTrain a train ahead whose route was free and only nobody set it; `null` when none is known
  */
 data class StandstillDetails(
 	val train: String,
@@ -192,5 +210,6 @@ data class StandstillDetails(
 	val atEntry: Boolean,
 	val cycle: List<String>? = null,
 	val routeFree: Boolean = false,
-	val signalTrain: String? = null
+	val signalTrain: String? = null,
+	val freeRouteTrain: String? = null
 )

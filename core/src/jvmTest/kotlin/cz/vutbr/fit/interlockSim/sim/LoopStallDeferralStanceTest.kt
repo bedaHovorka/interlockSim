@@ -112,6 +112,21 @@ class LoopStallDeferralStanceTest : KoinTestBase() {
 		assertThat(verdict.backedBy, name = "backer").isNull()
 		assertThat(verdict.cycle, name = "cycle").isEqualTo(listOf(WAITER, AHEAD))
 		assertThat(verdict.routeFree, name = "a route is free").isFalse()
+		assertThat(verdict.causeAhead(), name = "cause in the log")
+			.isEqualTo("These trains wait for each other: $WAITER, $AHEAD.")
+	}
+
+	@Test
+	fun `a cycle elsewhere in the station is not the cause of a wait`() {
+		// The train ahead stands for a reason of its own; two other trains wait for each other at the west end.
+		ahead(velocity = 0.0)
+		waiterAt("zA", THIRD)
+		own(THIRD, block("A", "zA"))
+		waiterAt("doA2", FOURTH)
+		own(FOURTH, block("doA2", "doB2"))
+
+		assertThat(picture().verdictOf(WAITER).cycle, name = "cycle for the waiter").isNull()
+		assertThat(picture().verdictOf(FOURTH).cycle, name = "cycle for a train in it").isEqualTo(listOf(FOURTH, THIRD))
 	}
 
 	@Test
@@ -120,6 +135,13 @@ class LoopStallDeferralStanceTest : KoinTestBase() {
 
 		assertThat(backerOf(WAITER), name = "the train behind").isNull()
 		assertThat(picture().verdictOf(AHEAD).routeFree, name = "k2 is free for the train ahead").isTrue()
+		// Each train blocks a route of the other, but k2 resolves it: the cause is the unset route, not a cycle.
+		val verdict = picture().verdictOf(WAITER)
+		assertThat(verdict.cycle, name = "cycle").isNull()
+		assertThat(verdict.routeFree, name = "the train behind has a free route").isFalse()
+		assertThat(verdict.freeRouteTrain, name = "the train ahead with the free route").isEqualTo(AHEAD)
+		assertThat(verdict.causeAhead(), name = "cause in the log")
+			.isEqualTo("$AHEAD ahead has a free route, but it is not set.")
 		assertThat(picture().waitsNormally(AHEAD), name = "normal wait").isFalse()
 	}
 
@@ -167,13 +189,42 @@ class LoopStallDeferralStanceTest : KoinTestBase() {
 	}
 
 	@Test
-	fun `a hold without a known end backs nothing, also while the train still moves`() {
+	fun `a held train that still moves backs a wait, whatever its hold`() {
 		ahead(velocity = 8.0)
-		releases[AHEAD] = HoldRelease.OnRelease
-		assertThat(backerOf(WAITER), name = "emergency hold").isNull()
+		val holds =
+			listOf(HoldRelease.OnRelease, null, HoldRelease.AtSimTime(500.0), HoldRelease.AfterTrainClears(THIRD, "vB"))
+		for (release in holds) {
+			releases[AHEAD] = release
+			assertThat(backerOf(WAITER), name = "moves under $release").isEqualTo(AHEAD)
+		}
+	}
 
-		releases[AHEAD] = null
-		assertThat(backerOf(WAITER), name = "a hold table that does not know the end").isNull()
+	@Test
+	fun `a hold without a known end backs nothing once the train stands or creeps, also in a station stop`() {
+		for (release in listOf(HoldRelease.OnRelease, null)) {
+			releases[AHEAD] = release
+			ahead(velocity = 0.0)
+			assertThat(backerOf(WAITER), name = "stands under $release").isNull()
+			ahead(velocity = 0.005)
+			assertThat(backerOf(WAITER), name = "creeps under $release").isNull()
+			ahead(velocity = 0.0, dwelling = true)
+			assertThat(backerOf(WAITER), name = "station stop under $release").isNull()
+		}
+	}
+
+	@Test
+	fun `a meet of two give-way holds is backed while one train moves and a cycle once it stands`() {
+		// The train ahead stands and gives way to the third train, which has a hold for the train ahead.
+		ahead(velocity = 0.0)
+		releases[AHEAD] = HoldRelease.AfterTrainClears(THIRD, "vB")
+		releases[THIRD] = HoldRelease.AfterTrainClears(AHEAD, "vB")
+		train(THIRD, velocity = 8.0)
+		assertThat(backerOf(WAITER), name = "the third train moves").isEqualTo(THIRD)
+
+		train(THIRD, velocity = 0.0)
+		val verdict = picture().verdictOf(WAITER)
+		assertThat(verdict.backedBy, name = "the third train stands").isNull()
+		assertThat(verdict.cycle, name = "cycle").isEqualTo(listOf(AHEAD, THIRD))
 	}
 
 	@Test

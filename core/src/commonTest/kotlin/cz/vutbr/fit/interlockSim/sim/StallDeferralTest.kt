@@ -104,14 +104,20 @@ class StallDeferralTest {
 	}
 
 	@Test
-	fun standingHeldOrTerminatedTrainDoesNotProgress() {
+	fun standingOrTerminatedTrainDoesNotProgress() {
 		for (stand in FrontStand.entries) {
 			val progresses = StallDeferral.progresses(stand, moving = true, dwelling = false, held = false, terminated = false)
 			assertThat(progresses, name = "$stand").isFalse()
 		}
-		assertThat(StallDeferral.progresses(null, moving = true, dwelling = true, held = true, terminated = false), "held")
-			.isFalse()
 		assertThat(StallDeferral.progresses(null, moving = true, dwelling = false, held = false, terminated = true), "gone")
+			.isFalse()
+	}
+
+	@Test
+	fun heldTrainProgressesOnlyWhileItMoves() {
+		assertThat(StallDeferral.progresses(null, moving = true, dwelling = false, held = true, terminated = false), "moves")
+			.isTrue()
+		assertThat(StallDeferral.progresses(null, moving = false, dwelling = true, held = true, terminated = false), "dwells")
 			.isFalse()
 	}
 

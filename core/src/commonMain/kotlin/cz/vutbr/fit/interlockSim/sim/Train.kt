@@ -551,6 +551,7 @@ class Train :
 				return false
 			}
 			val reason = if (verdict?.routeFree == true) " A route is free, but it is not set." else ""
+			verdict?.causeAhead()?.let { cause -> logger.warn { "$name: stands still at '$where'. $cause" } }
 			env.errorStop(
 				SimulationException(
 					if (atOrigin) {
@@ -566,7 +567,8 @@ class Train :
 						atEntry = atOrigin,
 						cycle = verdict?.cycle,
 						routeFree = verdict?.routeFree == true,
-						signalTrain = verdict?.signalTrain
+						signalTrain = verdict?.signalTrain,
+						freeRouteTrain = verdict?.freeRouteTrain
 					)
 				)
 			)
@@ -606,7 +608,7 @@ class Train :
 			if (time() - start >= StandstillClock.LONG_WAIT_SECONDS && deferral.claimLongWaitWarning()) {
 				logger.warn {
 					"$name: has waited ${StandstillClock.LONG_WAIT_SECONDS.toInt()} s of simulated time at '$standsAt'. " +
-						"It is a normal wait, because $backer ahead moves on. The run goes on; no more waits are reported."
+						"It is a normal wait, because $backer ahead moves on. The run goes on; no more long waits are reported."
 				}
 			}
 			return true
