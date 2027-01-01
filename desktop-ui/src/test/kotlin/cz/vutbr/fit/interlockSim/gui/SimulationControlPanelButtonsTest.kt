@@ -17,6 +17,7 @@ import assertk.assertions.isNotNull
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.SimulationContext
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_MILLIS
 import cz.vutbr.fit.interlockSim.testutil.findAllComponents
 import cz.vutbr.fit.interlockSim.testutil.findComponent
 import io.mockk.mockk
@@ -212,7 +213,7 @@ class SimulationControlPanelButtonsTest {
 		thread.isDaemon = true
 		thread.start()
 		latch.await()
-		thread.join(5_000)
+		thread.join(HANG_GUARD_MILLIS)
 
 		flushEdt()
 		SwingUtilities.invokeAndWait {

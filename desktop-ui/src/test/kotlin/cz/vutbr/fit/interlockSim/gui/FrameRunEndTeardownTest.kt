@@ -30,6 +30,8 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunSnapshotStore
 import cz.vutbr.fit.interlockSim.testutil.DispatcherThreads
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_MILLIS
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.MockSimulationContext
 import cz.vutbr.fit.interlockSim.testutil.createExampleContextFromMap
 import cz.vutbr.fit.interlockSim.testutil.createMockShuntingContext
@@ -37,7 +39,6 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import org.koin.test.get
 import org.slf4j.LoggerFactory
@@ -101,7 +102,6 @@ class FrameRunEndTeardownTest : AbstractFrameTestBase() {
 		}
 
 	@Test
-	@Timeout(value = 60, unit = TimeUnit.SECONDS)
 	fun `a window close during a run joins, writes the run JSON, closes the scope, then exits`(
 		@TempDir root: Path
 	) {
@@ -134,10 +134,10 @@ class FrameRunEndTeardownTest : AbstractFrameTestBase() {
 			frame.startSimulation("teardown-order")
 		}
 		val driverLoop = checkNotNull(context.scope.agentDriverLoopOrNull())
-		awaitTrueWithin("the driver loop did not cycle once", DRIVER_LOOP_BOUND_MILLIS) { driverLoop.cycleCount != 0L }
+		awaitTrueWithin("the driver loop did not cycle once", HANG_GUARD_MILLIS) { driverLoop.cycleCount != 0L }
 
 		SwingUtilities.invokeAndWait { frame.requestClose() }
-		assertThat(exited.await(GUARD_SECONDS, TimeUnit.SECONDS), name = "exited").isTrue()
+		assertThat(exited.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS), name = "exited").isTrue()
 
 		assertThat(events.toList()).containsExactly(
 			"run JSON MANUAL_STOP (threads alive 0, scope closed false)",
@@ -147,7 +147,6 @@ class FrameRunEndTeardownTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 60, unit = TimeUnit.SECONDS)
 	fun `a window close whose run does not end within the fallback logs a WARN and exits without the run JSON`() {
 		val running = CountDownLatch(1)
 		val context = holdingContext(running)
@@ -156,10 +155,10 @@ class FrameRunEndTeardownTest : AbstractFrameTestBase() {
 			frame.setContext(context)
 			frame.startSimulation()
 		}
-		assertThat(running.await(GUARD_SECONDS, TimeUnit.SECONDS), name = "run holding").isTrue()
+		assertThat(running.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS), name = "run holding").isTrue()
 
 		SwingUtilities.invokeAndWait { frame.requestClose() }
-		assertThat(exited.await(GUARD_SECONDS, TimeUnit.SECONDS), name = "exited").isTrue()
+		assertThat(exited.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS), name = "exited").isTrue()
 
 		assertThat(events.toList()).containsExactly("exit 0")
 		assertThat(frame.simulationController.isRunning(), name = "run still alive at the exit").isTrue()
@@ -174,7 +173,6 @@ class FrameRunEndTeardownTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 60, unit = TimeUnit.SECONDS)
 	fun `setContext during a stop closes the old context only after its STOPPED`() {
 		val running = CountDownLatch(1)
 		val old = holdingContext(running)
@@ -183,7 +181,7 @@ class FrameRunEndTeardownTest : AbstractFrameTestBase() {
 			frame.setContext(old)
 			frame.startSimulation()
 		}
-		assertThat(running.await(GUARD_SECONDS, TimeUnit.SECONDS), name = "run holding").isTrue()
+		assertThat(running.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS), name = "run holding").isTrue()
 
 		SwingUtilities.invokeAndWait { frame.setContext(next) }
 		assertThat(old.closeCount, name = "old context closes during the stop").isEqualTo(0)
@@ -195,7 +193,6 @@ class FrameRunEndTeardownTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 60, unit = TimeUnit.SECONDS)
 	fun `Start and Start again during a stop are refused`() {
 		val running = CountDownLatch(1)
 		val context = holdingContext(running)
@@ -204,7 +201,7 @@ class FrameRunEndTeardownTest : AbstractFrameTestBase() {
 			frame.setContext(context)
 			frame.startSimulation("refused", RunRecipe { createMockShuntingContext().also { built += it } })
 		}
-		assertThat(running.await(GUARD_SECONDS, TimeUnit.SECONDS), name = "run holding").isTrue()
+		assertThat(running.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS), name = "run holding").isTrue()
 		val stoppingRunner = frame.simulationController.runner
 
 		SwingUtilities.invokeAndWait {
@@ -228,7 +225,6 @@ class FrameRunEndTeardownTest : AbstractFrameTestBase() {
 	 * instead of being refused while the stop is in progress.
 	 */
 	@Test
-	@Timeout(value = 60, unit = TimeUnit.SECONDS)
 	fun `Start of another file during a running run starts it after the old run's STOPPED`() {
 		val running = CountDownLatch(1)
 		val old = holdingContext(running)
@@ -250,13 +246,13 @@ class FrameRunEndTeardownTest : AbstractFrameTestBase() {
 				frame.setContext(old)
 				frame.startSimulation()
 			}
-			assertThat(running.await(GUARD_SECONDS, TimeUnit.SECONDS), name = "old run holding").isTrue()
+			assertThat(running.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS), name = "old run holding").isTrue()
 
 			SwingUtilities.invokeAndWait { startSimulationFromFile(frame, next, File("next.xml")) }
 			assertThat(nextRunning.count, name = "the next run waits for the old run's STOPPED").isEqualTo(1L)
 
 			release.countDown()
-			assertThat(nextRunning.await(GUARD_SECONDS, TimeUnit.SECONDS), name = "the next run started").isTrue()
+			assertThat(nextRunning.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS), name = "the next run started").isTrue()
 			assertThat(frame.simulationController.isRunning(), name = "next run running").isTrue()
 			assertThat(old.closeCount, name = "old context closed after its STOPPED").isEqualTo(1)
 		} finally {
@@ -268,8 +264,6 @@ class FrameRunEndTeardownTest : AbstractFrameTestBase() {
 
 	private companion object {
 		const val LONG_END_TIME = "3600"
-		const val DRIVER_LOOP_BOUND_MILLIS = 30_000L
-		const val GUARD_SECONDS = 30L
 		const val SHORT_FALLBACK_MILLIS = 50
 		const val RUN_ID = "frame-teardown_r01"
 	}

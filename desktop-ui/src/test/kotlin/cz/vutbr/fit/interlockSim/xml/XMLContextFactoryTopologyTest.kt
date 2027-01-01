@@ -34,17 +34,14 @@ import cz.vutbr.fit.interlockSim.testutil.saveAndReloadThroughFile
 import cz.vutbr.fit.interlockSim.testutil.withMessage
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
-import java.util.concurrent.TimeUnit
 
 /**
  * Topology / path-existence tests for [XMLContextFactory]: complex station
  * configurations and the Praha improvements (PR #347), built from
  * praha-hlavni-nadrazi.xml.
  */
-@Timeout(value = 10, unit = TimeUnit.SECONDS)
 class XMLContextFactoryTopologyTest : XMLContextFactoryTestBase() {
 	// Praha Hlavní Nádraží Tests
 

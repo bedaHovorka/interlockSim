@@ -27,6 +27,8 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherArm
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunRecorder
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunSnapshotStore
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_MILLIS
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.TEST_MODELFILE_SHA256
 import cz.vutbr.fit.interlockSim.testutil.createExampleContext
@@ -38,6 +40,7 @@ import org.junit.jupiter.api.Timeout
 import org.koin.core.module.Module
 import org.koin.dsl.module
 import org.koin.test.get
+import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -94,7 +97,6 @@ class ExampleRegistryRunRecorderWiringTest : KoinTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("a snapshot store is resolvable, so a finished run has somewhere to be written")
 	fun snapshotStoreIsBound() {
 		val context = createExample("createShuntingLoopAIExample", ExampleNames.SHUNTING_LOOP_AI)
@@ -103,12 +105,10 @@ class ExampleRegistryRunRecorderWiringTest : KoinTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("the AI example records under the LLM arm, not the hard-coded rule-based default")
 	fun aiExampleRecordsUnderTheLlmArm() = assertRecordsUnderLlmArm("createShuntingLoopAIExample")
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("the GUI AI example records under the LLM arm, not the hard-coded rule-based default")
 	fun guiAiExampleRecordsUnderTheLlmArm() {
 		// Issue #928: createShuntingLoopAIGuiExample never declared the LLM_TOOL_CALLING recorder
@@ -134,7 +134,6 @@ class ExampleRegistryRunRecorderWiringTest : KoinTestBase() {
 	 * (SP2c.22), and a shared instance would merge two runs' counters into one JSON.
 	 */
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("each context gets its own recorder with its own run id")
 	fun recordersAreIndependentPerContext() {
 		val first =
@@ -211,22 +210,32 @@ class ExampleRegistryRunRecorderWiringTest : KoinTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 30, unit = TimeUnit.SECONDS)
 	@DisplayName("the driver loop does not start its first cycle before the read is complete")
 	fun driverLoopWaitsForTheRead() {
 		val release = CountDownLatch(1)
 		val entered = CountDownLatch(1)
 		bindModelfileHashSource(blockingSource(release, entered))
+		// The holder's production read bound (10 s) is shorter than the observer window below: give the
+		// holder a bound that outlasts the window, so a starved test thread cannot let the read end before
+		// the check that the driver waits. Same shape as the LostOllamaCiGateTest holder override.
+		getKoin().loadModules(
+			listOf(
+				module {
+					scope<DefaultSimulationContext> { scoped { ModelProfileHolder(awaitBound = READ_BOUND) } }
+				}
+			),
+			allowOverride = true
+		)
 		val context = createExample("createShuntingLoopAIExample", ExampleNames.SHUNTING_LOOP_AI)
 		val holder = context.scope.get<ModelProfileHolder>()
 
 		val driver = thread(name = "test-driver") { runDriverLoop(context) }
-		assertThat(entered.await(5, TimeUnit.SECONDS), "the read reached the source").isTrue()
+		assertThat(entered.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS), "the read reached the source").isTrue()
 		driver.join(300)
 
 		assertThat(driver.isAlive, "driver waits while the read runs").isTrue()
 		release.countDown()
-		driver.join(5_000)
+		driver.join(HANG_GUARD_MILLIS)
 		assertThat(driver.isAlive, "driver still waiting after the read ended").isFalse()
 		assertThat(holder.isComplete, "read complete when the driver loop got past it").isTrue()
 	}
@@ -285,7 +294,16 @@ class ExampleRegistryRunRecorderWiringTest : KoinTestBase() {
 	}
 
 	private companion object {
-		/** How long the slow fake blocks at most, so a regressed constructor cannot hang the run. */
-		const val SLOW_SOURCE_MILLIS = 8_000L
+		/** How long the slow fake blocks at most, so a regressed constructor cannot hang the run. Twice
+		 * the shared wait guard: the observer window of `driverLoopWaitsForTheRead` (one guard) ends well
+		 * before the fake gives up, so a starved test thread cannot let the read end early.
+		 */
+		const val SLOW_SOURCE_MILLIS = 2 * HANG_GUARD_MILLIS
+
+		/** The read bound of the holder in the driver test: as long as the fake hold, for the same reason
+		 * (the production bound of 10 s is shorter than the observer window). Never recorded; the read
+		 * ends through the released fake.
+		 */
+		val READ_BOUND: Duration = Duration.ofMillis(SLOW_SOURCE_MILLIS)
 	}
 }

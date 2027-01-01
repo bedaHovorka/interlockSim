@@ -18,15 +18,14 @@ import cz.vutbr.fit.interlockSim.sim.Timetable
 import cz.vutbr.fit.interlockSim.sim.Train
 import cz.vutbr.fit.interlockSim.sim.collision.DefaultCollisionDetectionService
 import cz.vutbr.fit.interlockSim.sim.collision.TrainSnapshot
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_MILLIS
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.createExampleContext
 import cz.vutbr.fit.interlockSim.testutil.testModuleFull
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.koin.core.module.Module
 import org.koin.test.get
-import java.util.concurrent.TimeUnit
 
 /**
  * Regression test for the code-review finding that [ExampleRegistry]'s built-in examples never
@@ -46,7 +45,6 @@ class ExampleRegistryCollisionWiringTest : KoinTestBase() {
 	override fun getTestModule(): Module = testModuleFull
 
 	@Test
-	@Timeout(value = 30, unit = TimeUnit.SECONDS)
 	@DisplayName("createMultiTrainLoopExample wires the predictive TTC snapshot provider into the collision service")
 	fun multiTrainLoopExampleWiresSnapshotProvider() {
 		val registry = get<ExampleRegistry>()
@@ -83,7 +81,7 @@ class ExampleRegistryCollisionWiringTest : KoinTestBase() {
 		simThread.isDaemon = true
 		simThread.start()
 		try {
-			val deadlineMillis = System.currentTimeMillis() + 10_000
+			val deadlineMillis = System.currentTimeMillis() + HANG_GUARD_MILLIS
 			var snapshot: TrainSnapshot? = null
 			while (snapshot == null && System.currentTimeMillis() < deadlineMillis) {
 				snapshot = snapshotProvider(expectedTrainName)
@@ -93,7 +91,7 @@ class ExampleRegistryCollisionWiringTest : KoinTestBase() {
 			assertThat(snapshot!!.trainId).isEqualTo(expectedTrainName)
 		} finally {
 			context.stop()
-			simThread.join(TimeUnit.SECONDS.toMillis(10))
+			simThread.join(HANG_GUARD_MILLIS)
 		}
 	}
 }

@@ -15,6 +15,7 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.SimulationContext
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.flushEDT
 import io.mockk.mockk
 import org.junit.jupiter.api.BeforeEach
@@ -88,7 +89,7 @@ class StatusBarPausedIndicatorTest {
 		runner.addPropertyChangeListener(SimulationRunner.PROP_IS_PAUSED, listener)
 
 		runner.isPaused = true
-		assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(latch.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 		flushEDT()
 
 		assertThat(statusBar.isPausedIndicatorVisible()).isTrue()
@@ -108,7 +109,7 @@ class StatusBarPausedIndicatorTest {
 			latch.countDown()
 		}.start()
 
-		assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(latch.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 		flushEDT()
 
 		assertThat(statusBar.isPausedIndicatorVisible()).isTrue()

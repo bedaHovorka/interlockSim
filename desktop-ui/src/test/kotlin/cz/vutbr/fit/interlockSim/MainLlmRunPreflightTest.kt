@@ -17,11 +17,13 @@ import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.context.watchdog.PREFLIGHT_FAILED_EXIT_CODE
 import cz.vutbr.fit.interlockSim.dispatcher.DispatcherRunConfig
 import cz.vutbr.fit.interlockSim.dispatcher.LlmRunPreflight
+import cz.vutbr.fit.interlockSim.dispatcher.ModelProfileHolder
 import cz.vutbr.fit.interlockSim.dispatcher.PreflightVerdict
 import cz.vutbr.fit.interlockSim.dispatcher.executor.ModelfileHashSource
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaExecutorConfig
 import cz.vutbr.fit.interlockSim.dispatcher.executor.OllamaModelfileHashSource
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DefaultRunSnapshotStore
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.MockOllamaServer
 import cz.vutbr.fit.interlockSim.testutil.createExampleContext
@@ -65,6 +67,8 @@ class MainLlmRunPreflightTest : KoinTestBase() {
 				module {
 					single<OllamaExecutorConfig> { OllamaExecutorConfig(ollamaEndpoint = endpoint) }
 					single<ModelfileHashSource> { OllamaModelfileHashSource(endpoint, SHOW_TIMEOUT) }
+					// The holder caps the whole read, 10 s in production; on a loaded machine that cap ran out first.
+					scope<DefaultSimulationContext> { scoped { ModelProfileHolder(awaitBound = SHOW_TIMEOUT) } }
 				}
 			),
 			allowOverride = true
@@ -171,10 +175,12 @@ class MainLlmRunPreflightTest : KoinTestBase() {
 	private companion object {
 		const val END_TIME = 60.0
 
-		/** Above the 5 s production bound of `OllamaModelfileHashSource.DEFAULT_TIMEOUT`. The holder caps the
-		 * whole read at `ModelProfileHolder.DEFAULT_AWAIT_BOUND` = 10 s, so the real relief is 5 s to 10 s.
+		/**
+		 * The bound of the `/api/show` read and of [ModelProfileHolder]'s wait for it, both longer than in production
+		 * (`OllamaModelfileHashSource.DEFAULT_TIMEOUT`, `ModelProfileHolder.DEFAULT_AWAIT_BOUND`). It guards against a
+		 * hang and claims nothing about speed.
 		 */
-		val SHOW_TIMEOUT: Duration = Duration.ofSeconds(30)
+		val SHOW_TIMEOUT: Duration = Duration.ofSeconds(HANG_GUARD_SECONDS)
 
 		/** A model tag with no shipped profile: resolving its profile throws. */
 		const val UNSHIPPED_MODEL = "no-such-model:1b"

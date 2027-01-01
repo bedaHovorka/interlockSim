@@ -179,6 +179,10 @@ class FakeMetricsCollectionService(
 	}
 
 	private companion object {
+		/**
+		 * The gate opens by itself after this time, on purpose shorter than a test's own waits (`HANG_GUARD_SECONDS`):
+		 * a periodic poll that holds on the gate keeps the final poll, which such a test waits for, from starting.
+		 */
 		const val GATE_TIMEOUT_SECONDS = 10L
 	}
 }

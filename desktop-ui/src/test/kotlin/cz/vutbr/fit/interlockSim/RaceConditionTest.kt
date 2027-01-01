@@ -26,6 +26,7 @@ import cz.vutbr.fit.interlockSim.objects.core.Cell.SpatialType
 import cz.vutbr.fit.interlockSim.objects.core.ContextPropertyChangeListener
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrack
 import cz.vutbr.fit.interlockSim.objects.tracks.SimpleTrackBlock
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.buildMinimalSimulation
 import cz.vutbr.fit.interlockSim.testutil.createMockNodeCell
@@ -62,7 +63,6 @@ import java.util.concurrent.atomic.AtomicReference
 @DisplayName("Race Condition and Concurrent Access Tests")
 class RaceConditionTest : KoinTestBase() {
 	companion object {
-		private const val DEFAULT_TIMEOUT_SECONDS = 10
 		private const val THREAD_COUNT = 5
 		private const val STRESS_TEST_ITERATIONS = 10
 	}
@@ -123,7 +123,7 @@ class RaceConditionTest : KoinTestBase() {
 
 			// Start all threads simultaneously
 			startLatch.countDown()
-			val completed = doneLatch.await(DEFAULT_TIMEOUT_SECONDS.toLong(), TimeUnit.SECONDS)
+			val completed = doneLatch.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)
 
 			// Assert
 			assertThat(completed)
@@ -182,7 +182,7 @@ class RaceConditionTest : KoinTestBase() {
 			}
 
 			startLatch.countDown()
-			val completed = doneLatch.await(DEFAULT_TIMEOUT_SECONDS.toLong(), TimeUnit.SECONDS)
+			val completed = doneLatch.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)
 
 			// Assert
 			assertThat(completed)
@@ -230,7 +230,7 @@ class RaceConditionTest : KoinTestBase() {
 			}
 
 			val completed =
-				totalLatch.await(DEFAULT_TIMEOUT_SECONDS.toLong(), TimeUnit.SECONDS)
+				totalLatch.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)
 
 			// Assert
 			assertThat(completed)
@@ -295,7 +295,7 @@ class RaceConditionTest : KoinTestBase() {
 
 			startLatch.countDown()
 			val completed =
-				doneLatch.await(DEFAULT_TIMEOUT_SECONDS.toLong(), TimeUnit.SECONDS)
+				doneLatch.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)
 
 			// Assert
 			assertThat(completed)
@@ -373,7 +373,7 @@ class RaceConditionTest : KoinTestBase() {
 
 			startLatch.countDown()
 			val completed =
-				doneLatch.await(DEFAULT_TIMEOUT_SECONDS.toLong(), TimeUnit.SECONDS)
+				doneLatch.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)
 
 			// Assert
 			assertThat(completed)
@@ -442,7 +442,7 @@ class RaceConditionTest : KoinTestBase() {
 
 			startLatch.countDown()
 			val completed =
-				doneLatch.await(DEFAULT_TIMEOUT_SECONDS.toLong(), TimeUnit.SECONDS)
+				doneLatch.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)
 
 			// Assert
 			assertThat(completed)
@@ -530,7 +530,7 @@ class RaceConditionTest : KoinTestBase() {
 
 			startLatch.countDown()
 			val completed =
-				doneLatch.await(DEFAULT_TIMEOUT_SECONDS.toLong(), TimeUnit.SECONDS)
+				doneLatch.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)
 
 			// Assert
 			assertThat(completed)
@@ -606,7 +606,7 @@ class RaceConditionTest : KoinTestBase() {
 
 			startLatch.countDown()
 			val completed =
-				doneLatch.await(DEFAULT_TIMEOUT_SECONDS.toLong(), TimeUnit.SECONDS)
+				doneLatch.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)
 
 			// Assert
 			assertThat(completed)
@@ -724,7 +724,7 @@ class RaceConditionTest : KoinTestBase() {
 
 			startLatch.countDown()
 			val completed =
-				doneLatch.await(DEFAULT_TIMEOUT_SECONDS.toLong(), TimeUnit.SECONDS)
+				doneLatch.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)
 
 			// Assert
 			assertThat(completed)
@@ -782,7 +782,7 @@ class RaceConditionTest : KoinTestBase() {
 				}.start()
 			}
 			startLatch.countDown()
-			assertThat(doneLatch.await(DEFAULT_TIMEOUT_SECONDS.toLong(), TimeUnit.SECONDS))
+			assertThat(doneLatch.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS))
 				.withMessage("All worker threads should complete")
 				.isTrue()
 			assertThat(failures).isEmpty()
@@ -865,7 +865,7 @@ class RaceConditionTest : KoinTestBase() {
 
 			startLatch.countDown()
 			val completed =
-				doneLatch.await(DEFAULT_TIMEOUT_SECONDS.toLong(), TimeUnit.SECONDS)
+				doneLatch.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)
 
 			// Assert
 			assertThat(completed)
@@ -941,7 +941,7 @@ class RaceConditionTest : KoinTestBase() {
 
 			startLatch.countDown()
 			val completed =
-				doneLatch.await(DEFAULT_TIMEOUT_SECONDS.toLong(), TimeUnit.SECONDS)
+				doneLatch.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)
 
 			// Assert
 			assertThat(completed)

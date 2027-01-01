@@ -23,6 +23,9 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.publish
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsCollectionService
 import cz.vutbr.fit.interlockSim.testutil.FakeMetricsCollectionService
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_MILLIS
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
+import cz.vutbr.fit.interlockSim.testutil.HOLD_GUARD_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.createMockShuntingContext
 import cz.vutbr.fit.interlockSim.testutil.withStartedSimulation
 import io.mockk.confirmVerified
@@ -33,7 +36,6 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.swing.SwingUtilities
@@ -89,7 +91,6 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("logFinalSummary is called when a MeasuringPlanAdapter is in scope and the simulation stops")
 	fun logsFinalSummaryWhenAdapterPresent() {
 		val context = createMockShuntingContext()
@@ -102,14 +103,13 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 
 			// #1096 review: release now runs on a background thread (after persistence — see
 			// releaseHappensAfterPersistenceOnStop) — poll before the synchronous verifies below.
-			verify(timeout = 5000, exactly = 1) { measuringAdapter.releaseAgent() }
+			verify(timeout = HANG_GUARD_MILLIS, exactly = 1) { measuringAdapter.releaseAgent() }
 			verify(exactly = 1) { measuringAdapter.logFinalSummary() }
 			confirmVerified(measuringAdapter)
 		}
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("stopping a simulation without a MeasuringPlanAdapter in scope does not throw")
 	fun noThrowWhenAdapterAbsent() {
 		val context = createMockShuntingContext()
@@ -122,7 +122,6 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 	// ── SP2c.22 (#845) — DispatcherRunRecorder integration ───────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName(
 		"SP2c.22: finish and logFinalSummary called on DispatcherRunRecorder when simulation stops (MANUAL_STOP path)"
 	)
@@ -158,7 +157,6 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 	 * side and by the manual-stop test above on the other.
 	 */
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName(
 		"SP2c.22 + #930: finish called with RunEndCause.STARVED when a simulation that moved " +
 			"nothing finishes on its own"
@@ -176,8 +174,8 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 		context.scope.declare(runRecorder)
 
 		frame.withStartedSimulation(context) {
-			verify(timeout = 5000) { runRecorder.finish(RunEndCause.STARVED) }
-			verify(timeout = 5000) { runRecorder.logFinalSummary(wiredDispatcher = false) }
+			verify(timeout = HANG_GUARD_MILLIS) { runRecorder.finish(RunEndCause.STARVED) }
+			verify(timeout = HANG_GUARD_MILLIS) { runRecorder.logFinalSummary(wiredDispatcher = false) }
 			SwingUtilities.invokeAndWait {
 				assertThat(frame.statusBar.isStarvedIndicatorVisible()).isTrue()
 				assertThat(frame.statusBar.starvedIndicatorText()).isEqualTo(StatusBar.STARVED_BADGE_TEXT)
@@ -194,7 +192,6 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 	 * that reports one completed journey is enough — no real simulation is needed.
 	 */
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("#930: finish called with RunEndCause.NATURAL_COMPLETION when the railway made progress")
 	fun runRecorderFinishCalledWithNaturalCompletionCauseOnHealthyRailway() {
 		val context = createMockShuntingContext()
@@ -204,7 +201,7 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 		context.scope.declare<MetricsCollectionService>(FakeMetricsCollectionService(completedTrains = 1))
 
 		frame.withStartedSimulation(context) {
-			verify(timeout = 5000) { runRecorder.finish(RunEndCause.NATURAL_COMPLETION) }
+			verify(timeout = HANG_GUARD_MILLIS) { runRecorder.finish(RunEndCause.NATURAL_COMPLETION) }
 			SwingUtilities.invokeAndWait {
 				assertThat(frame.statusBar.isStarvedIndicatorVisible()).isFalse()
 			}
@@ -212,7 +209,6 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("SP2c.22: stopping without a DispatcherRunRecorder in scope does not throw")
 	fun noThrowWhenRunRecorderAbsent() {
 		val context = createMockShuntingContext()
@@ -225,7 +221,6 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 	// ── Issue #1072 — end-of-run animation + agent release ─────────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("#1072: STOPPED pauses the AnimationController (manual stop)")
 	fun animationPausedOnManualStop() {
 		val context = createMockShuntingContext()
@@ -235,7 +230,7 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 				frame.setContext(context)
 				frame.startSimulation()
 			}
-			assertThat(running.await(5, TimeUnit.SECONDS)).isTrue()
+			assertThat(running.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 
 			SwingUtilities.invokeAndWait {
 				assertThat(frame.railwayNetGridCanvas.animationController!!.isActive).isTrue()
@@ -260,7 +255,6 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("#1096 review: the Koog agent is released after persistence, not before (STOPPED path)")
 	fun releaseHappensAfterPersistenceOnStop() {
 		val context = createMockShuntingContext()
@@ -273,8 +267,8 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 			frame.stopSimulationAndAwaitStopped()
 
 			// Release now runs on a background thread — poll for it before asserting order.
-			verify(timeout = 5000) { runRecorder.finish(any()) }
-			verify(timeout = 5000) { measuringAdapter.releaseAgent() }
+			verify(timeout = HANG_GUARD_MILLIS) { runRecorder.finish(any()) }
+			verify(timeout = HANG_GUARD_MILLIS) { measuringAdapter.releaseAgent() }
 			// Pre-fix code released the agent (line 297) BEFORE finishAndPersist (line 317) —
 			// a throwing release would have lost the run JSON and the STARVED verdict (#930).
 			verifyOrder {
@@ -285,7 +279,6 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("#1072: natural completion pauses the AnimationController and releases the Koog agent")
 	fun animationPausedAndAgentReleasedOnNaturalCompletion() {
 		val context = createMockShuntingContext()
@@ -293,8 +286,8 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 		context.scope.publish(measuringAdapter)
 
 		frame.withStartedSimulation(context) {
-			verify(timeout = 5000) { measuringAdapter.releaseAgent() }
-			verify(timeout = 5000) { measuringAdapter.logFinalSummary() }
+			verify(timeout = HANG_GUARD_MILLIS) { measuringAdapter.releaseAgent() }
+			verify(timeout = HANG_GUARD_MILLIS) { measuringAdapter.logFinalSummary() }
 			SwingUtilities.invokeAndWait {
 				assertThat(frame.railwayNetGridCanvas.animationController!!.isActive).isFalse()
 			}
@@ -302,7 +295,6 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("#1072: startSimulation restarts animation after a previous STOPPED pause")
 	fun startSimulationRestartsPausedAnimation() {
 		val context = createMockShuntingContext()
@@ -344,17 +336,12 @@ class FrameDispatcherMetricsLogTest : AbstractFrameTestBase() {
 			if (event.propertyName == "frozen" && !SwingUtilities.isEventDispatchThread()) {
 				running.countDown()
 				try {
-					Thread.sleep(RUN_HOLD_MAX_MS)
+					Thread.sleep(HOLD_GUARD_SECONDS * 1_000L)
 				} catch (e: InterruptedException) {
 					Thread.currentThread().interrupt()
 				}
 			}
 		}
 		return running
-	}
-
-	private companion object {
-		/** Upper bound for [holdRunUntilInterrupted]; longer than any test timeout in this class. */
-		const val RUN_HOLD_MAX_MS = 30_000L
 	}
 }

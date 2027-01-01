@@ -1403,8 +1403,9 @@ The fixture module itself is described in [core-test/CLAUDE.md](../core-test/CLA
 
 **Status:** Re-baselined October 2026 from measured runtimes (Issue #753). A `@Timeout` is a hang
 detector, not a performance budget: it should fire soon after a test stops making progress. The rule
-is `new = min(current, round_up(max(3 × p95, 10 s)))`, rounded up to the grid 10, 15, 20, 30, 45,
-60, 90, 120, 180, 300, 600, 900, 1200 s; an existing value is never raised by a re-baseline. p95 comes
+is `new = min(current, round_up(max(3 × p95, floor)))`, rounded up to the grid 10, 15, 20, 30, 45,
+60, 90, 120, 180, 300, 600, 900, 1200 s; an existing value is never raised by a re-baseline. The floor
+is 10 s, but 180 s in `:desktop-ui` (see below). p95 comes
 from the JUnit XML `<testcase time>` of at least 4 complete gate runs (`build detekt ktlintCheck test
 integrationTest`). A method-level `@Timeout` uses its per-invocation times (each repetition or
 parameter set counts); a class-level `@Timeout` takes the highest per-method p95 among the methods it
@@ -1435,8 +1436,24 @@ CI `test-results-<sha>` artifact (30-day retention) is already one such run set:
 `<module>/build/test-results/<task>/TEST-*.xml` for core (`jvmTest`, `integrationTest`),
 dispatcher-agent and desktop-ui, so drop the unzipped artifact in as `<timings>/<sha>/`. Runner
 times run higher than a development machine, so a re-baseline that only uses local gate runs
-underestimates CI. New tests should follow the same rule: start at 10 s unless a measured run
-needs more.
+underestimates CI. Outside `:desktop-ui`, new tests should follow the same rule: start at 10 s unless a
+measured run needs more.
+
+**`:desktop-ui` (Issue #1935): a new test needs no `@Timeout`.** On a loaded machine a limit or a wait
+of a few seconds runs out although nothing is broken. `desktop-ui/build.gradle.kts` therefore gives every
+test method of `test` and `integrationTest` a default timeout of 180 s; an explicit `@Timeout` still
+wins, and `heavyTest` has no such default. The default does not cover lifecycle methods such as
+`@BeforeEach` (their designated properties are `junit.jupiter.execution.timeout.beforeeach.method.default`
+and `junit.jupiter.execution.timeout.aftereach.method.default`), and a test that ignores the interrupt
+still needs `threadMode = SEPARATE_THREAD`; a separate thread only aborts the test and leaks the stuck
+thread, and a non-daemon one keeps the fork JVM from exiting until Gradle force-kills it. A wait
+inside a test (latch, join, poll with a deadline) uses the constants of
+[`testutil/HangGuards.kt`](../desktop-ui/src/test/kotlin/cz/vutbr/fit/interlockSim/testutil/HangGuards.kt):
+`HANG_GUARD_SECONDS` or `HANG_GUARD_MILLIS` for a wait on the test thread, `HOLD_GUARD_SECONDS` for a fake
+run that holds until the test releases it. The waits of one test together stay below its timeout, so that
+the wait fails first, with its own message (a hold may equal the timeout; it releases, also on a failure).
+A short `@Timeout` of 15 s or less must not come back. The tripwire scan (`HangGuardWiringTest`) sees a
+number literal only: hiding a short limit in a named constant would evade it and stays against the rule.
 
 ## Parameterized Tests (JUnit)
 

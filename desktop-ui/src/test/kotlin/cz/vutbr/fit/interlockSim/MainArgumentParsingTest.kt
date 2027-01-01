@@ -31,7 +31,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
@@ -39,7 +38,6 @@ import org.koin.java.KoinJavaComponent.get
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintStream
-import java.util.concurrent.TimeUnit
 
 /**
  * Unit tests for {@link Main} class CLI argument parsing and mode selection.
@@ -81,7 +79,6 @@ import java.util.concurrent.TimeUnit
  *
  * GitHub Issue: #56 (fixed)
  */
-@Timeout(value = 10, unit = TimeUnit.SECONDS)
 class MainArgumentParsingTest {
 	private lateinit var systemErr: PrintStream
 	private lateinit var capturedErr: ByteArrayOutputStream

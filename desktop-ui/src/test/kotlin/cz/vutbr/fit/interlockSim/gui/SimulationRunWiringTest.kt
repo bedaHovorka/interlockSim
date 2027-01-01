@@ -39,6 +39,7 @@ import cz.vutbr.fit.interlockSim.sim.conflict.ConflictResolution
 import cz.vutbr.fit.interlockSim.sim.conflict.ConflictResolver
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsCollectionService
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsConfig
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_MILLIS
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.createMockShuntingContext
 import cz.vutbr.fit.interlockSim.testutil.flushEDT
@@ -149,7 +150,6 @@ class SimulationRunWiringTest : KoinTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("onRunning wires the panel with the scope's resolved mode state")
 	fun onRunningWiresThePanel() {
 		SwingUtilities.invokeAndWait { wiring.onRunning(context, runner) }
@@ -163,7 +163,6 @@ class SimulationRunWiringTest : KoinTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("a scope without the dispatcher bindings keeps the panel disabled (backward compatible)")
 	fun onRunningStaysBackwardCompatible() {
 		SwingUtilities.invokeAndWait { wiring.onRunning(emptyContext, emptyRunner) }
@@ -174,7 +173,6 @@ class SimulationRunWiringTest : KoinTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("onRunning starts the KPI dashboard on the run's metrics service")
 	fun onRunningStartsTheDashboard() {
 		SwingUtilities.invokeAndWait {
@@ -190,7 +188,6 @@ class SimulationRunWiringTest : KoinTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("detachFromStaleRun clears the dispatcher panel state")
 	fun detachClearsThePanelState() {
 		SwingUtilities.invokeAndWait { wiring.onRunning(context, runner) }
@@ -209,7 +206,6 @@ class SimulationRunWiringTest : KoinTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 20, unit = TimeUnit.SECONDS)
 	@DisplayName("finishRun persists through the recorder and releases the agent after the finish")
 	fun finishRunPersistsThenReleases() {
 		SwingUtilities.invokeAndWait {
@@ -221,7 +217,7 @@ class SimulationRunWiringTest : KoinTestBase() {
 		SwingUtilities.invokeAndWait { wiring.finishRun(RunEndCause.MANUAL_STOP) }
 
 		// The Koog release runs on a background thread after persistence: poll it first.
-		verify(timeout = 5000, exactly = 1) { measuringAdapter.releaseAgent() }
+		verify(timeout = HANG_GUARD_MILLIS, exactly = 1) { measuringAdapter.releaseAgent() }
 		SwingUtilities.invokeAndWait {
 			verify(exactly = 1) { measuringAdapter.logFinalSummary() }
 			// #1096 review: the persistence happens BEFORE the release.
@@ -477,7 +473,6 @@ class SimulationRunWiringTest : KoinTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("wireConflictResolution needs only the resolver: a conflict fills the panel, Apply stays disabled")
 	fun wireConflictResolutionNeedsOnlyTheResolver() {
 		// The scope holds the resolver and nothing else: no preference store (Issue #1454).

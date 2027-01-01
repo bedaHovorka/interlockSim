@@ -129,7 +129,6 @@ class SimulationSpeedPerformanceTest : IntegrationKoinTestBase() {
 	 * "100× = CPU-bound, no throttling" applies to realistic small sim deltas.
 	 */
 	@Test
-	@Timeout(10, unit = TimeUnit.SECONDS)
 	@DisplayName("at 100x: 1000 x 0.001s sim events (typical kDisco step) complete in < 500ms")
 	fun throttleAt100xWithSmallDeltasIsNearZero() {
 		val runner = SimulationRunner(mockk(relaxed = true))
@@ -148,7 +147,6 @@ class SimulationSpeedPerformanceTest : IntegrationKoinTestBase() {
 	 * Verified range 80–500ms (lower: JVM sleep precision; upper: CI scheduling).
 	 */
 	@Test
-	@Timeout(10, unit = TimeUnit.SECONDS)
 	@DisplayName("at 10x: 1s sim event takes ~100ms wall-clock (80-500ms CI-safe)")
 	fun throttleAt10xDelivers100msPerSimSecond() {
 		val runner = SimulationRunner(mockk(relaxed = true))
@@ -168,7 +166,6 @@ class SimulationSpeedPerformanceTest : IntegrationKoinTestBase() {
 	 * Verifies the simulation is slowed 10× relative to real time (±10%, CI 3s bound).
 	 */
 	@Test
-	@Timeout(10, unit = TimeUnit.SECONDS)
 	@DisplayName("at 0.1x: 0.1s sim event takes ~1000ms wall-clock (900-3000ms CI-safe)")
 	fun throttleAt01xIs10xSlowerThanRealTime() {
 		val runner = SimulationRunner(mockk(relaxed = true))

@@ -153,7 +153,6 @@ class ExampleRegistryRejectionMetricWiringTest : KoinTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("an accepted call adds no rejection")
 	fun acceptedCallAddsNoRejection() {
 		val context = createAiContext()

@@ -23,6 +23,8 @@ import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.gui.conflict.ConflictResolutionPanel
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.sim.conflict.ConflictDetectedEvent
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_MILLIS
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.createMockShuntingContext
 import io.mockk.every
 import io.mockk.mockk
@@ -30,7 +32,6 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -86,7 +87,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 	// ── setContext(SimulationContext) ─────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("setContext(SimulationContext) switches to simulation mode, Stop button disabled")
 	fun setContextSwitchesToSimulationMode() {
 		val context = createMockShuntingContext()
@@ -103,7 +103,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 	// ── startSimulation ───────────────────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("startSimulation starts the simulation runner")
 	fun startSimulationStartsRunner() {
 		val runStarted = CountDownLatch(1)
@@ -116,7 +115,7 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		}
 
 		// Wait for simulation runner to spin up via property-change notification
-		assertThat(runStarted.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(runStarted.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 
 		// Key assertion: startSimulation() must not throw; simulation either running
 		// or completed naturally — both are valid for a quick mock context
@@ -125,7 +124,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("a Start after Stop runs a fresh context built from the kept recipe (#1585 R43)")
 	fun startAfterStopRunsAFreshContextFromTheRecipe() {
 		val first = createMockShuntingContext()
@@ -149,14 +147,13 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		frame.stopSimulationAndAwaitStopped()
 		runOnEDT { frame.startSimulation() }
 
-		assertThat(builtRan.await(RUN_WAIT_SECONDS, TimeUnit.SECONDS), name = "the built context ran").isTrue()
+		assertThat(builtRan.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS), name = "the built context ran").isTrue()
 		assertThat(built.size, name = "contexts built by the recipe").isEqualTo(1)
 		frame.stopSimulationAndAwaitStopped()
 		built.forEach { it.close() }
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("Simulation > Start again after Stop runs a fresh context built from the kept recipe (#1585 F4)")
 	fun startAgainAfterStopRunsAFreshContextFromTheRecipe() {
 		val first = createMockShuntingContext()
@@ -177,7 +174,7 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		frame.stopSimulationAndAwaitStopped()
 		runOnEDT { frame.startAgain() }
 
-		assertThat(builtRan.await(RUN_WAIT_SECONDS, TimeUnit.SECONDS), name = "the built context ran").isTrue()
+		assertThat(builtRan.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS), name = "the built context ran").isTrue()
 		assertThat(built.size, name = "contexts built by the recipe").isEqualTo(1)
 		frame.stopSimulationAndAwaitStopped()
 		built.forEach { it.close() }
@@ -188,7 +185,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 	 * the fresh context in a worker and installs it on the EDT (#1585 review).
 	 */
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("Simulation > Start again builds the fresh context off the EDT (#1585 review)")
 	fun startAgainBuildsTheFreshContextOffTheEdt() {
 		val first = createMockShuntingContext()
@@ -211,7 +207,7 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		frame.stopSimulationAndAwaitStopped()
 		runOnEDT { frame.startAgain() }
 
-		assertThat(builtRan.await(RUN_WAIT_SECONDS, TimeUnit.SECONDS), name = "the built context ran").isTrue()
+		assertThat(builtRan.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS), name = "the built context ran").isTrue()
 		assertThat(builtOnEdt.toList(), name = "recipe calls on the EDT").isEqualTo(listOf(false))
 		runOnEDT {
 			assertThat(frame.shownSimulationContext, name = "shown context").isEqualTo(built.single())
@@ -221,7 +217,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("Simulation > Start again of a failing recipe keeps the shown context and reports the failure")
 	fun startAgainOfAFailingRecipeKeepsTheShownContext() {
 		val first = createMockShuntingContext()
@@ -240,7 +235,7 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		frame.stopSimulationAndAwaitStopped()
 		runOnEDT { frame.startAgain() }
 
-		assertThat(failureShown.await(RUN_WAIT_SECONDS, TimeUnit.SECONDS), name = "the failure was reported").isTrue()
+		assertThat(failureShown.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS), name = "the failure was reported").isTrue()
 		assertThat(reported.single().message, name = "reported failure").isEqualTo("broken network file")
 		runOnEDT {
 			assertThat(frame.shownSimulationContext, name = "shown context").isEqualTo(first)
@@ -248,7 +243,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("a Start after Stop whose recipe throws keeps the shown context and reports the failure")
 	fun startAfterStopOfAFailingRecipeKeepsTheShownContext() {
 		val first = createMockShuntingContext()
@@ -275,7 +269,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 	 * monitor clear the runner before the registration, which left the clock and the animation running after STOPPED.
 	 */
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("a run that returns at once is registered, and its STOPPED stops the clock and ends the run in flight")
 	fun aRunThatReturnsAtOnceIsStoppedCleanly() {
 		val context = createMockShuntingContext()
@@ -308,7 +301,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 	 * scoped resolver, and Apply stays disabled, so nothing is recorded.
 	 */
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("startSimulation shows conflict suggestions on the panel and records nothing (Apply disabled)")
 	fun startSimulationShowsConflictSuggestionsAndRecordsNothing() {
 		val mockContext = createMockShuntingContext()
@@ -350,7 +342,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 	// ── stopSimulation ────────────────────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("stopSimulation stops a running simulation and marks as not running")
 	fun stopSimulationStopsRunner() {
 		val started = CountDownLatch(1)
@@ -365,7 +356,7 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		}
 
 		// Simulation may start quickly; either way proceed to stop
-		assertThat(started.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(started.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 
 		// Issue #1586: the run ends after stopSimulation() returned; its STOPPED marks it not running.
 		frame.stopSimulationAndAwaitStopped()
@@ -377,7 +368,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 	// ── setContext while running ──────────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("setContext while simulation is running stops the previous simulation")
 	fun setContextWhileRunningStopsPreviousSimulation() {
 		val context1 = createMockShuntingContext()
@@ -392,7 +382,7 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		}
 
 		// Wait for first simulation to actually start before switching context
-		assertThat(run1Started.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(run1Started.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 
 		runOnEDT {
 			// setContext calls stopSimulation() internally before switching
@@ -410,7 +400,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 	// ── stopSimulation no-op ──────────────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("stopSimulation is a no-op when no simulation is running")
 	fun stopSimulationIsNoopWhenNotRunning() {
 		runOnEDT {
@@ -423,7 +412,6 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 	// ── window title (mirrors edit-mode file marker) ──────────────────────────
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("modificationTracker setCurrentFile updates window title like edit mode")
 	fun modificationTrackerSetCurrentFileUpdatesTitle() {
 		val file = File("vyhybna.xml")
@@ -436,8 +424,5 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 	}
 }
 
-/** Bound on the wait for a recipe-built context to run (Issue #1585); a guard, never a duration under test. */
-private const val RUN_WAIT_SECONDS = 5L
-
 /** Bound on the wait for the monitor to clear a reported STOPPED; a guard, never a duration under test. */
-private const val RUNNER_CLEAR_BOUND_MILLIS = 30_000L
+private const val RUNNER_CLEAR_BOUND_MILLIS = HANG_GUARD_MILLIS

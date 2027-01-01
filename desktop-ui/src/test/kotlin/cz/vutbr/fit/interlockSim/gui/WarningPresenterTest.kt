@@ -20,8 +20,6 @@ import io.mockk.verify
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.SwingUtilities
 
@@ -70,7 +68,6 @@ class WarningPresenterTest {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("an advisory warning is listed and touches nothing else")
 	fun advisoryWarningIsListedQuietly() {
 		SwingUtilities.invokeAndWait {
@@ -83,7 +80,6 @@ class WarningPresenterTest {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("an emergency act (Issue #1484) is listed at WARNING and the Warnings tab does not take focus")
 	fun emergencyActDoesNotTakeFocus() {
 		val act = CollisionWarning.EmergencyAct("Train #3", "zB", "LLM", "emergency cancel of route R4", time = 12.0)
@@ -99,7 +95,6 @@ class WarningPresenterTest {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("a run notice (Issue #1622) is listed at WARNING: no indicator, no focus, no resume")
 	fun runNoticeIsListedOnly() {
 		val notice =
@@ -117,7 +112,6 @@ class WarningPresenterTest {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("a critical warning lights the indicator and reveals the Warnings tab")
 	fun criticalWarningLightsAndReveals() {
 		SwingUtilities.invokeAndWait {
@@ -131,7 +125,6 @@ class WarningPresenterTest {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("autoPause = false resumes the run the collision service paused")
 	fun criticalWithoutAutoPauseResumes() {
 		SwingUtilities.invokeAndWait {
@@ -146,7 +139,6 @@ class WarningPresenterTest {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("clearing the log silences the status-bar indicator")
 	fun clearSilencesTheIndicator() {
 		SwingUtilities.invokeAndWait {
@@ -159,7 +151,6 @@ class WarningPresenterTest {
 	}
 
 	@Test
-	@Timeout(value = 15, unit = TimeUnit.SECONDS)
 	@DisplayName("selecting a listed warning highlights its block when critical, clears otherwise")
 	fun selectionHighlightFollowsSeverity() {
 		SwingUtilities.invokeAndWait {

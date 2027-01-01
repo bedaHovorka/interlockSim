@@ -26,10 +26,8 @@ import cz.vutbr.fit.interlockSim.util.Point
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.koin.test.inject
 import java.awt.Rectangle
-import java.util.concurrent.TimeUnit
 import javax.swing.JComponent
 import javax.swing.RepaintManager
 
@@ -105,7 +103,6 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	fun testSetContextWithEditingContext() {
 		runOnEDT {
 			// When: Setting an EditingContext
@@ -117,7 +114,6 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	fun testSetContextWithSimulationContext() {
 		runOnEDT {
 			// When: Setting a SimulationContext
@@ -129,7 +125,6 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	fun testSwitchFromEditingToSimulation() {
 		runOnEDT {
 			// Given: Canvas with EditingContext
@@ -147,7 +142,6 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	fun testSwitchFromSimulationToEditing() {
 		runOnEDT {
 			// Given: Canvas with SimulationContext
@@ -162,7 +156,6 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	fun testMultipleContextSwitches() {
 		runOnEDT {
 			// Test multiple switches between context types
@@ -181,7 +174,6 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	fun testContextIsStoredCorrectly() {
 		runOnEDT {
 			// When: Setting context
@@ -194,7 +186,6 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	fun testEditingContextType() {
 		runOnEDT {
 			// When: Setting editing context
@@ -207,7 +198,6 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	fun testSimulationContextType() {
 		runOnEDT {
 			// When: Setting simulation context
@@ -221,7 +211,6 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	fun testCannotGetEditingContextWhenInSimulationMode() {
 		runOnEDT {
 			// Given: Canvas in simulation mode
@@ -235,7 +224,6 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	fun testCannotGetSimulationContextWhenInEditingMode() {
 		runOnEDT {
 			// Given: Canvas in editing mode
@@ -249,7 +237,6 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("canvas initializes with correct properties")
 	fun canvasInitializesWithCorrectProperties() {
 		runOnEDT {
@@ -265,7 +252,6 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("canvas dimensions match grid size")
 	fun canvasDimensionsMatchGridSize() {
 		runOnEDT {
@@ -283,7 +269,6 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("toggle grid visibility")
 	fun toggleGridVisibility() {
 		runOnEDT {
@@ -301,7 +286,6 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("setNodeOnToolbar stores toolbar state")
 	fun setNodeOnToolbarStoresToolbarState() {
 		runOnEDT {
@@ -324,7 +308,6 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("setNodeOnToolbar can clear toolbar state")
 	fun setNodeOnToolbarCanClearToolbarState() {
 		runOnEDT {
@@ -342,7 +325,6 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("setNodeOnToolbar can replace toolbar state")
 	fun setNodeOnToolbarCanReplaceToolbarState() {
 		runOnEDT {
@@ -365,7 +347,6 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("getStatus returns empty string when no cell")
 	fun getStatusReturnsEmptyStringWhenNoCell() {
 		runOnEDT {
@@ -392,7 +373,6 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("getStatus returns cell info when cell exists")
 	fun getStatusReturnsCellInfoWhenCellExists() {
 		runOnEDT {
@@ -424,7 +404,6 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("scrollable viewport size matches preferred size")
 	fun scrollableViewportSizeMatchesPreferredSize() {
 		runOnEDT {
@@ -437,7 +416,6 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("scrollable tracks viewport height is false")
 	fun scrollableTracksViewportHeightIsFalse() {
 		runOnEDT {
@@ -446,7 +424,6 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("scrollable tracks viewport width is false")
 	fun scrollableTracksViewportWidthIsFalse() {
 		runOnEDT {
@@ -455,7 +432,6 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("scrollable block increment returns reasonable value")
 	fun scrollableBlockIncrementReturnsReasonableValue() {
 		runOnEDT {
@@ -477,7 +453,6 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("scrollable unit increment returns positive value")
 	fun scrollableUnitIncrementReturnsPositiveValue() {
 		runOnEDT {
@@ -499,7 +474,6 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("property change with Point triggers partial repaint")
 	fun propertyChangeWithPointTriggersPartialRepaint() {
 		runOnEDT {
@@ -520,7 +494,6 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("property change without Point triggers full repaint")
 	fun propertyChangeWithoutPointTriggersFullRepaint() {
 		runOnEDT {
@@ -538,7 +511,6 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("cell dimensions are accessible via static methods")
 	fun cellDimensionsAreAccessibleViaStaticMethods() {
 		runOnEDT {
@@ -549,7 +521,6 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("canvas has mouse motion listeners")
 	fun canvasHasMouseMotionListeners() {
 		runOnEDT {
@@ -560,7 +531,6 @@ class RailwayNetGridCanvasTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("canvas has mouse listeners in editing mode")
 	fun canvasHasMouseListenersInEditingMode() {
 		runOnEDT {

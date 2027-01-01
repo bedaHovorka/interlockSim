@@ -22,6 +22,8 @@ import cz.vutbr.fit.interlockSim.objects.core.Cell
 import cz.vutbr.fit.interlockSim.objects.core.PathSeparator
 import cz.vutbr.fit.interlockSim.objects.paths.Route
 import cz.vutbr.fit.interlockSim.testutil.CommonTestFixtures
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_MILLIS
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.NetworkResources
 import cz.vutbr.fit.interlockSim.testutil.TestTopologies
@@ -88,7 +90,7 @@ class PathPreviewPanelTest : KoinTestBase() {
 
 	/** Poll [condition] on the EDT until it holds or [timeoutMs] elapses. */
 	private fun awaitOnEdt(
-		timeoutMs: Long = 5_000,
+		timeoutMs: Long = HANG_GUARD_MILLIS,
 		condition: () -> Boolean
 	) {
 		val deadline = System.currentTimeMillis() + timeoutMs
@@ -168,7 +170,7 @@ class PathPreviewPanelTest : KoinTestBase() {
 				findButton("Find").doClick()
 			}
 
-			assertThat(selected.await(5, TimeUnit.SECONDS)).isTrue()
+			assertThat(selected.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 			awaitOnEdt { statusLabel().text != "Searching…" }
 
 			onEdt {
@@ -206,7 +208,7 @@ class PathPreviewPanelTest : KoinTestBase() {
 				findButton("Find").doClick()
 			}
 
-			assertThat(selected.await(5, TimeUnit.SECONDS)).isTrue()
+			assertThat(selected.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 			awaitOnEdt { statusLabel().text != "Searching…" }
 
 			val expected = ctx.getRouteFinder().findRoutes(from, to, ctx)
@@ -252,7 +254,7 @@ class PathPreviewPanelTest : KoinTestBase() {
 			findButton("Find").doClick()
 		}
 
-		assertThat(cleared.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(cleared.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 		awaitOnEdt { statusLabel().text != "Searching…" }
 
 		onEdt {
@@ -321,11 +323,11 @@ class PathPreviewPanelTest : KoinTestBase() {
 				panel.onClear = { cleared.countDown() }
 				findButton("Find").doClick()
 			}
-			assertThat(selected.await(5, TimeUnit.SECONDS)).isTrue()
+			assertThat(selected.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 
 			onEdt { findButton("Clear").doClick() }
 
-			assertThat(cleared.await(5, TimeUnit.SECONDS)).isTrue()
+			assertThat(cleared.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 			onEdt {
 				assertThat(statusLabel().text).isEqualTo(" ")
 				assertThat(routeList().model.size).isEqualTo(0)

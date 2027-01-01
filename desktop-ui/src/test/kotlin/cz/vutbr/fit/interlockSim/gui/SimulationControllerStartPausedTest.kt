@@ -15,11 +15,11 @@ import assertk.assertions.isFalse
 import assertk.assertions.isNotNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.SimulationContext
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import cz.vutbr.fit.interlockSim.context.SimulationController as CoreSimulationController
@@ -44,7 +44,6 @@ class SimulationControllerStartPausedTest {
 	}
 
 	@Test
-	@Timeout(value = 20, unit = TimeUnit.SECONDS)
 	@DisplayName("a run started with startPaused begins paused, and only the first run is held")
 	fun startPausedHoldsOnlyTheNextRun() {
 		val controller = controller()
@@ -52,7 +51,10 @@ class SimulationControllerStartPausedTest {
 		val firstStarted = CountDownLatch(1)
 		controller.start(blockingContext(firstStarted))
 
-		assertThat(firstStarted.await(20, TimeUnit.SECONDS), name = "the first run entered run()").isTrue()
+		assertThat(
+			firstStarted.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS),
+			name = "the first run entered run()"
+		).isTrue()
 		val first = controller.runner
 		assertThat(first, name = "runner").isNotNull()
 		assertThat(first!!.isPaused, name = "paused at start").isTrue()
@@ -63,7 +65,10 @@ class SimulationControllerStartPausedTest {
 
 		val secondStarted = CountDownLatch(1)
 		controller.start(blockingContext(secondStarted))
-		assertThat(secondStarted.await(20, TimeUnit.SECONDS), name = "the second run entered run()").isTrue()
+		assertThat(
+			secondStarted.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS),
+			name = "the second run entered run()"
+		).isTrue()
 		assertThat(controller.runner!!.isPaused, name = "second run starts running").isFalse()
 		controller.stopAndAwaitStopped()
 	}

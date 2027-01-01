@@ -134,6 +134,15 @@ tasks.processTestResources {
     duplicatesStrategy = DuplicatesStrategy.INCLUDE
 }
 
+// A guard against a hang for every test method, not a statement about speed (Issue #1935): a test needs no @Timeout
+// of its own, and an explicit one still wins. The waits inside a test use testutil/HangGuards.kt, whose HOLD_GUARD_SECONDS
+// is this value. HangGuardWiringTest checks the wiring. heavyTest keeps its own limits.
+// Do not reassign the task's systemProperties: the Gradle setter replaces the whole map, and this property would drop
+// with it (the wiring test fails loudly in the same run, but the reason reads backwards).
+tasks.withType<Test>().matching { it.name == "test" || it.name == "integrationTest" }.configureEach {
+    systemProperty("junit.jupiter.execution.timeout.testable.method.default", "180 s")
+}
+
 tasks.test {
     useJUnitPlatform {
         excludeTags("integration-test", "heavy-test")
@@ -152,7 +161,10 @@ tasks.test {
         .withPropertyName("ciWorkflows")
         .withPathSensitivity(PathSensitivity.RELATIVE)
 
-    maxParallelForks = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+    // Half of the processors, but at least 4 if the machine has them: a second build or `:core:jvmTest` often runs beside
+    // this task, and with one fork per processor the tests then waited longer than their limits (Issue #1935).
+    val processors = Runtime.getRuntime().availableProcessors()
+    maxParallelForks = maxOf(processors / 2, minOf(processors, 4))
 
     reports {
         junitXml.required.set(true)

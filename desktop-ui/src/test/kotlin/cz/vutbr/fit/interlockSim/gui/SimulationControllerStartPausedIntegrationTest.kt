@@ -25,7 +25,6 @@ import cz.vutbr.fit.interlockSim.testutil.waitUntil
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.koin.core.module.Module
 import org.koin.test.get
 import java.util.concurrent.CountDownLatch
@@ -39,11 +38,10 @@ import java.util.concurrent.atomic.AtomicInteger
  * event (Issue #1729 F1).
  *
  * Real context (`ShuntingLoop` on the shunting station), like [PacedGuiRunTest]; the conditions decide, wall time does
- * not - the class timeout is the deadlock guard only.
+ * not - the default timeout of a test method is the deadlock guard only.
  */
 @Tag("integration-test")
 @DisplayName("A run that starts paused holds before its first event (#1729)")
-@Timeout(value = 60, unit = TimeUnit.SECONDS)
 class SimulationControllerStartPausedIntegrationTest : KoinTestBase() {
 	override fun getTestModule(): Module = testModuleFull
 

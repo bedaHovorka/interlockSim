@@ -21,13 +21,13 @@ import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.Main
 import cz.vutbr.fit.interlockSim.context.EditingContextFactory
 import cz.vutbr.fit.interlockSim.context.SimulationContext
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.LayoutVariants
 import cz.vutbr.fit.interlockSim.testutil.findAllComponents
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.koin.test.get
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
@@ -36,11 +36,9 @@ import javax.swing.JLabel
 
 /** What the main window shows about a layout from a file at the start of its run (Issue #1955). */
 @DisplayName("Frame shows the findings of a layout from a file (#1955)")
-@Timeout(value = 60, unit = TimeUnit.SECONDS)
 class FrameLayoutFindingsTest : AbstractFrameTestBase() {
 	private companion object {
 		val LAYOUT_DIR = File("build/tmp/frameLayoutFindingsTest")
-		const val WAIT_SECONDS = 20L
 		const val POLL_MILLIS = 10L
 		const val NO_ENTRY_SIGNAL = "Line end A has no entry signal before switch vA. Signal zA faces the other way."
 	}
@@ -90,9 +88,9 @@ class FrameLayoutFindingsTest : AbstractFrameTestBase() {
 	}
 
 	private fun awaitRunning() {
-		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
+		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(HANG_GUARD_SECONDS)
 		while (!isRunning()) {
-			check(System.nanoTime() < deadline) { "No run started within $WAIT_SECONDS s" }
+			check(System.nanoTime() < deadline) { "No run started within $HANG_GUARD_SECONDS s" }
 			Thread.sleep(POLL_MILLIS)
 		}
 	}

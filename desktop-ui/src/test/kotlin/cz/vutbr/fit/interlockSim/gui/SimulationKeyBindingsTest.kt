@@ -7,12 +7,12 @@ import assertk.assertions.isNotNull
 import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.SimulationContext
+import cz.vutbr.fit.interlockSim.testutil.HOLD_GUARD_SECONDS
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import java.awt.event.ActionEvent
 import java.awt.event.KeyEvent
 import java.util.concurrent.CountDownLatch
@@ -53,7 +53,7 @@ class SimulationKeyBindingsTest {
 		// Create mocked simulation context that blocks until tearDown
 		simulationContext = mockk(relaxed = true)
 		every { simulationContext.run(ofType<CoreSimulationController>()) } answers {
-			blockSim.await(10, TimeUnit.SECONDS)
+			blockSim.await(HOLD_GUARD_SECONDS, TimeUnit.SECONDS)
 		}
 
 		// Create controller and key bindings on EDT (Swing components require EDT)
@@ -156,7 +156,6 @@ class SimulationKeyBindingsTest {
 	// ── Speed Preset Actions ───────────────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	fun `key 1 sets speed to 0_5x`() {
 		SwingUtilities.invokeAndWait {
 			keyBindings.install(rootPane)
@@ -171,7 +170,6 @@ class SimulationKeyBindingsTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	fun `key 2 sets speed to 1x`() {
 		SwingUtilities.invokeAndWait {
 			keyBindings.install(rootPane)
@@ -186,7 +184,6 @@ class SimulationKeyBindingsTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	fun `key 3 sets speed to 2x`() {
 		SwingUtilities.invokeAndWait {
 			keyBindings.install(rootPane)
@@ -201,7 +198,6 @@ class SimulationKeyBindingsTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	fun `key 4 sets speed to 5x`() {
 		SwingUtilities.invokeAndWait {
 			keyBindings.install(rootPane)
@@ -216,7 +212,6 @@ class SimulationKeyBindingsTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	fun `key 5 sets speed to 10x`() {
 		SwingUtilities.invokeAndWait {
 			keyBindings.install(rootPane)
@@ -248,7 +243,6 @@ class SimulationKeyBindingsTest {
 	// ── Incremental Speed Adjustment ───────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	fun `plus key increases speed by 1_5x`() {
 		SwingUtilities.invokeAndWait {
 			keyBindings.install(rootPane)
@@ -265,7 +259,6 @@ class SimulationKeyBindingsTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	fun `minus key decreases speed by dividing by 1_5`() {
 		SwingUtilities.invokeAndWait {
 			keyBindings.install(rootPane)
@@ -282,7 +275,6 @@ class SimulationKeyBindingsTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	fun `incremental speed is clamped to MIN_SPEED`() {
 		SwingUtilities.invokeAndWait {
 			keyBindings.install(rootPane)
@@ -299,7 +291,6 @@ class SimulationKeyBindingsTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	fun `incremental speed is clamped to MAX_SPEED`() {
 		SwingUtilities.invokeAndWait {
 			keyBindings.install(rootPane)
@@ -331,7 +322,6 @@ class SimulationKeyBindingsTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	fun `increment action updates desiredSpeed when no simulation is running`() {
 		SwingUtilities.invokeAndWait {
 			keyBindings.install(rootPane)
@@ -352,7 +342,6 @@ class SimulationKeyBindingsTest {
 	// ── Pause/Resume Toggle ─────────────────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	fun `space bar pauses running simulation`() {
 		SwingUtilities.invokeAndWait {
 			keyBindings.install(rootPane)
@@ -371,7 +360,6 @@ class SimulationKeyBindingsTest {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	fun `space bar resumes paused simulation`() {
 		SwingUtilities.invokeAndWait {
 			keyBindings.install(rootPane)

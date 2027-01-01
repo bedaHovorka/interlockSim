@@ -22,9 +22,7 @@ import cz.vutbr.fit.interlockSim.testutil.createMockShuntingContext
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.koin.core.component.inject
-import java.util.concurrent.TimeUnit
 import javax.swing.SwingUtilities
 
 /**
@@ -45,7 +43,6 @@ class FrameMetricsDashboardTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("stays in the side dock in both modes, and is idle before a run and after editing")
 	fun dockedInSimulationModeOnly() {
 		val simulation = createMockShuntingContext()
@@ -76,7 +73,6 @@ class FrameMetricsDashboardTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("switching straight to another simulation context clears the previous run's figures")
 	fun simulationToSimulationSwitchClears() {
 		val first = createMockShuntingContext()

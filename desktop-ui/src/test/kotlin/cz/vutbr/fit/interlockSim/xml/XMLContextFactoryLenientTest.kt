@@ -18,10 +18,8 @@ import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.koin.test.inject
 import java.io.File
-import java.util.concurrent.TimeUnit
 
 /**
  * Unit tests for lenient XML parsing mode in XMLContextFactory.
@@ -35,7 +33,6 @@ import java.util.concurrent.TimeUnit
  * 2. Parseable XML with validation errors - should allow opening with warnings
  * 3. Valid XML - should open without warnings
  */
-@Timeout(value = 10, unit = TimeUnit.SECONDS)
 class XMLContextFactoryLenientTest : KoinTestBase() {
 	private val xmlContextFactory: XMLContextFactory by inject()
 

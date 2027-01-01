@@ -41,23 +41,23 @@ import javax.swing.SwingUtilities
  * of a display. The simulation itself never starts, because the mock frame does nothing.
  *
  * Timing (Issue #1532): the condition decides, wall time does not. Each test waits until the frame
- * got its run name; [GUARD_SECONDS] is one deadlock guard, used both by `@Timeout` and by the
- * `verify` wait, and never an upper bound a loaded machine could reach. The cold start (resolving
+ * got its run name; [GUARD_SECONDS] is one deadlock guard, used by the `verify` wait and by the
+ * `@Timeout` of [warmUp], which the default timeout of a test method does not cover, and never an upper bound
+ * a loaded machine could reach. The cold start (resolving
  * [Main] and starting the EDT) runs in [warmUp], outside the test's budget.
  */
 @DisplayName("Main hands the GUI run name to Frame (#1328)")
-@Timeout(value = MainGuiRunNameTest.GUARD_SECONDS, unit = TimeUnit.SECONDS)
 class MainGuiRunNameTest : KoinTestBase() {
-	internal companion object {
+	private companion object {
 		/** Deadlock guard only: under a 25 % CPU quota the cold first test took 19 s (#1532). */
 		const val GUARD_SECONDS = 60L
-		private const val GUARD_MS = GUARD_SECONDS * 1_000L
+		const val GUARD_MS = GUARD_SECONDS * 1_000L
 
 		/** The fixture's file name: what a `simgui` run from that file must be named. */
-		private const val XML_FILE_NAME = "vyhybna.xml"
+		const val XML_FILE_NAME = "vyhybna.xml"
 
 		/** Below the working directory, as `Main.createContext` requires. */
-		private val FIXTURE_COPY_DIR = File("build/tmp/mainGuiRunNameTest")
+		val FIXTURE_COPY_DIR = File("build/tmp/mainGuiRunNameTest")
 	}
 
 	private val frame = mockk<Frame>(relaxed = true)

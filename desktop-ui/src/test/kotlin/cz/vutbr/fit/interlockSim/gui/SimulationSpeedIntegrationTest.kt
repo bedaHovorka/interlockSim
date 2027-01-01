@@ -15,6 +15,8 @@ import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationController
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_MILLIS
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
@@ -23,7 +25,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -42,7 +43,7 @@ import javax.swing.SwingUtilities
  * Acceptance criteria verified:
  * - No crashes or deadlocks during rapid speed changes
  * - Pause/resume works correctly at all speeds
- * - Stop always completes within 5 seconds
+ * - Stop at slow speed and stop while paused complete within 5 seconds
  * - No race conditions between EDT and simulation thread
  *
  * Test scenarios (12 tests total):
@@ -80,13 +81,12 @@ class SimulationSpeedIntegrationTest {
 		runner.isPaused = false
 		runner.stop()
 		// Bounded wait so a failing test does not leak its thread into the next one.
-		waitForStop(5_000)
+		waitForStop(HANG_GUARD_MILLIS)
 	}
 
 	// ── 1. Rapid speed changes ────────────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 15, unit = TimeUnit.SECONDS)
 	@DisplayName("50 rapid speed changes every 10ms do not crash or deadlock")
 	fun rapidSpeedChangesNoCrash() {
 		val simRunning = CountDownLatch(1)
@@ -104,7 +104,7 @@ class SimulationSpeedIntegrationTest {
 
 		runner.speedMultiplier = 100.0
 		runner.start()
-		assertThat(simRunning.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(simRunning.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 
 		val speeds = doubleArrayOf(0.1, 0.5, 1.0, 2.0, 5.0, 10.0, 50.0, 100.0)
 		val changesDone = CountDownLatch(1)
@@ -124,31 +124,28 @@ class SimulationSpeedIntegrationTest {
 			it.start()
 		}
 
-		assertThat(changesDone.await(10, TimeUnit.SECONDS)).isTrue()
+		assertThat(changesDone.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 		assertThat(runner.isRunning()).isTrue()
 
 		runner.stop()
-		assertThat(waitForStop(5_000)).isTrue()
+		assertThat(waitForStop(HANG_GUARD_MILLIS)).isTrue()
 	}
 
 	// ── 2. Pause/resume at different speeds ───────────────────────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("pause and resume at 0.1x speed do not deadlock")
 	fun pauseResumeAt01xSpeed() {
 		verifyPauseResumeAtSpeed(0.1)
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("pause and resume at 1x speed do not deadlock")
 	fun pauseResumeAt1xSpeed() {
 		verifyPauseResumeAtSpeed(1.0)
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("pause and resume at 10x speed do not deadlock")
 	fun pauseResumeAt10xSpeed() {
 		verifyPauseResumeAtSpeed(10.0)
@@ -157,7 +154,6 @@ class SimulationSpeedIntegrationTest {
 	// ── 3. Multiple pause/resume cycles ──────────────────────────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("10 pause/resume cycles complete without deadlock")
 	fun multiplePauseResumeCycles() {
 		val simRunning = CountDownLatch(1)
@@ -175,7 +171,7 @@ class SimulationSpeedIntegrationTest {
 
 		runner.speedMultiplier = 100.0
 		runner.start()
-		assertThat(simRunning.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(simRunning.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 
 		repeat(10) {
 			runner.isPaused = true
@@ -186,13 +182,12 @@ class SimulationSpeedIntegrationTest {
 			Thread.sleep(10)
 		}
 		runner.stop()
-		assertThat(waitForStop(5_000)).isTrue()
+		assertThat(waitForStop(HANG_GUARD_MILLIS)).isTrue()
 	}
 
 	// ── 4. Stop at slow speed ─────────────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("stop at 0.1x speed completes within 5 seconds")
 	fun stopAtSlowSpeedCompletesWithinFiveSeconds() {
 		val simRunning = CountDownLatch(1)
@@ -210,9 +205,9 @@ class SimulationSpeedIntegrationTest {
 		// At 0.1x speed each throttle(0.1) sleeps 1000ms; stop() interrupts that sleep.
 		runner.speedMultiplier = 0.1
 		runner.start()
-		assertThat(simRunning.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(simRunning.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 
-		// waitForStop(5_000) + @Timeout(10s) together enforce the 5-second bound
+		// waitForStop(5_000) enforces the 5-second bound
 		// without a flaky wall-clock comparison that can fail on busy CI runners.
 		runner.stop()
 		assertThat(waitForStop(5_000)).isTrue()
@@ -221,7 +216,6 @@ class SimulationSpeedIntegrationTest {
 	// ── 5. Stop while paused ──────────────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("stop while paused completes within 5 seconds")
 	fun stopWhilePausedCompletesWithinFiveSeconds() {
 		val simRunning = CountDownLatch(1)
@@ -246,13 +240,13 @@ class SimulationSpeedIntegrationTest {
 		}
 
 		runner.start()
-		assertThat(simRunning.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(simRunning.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 
 		runner.isPaused = true
 		// Wait until the sim thread has actually entered the paused-wait state.
-		assertThat(enteringPauseWait.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(enteringPauseWait.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 
-		// waitForStop(5_000) + @Timeout(10s) enforce the bound without a flaky comparison.
+		// waitForStop(5_000) enforces the bound without a flaky comparison.
 		runner.stop()
 		assertThat(waitForStop(5_000)).isTrue()
 	}
@@ -260,7 +254,6 @@ class SimulationSpeedIntegrationTest {
 	// ── 6. Concurrent speed changes ───────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("concurrent speed changes from 4 threads cause no data races")
 	fun concurrentSpeedChangesFromMultipleThreads() {
 		val simRunning = CountDownLatch(1)
@@ -280,7 +273,7 @@ class SimulationSpeedIntegrationTest {
 
 		runner.speedMultiplier = 100.0
 		runner.start()
-		assertThat(simRunning.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(simRunning.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 
 		val allReady = CountDownLatch(4)
 		val allDone = CountDownLatch(4)
@@ -296,7 +289,7 @@ class SimulationSpeedIntegrationTest {
 			Thread {
 				allReady.countDown()
 				// Assert the await so a slow start is caught rather than silently skipped.
-				assertThat(allReady.await(5, TimeUnit.SECONDS)).isTrue()
+				assertThat(allReady.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 				try {
 					repeat(20) { i ->
 						runner.speedMultiplier = speeds[i % speeds.size]
@@ -313,32 +306,29 @@ class SimulationSpeedIntegrationTest {
 			}
 		}
 
-		assertThat(allDone.await(10, TimeUnit.SECONDS)).isTrue()
+		assertThat(allDone.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 		assertThat(failure.get()).isNull()
 		assertThat(runner.isRunning()).isTrue()
 
 		runner.stop()
-		assertThat(waitForStop(5_000)).isTrue()
+		assertThat(waitForStop(HANG_GUARD_MILLIS)).isTrue()
 	}
 
 	// ── 7. Stop at various progress points ───────────────────────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("stop at simulated 25% completion terminates cleanly")
 	fun stopAt25PercentProgress() {
 		verifyStopAfterIterations(25)
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("stop at simulated 50% completion terminates cleanly")
 	fun stopAt50PercentProgress() {
 		verifyStopAfterIterations(50)
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("stop at simulated 75% completion terminates cleanly")
 	fun stopAt75PercentProgress() {
 		verifyStopAfterIterations(75)
@@ -347,7 +337,6 @@ class SimulationSpeedIntegrationTest {
 	// ── 8. Speed changes from EDT ─────────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("speed changes posted from EDT do not race with simulation thread")
 	fun speedChangesFromEdtNoRaceConditions() {
 		val simRunning = CountDownLatch(1)
@@ -367,7 +356,7 @@ class SimulationSpeedIntegrationTest {
 
 		runner.speedMultiplier = 100.0
 		runner.start()
-		assertThat(simRunning.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(simRunning.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 
 		// Simulate GUI speed changes arriving on the Swing Event Dispatch Thread.
 		val edtDone = CountDownLatch(1)
@@ -383,12 +372,12 @@ class SimulationSpeedIntegrationTest {
 			}
 		}
 
-		assertThat(edtDone.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(edtDone.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 		assertThat(failure.get()).isNull()
 		assertThat(runner.isRunning()).isTrue()
 
 		runner.stop()
-		assertThat(waitForStop(5_000)).isTrue()
+		assertThat(waitForStop(HANG_GUARD_MILLIS)).isTrue()
 	}
 
 	// ── helpers ───────────────────────────────────────────────────────────────
@@ -426,19 +415,19 @@ class SimulationSpeedIntegrationTest {
 
 		runner.speedMultiplier = speed
 		runner.start()
-		assertThat(simRunning.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(simRunning.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 
 		runner.isPaused = true
 		// Wait until the sim thread has actually entered the paused-wait state.
-		assertThat(enteringPauseWait.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(enteringPauseWait.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 
 		runner.isPaused = false
 		// Wait until the sim thread has actually exited awaitIfPaused() and resumed.
-		assertThat(resumedFromPause.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(resumedFromPause.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 
 		assertThat(runner.isRunning()).isTrue()
 		runner.stop()
-		assertThat(waitForStop(5_000)).isTrue()
+		assertThat(waitForStop(HANG_GUARD_MILLIS)).isTrue()
 	}
 
 	/**
@@ -464,13 +453,13 @@ class SimulationSpeedIntegrationTest {
 
 		runner.speedMultiplier = 100.0
 		runner.start()
-		assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue()
+		assertThat(latch.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS)).isTrue()
 		// The while-loop exits only on interrupt; stop() has not been called yet,
 		// so context.run() is guaranteed still executing here.
 		assertThat(runner.isRunning()).isTrue()
 
 		runner.stop()
-		assertThat(waitForStop(5_000)).isTrue()
+		assertThat(waitForStop(HANG_GUARD_MILLIS)).isTrue()
 	}
 
 	/**

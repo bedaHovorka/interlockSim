@@ -39,6 +39,7 @@ import cz.vutbr.fit.interlockSim.objects.core.ContextChangeEvent
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.objects.tracks.TrackBlock
 import cz.vutbr.fit.interlockSim.sim.collision.CollisionWarning
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.createMockTrackBlock
 import cz.vutbr.fit.interlockSim.testutil.createMockTrackBlockPart
 import cz.vutbr.fit.interlockSim.util.Point
@@ -48,12 +49,10 @@ import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.koin.test.inject
 import java.awt.BorderLayout
 import java.time.Duration
 import java.util.AbstractMap.SimpleEntry
-import java.util.concurrent.TimeUnit
 import javax.swing.JFrame
 import javax.swing.JLabel
 import javax.swing.JScrollPane
@@ -98,7 +97,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("frame has correct title")
 	fun frameHasCorrectTitle() {
 		runOnEDT {
@@ -107,7 +105,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("an advisory run-end warning is listed without the critical indicator (Issue #1331)")
 	fun advisoryWarningIsListedWithoutCriticalIndicator() {
 		runOnEDT {
@@ -120,7 +117,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("a critical warning is listed and lights the status-bar indicator")
 	fun criticalWarningLightsIndicator() {
 		runOnEDT {
@@ -200,7 +196,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("appTitle replaces the base window title")
 	fun appTitleReplacesBaseWindowTitle() {
 		// Issue #839: LLM-driven runs show a different base title.
@@ -212,7 +207,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("appTitle defaults to the plain program title")
 	fun appTitleDefaultsToPlainProgramTitle() {
 		runOnEDT {
@@ -221,7 +215,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("frame starts at the size WindowGeometry gives for this screen")
 	fun frameHasCorrectInitialSize() {
 		runOnEDT {
@@ -234,7 +227,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("frame has correct default close operation")
 	fun frameHasCorrectDefaultCloseOperation() {
 		runOnEDT {
@@ -244,7 +236,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("frame uses BorderLayout")
 	fun frameUsesBorderLayout() {
 		runOnEDT {
@@ -253,7 +244,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("frame has menu bar")
 	fun frameHasMenuBar() {
 		runOnEDT {
@@ -263,7 +253,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("frame has railway net grid canvas")
 	fun frameHasRailwayNetGridCanvas() {
 		runOnEDT {
@@ -273,7 +262,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("frame canvas is in a scroll pane above the bottom tabs in a split pane")
 	fun frameCanvasIsInScrollPane() {
 		runOnEDT {
@@ -290,7 +278,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("frame has toolbar container at north")
 	fun frameHasToolbarContainerAtNorth() {
 		runOnEDT {
@@ -312,7 +299,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("frame has the status bar alone at south")
 	fun frameHasStatusBarAtSouth() {
 		runOnEDT {
@@ -326,7 +312,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("setContext with an editing context hides the pacing indicator of the replaced run (Issue #1618)")
 	fun setContextHidesPacingIndicator() {
 		val throttle = ThrottlingSimulationController(2.0, sleeper = {})
@@ -347,7 +332,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("setContext updates canvas context")
 	fun setContextUpdatesCanvasContext() {
 		runOnEDT {
@@ -365,7 +349,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("setContext registers status bar as property change listener")
 	fun setContextRegistersStatusBarAsPropertyChangeListener() {
 		runOnEDT {
@@ -383,7 +366,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("frame has component listener for resize handling")
 	fun frameHasComponentListenerForResizeHandling() {
 		runOnEDT {
@@ -394,7 +376,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("frame layout is consistent")
 	fun frameLayoutIsConsistent() {
 		runOnEDT {
@@ -409,7 +390,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("bottom tabs hold three panels in a fixed order; editing mode enables only Path Preview")
 	fun southPanelHasPathPreviewAndStatusBarInEditingMode() {
 		runOnEDT {
@@ -427,7 +407,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("simulation mode enables Warnings and Timeline, selects Timeline and shows the timeline")
 	fun southPanelGainsTimelinePanelInSimulationMode() {
 		val context =
@@ -446,7 +425,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("switching back to editing mode keeps all tabs and enables only Path Preview")
 	fun southPanelRestoresPathPreviewAndStatusBarAfterSwitchingToEditingMode() {
 		val simContext =
@@ -470,7 +448,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("the Warnings tab title shows the number of listed warnings")
 	fun warningsTabTitleShowsCount() {
 		val context =
@@ -491,7 +468,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("a critical warning selects the Warnings tab; an advisory one does not")
 	fun criticalWarningSelectsWarningsTab() {
 		val context =
@@ -512,7 +488,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("a critical warning expands a collapsed bottom pane and selects Warnings")
 	fun criticalWarningExpandsCollapsedBottomPane() {
 		val context =
@@ -547,7 +522,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("the side dock is at EAST in both modes with the KPI dashboard; editing disables speed controls")
 	fun sideDockStaysInBothModes() {
 		val simContext =
@@ -590,7 +564,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("setContext closes previous SimulationContext when switching to a new one")
 	fun setContextClosesPreviousSimulationContext() {
 		val context1 =
@@ -629,7 +602,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("conflictResolutionPanel is in the side dock and initially hidden")
 	fun conflictResolutionPanelIsInEastSlotAndInitiallyHidden() {
 		runOnEDT {
@@ -642,7 +614,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("conflictResolutionPanel is hidden when entering simulation mode")
 	fun conflictResolutionPanelIsHiddenInSimulationMode() {
 		val context =
@@ -659,7 +630,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("conflictResolutionPanel is cleared and hidden when switching to editing mode")
 	fun conflictResolutionPanelIsClearedWhenSwitchingToEditingMode() {
 		val simContext =
@@ -679,7 +649,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("conflictResolutionPanel is cleared and hidden when stopSimulation is called")
 	fun conflictResolutionPanelIsClearedOnStopSimulation() {
 		val context =
@@ -704,7 +673,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("the control panel clock shows the simulated time from the run's events, not 0")
 	fun controlPanelClockFollowsSimulationEvents() {
 		val simContext =
@@ -737,7 +705,6 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("the canvas can take keyboard focus, so the shortcuts are not lost to the Delta field")
 	fun canvasIsFocusable() {
 		runOnEDT {
@@ -747,7 +714,7 @@ class FrameTest : AbstractFrameTestBase() {
 	}
 
 	private companion object {
-		/** The deadlock guard of one EDT step (the class's 5 s method timeout, applied to the EDT work only). */
-		val EDT_GUARD: Duration = Duration.ofSeconds(5)
+		/** The deadlock guard of one EDT step, applied to the EDT work only. */
+		val EDT_GUARD: Duration = Duration.ofSeconds(HANG_GUARD_SECONDS)
 	}
 }

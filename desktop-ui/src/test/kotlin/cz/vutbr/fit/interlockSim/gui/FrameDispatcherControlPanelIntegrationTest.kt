@@ -58,12 +58,10 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.koin.test.get
 import org.koin.test.inject
 import java.awt.image.BufferedImage
 import java.io.File
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import javax.imageio.ImageIO
 import javax.swing.JButton
@@ -127,7 +125,6 @@ class FrameDispatcherControlPanelIntegrationTest : AbstractFrameTestBase() {
 	// ── Tests ─────────────────────────────────────────────────────────────────
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("setContext(SimulationContext) shows the DispatcherControlPanel in the side dock")
 	fun setContextShowsDispatcherControlPanel() {
 		val context = buildContext()
@@ -142,7 +139,6 @@ class FrameDispatcherControlPanelIntegrationTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("startSimulation wires modeState + hub and enables the panel controls")
 	fun startSimulationWiresPanel() {
 		val context = buildContext()
@@ -163,7 +159,6 @@ class FrameDispatcherControlPanelIntegrationTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("selecting MANUAL in the combo propagates to DispatcherModeState.setOverride (Critical 2)")
 	fun comboSelectionPropagatesToModeState() {
 		val context = buildContext()
@@ -187,7 +182,6 @@ class FrameDispatcherControlPanelIntegrationTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("decision hub feeds an applied command to the panel, whose rationale is empty (Critical 1, Issue #1634)")
 	fun decisionHubFeedsRationaleToPanel() {
 		val context = buildContext()
@@ -221,7 +215,6 @@ class FrameDispatcherControlPanelIntegrationTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("stopSimulation clears the panel mode state and disables the controls")
 	fun stopSimulationClearsPanel() {
 		val context = buildContext()
@@ -248,7 +241,6 @@ class FrameDispatcherControlPanelIntegrationTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("setContext(EditingContext) keeps the panel in place, disables it and clears mode state")
 	fun setContextEditingHidesPanelAndClearsModeState() {
 		val context = buildContext()
@@ -271,7 +263,6 @@ class FrameDispatcherControlPanelIntegrationTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName(
 		"startSimulation binds the SEMI_AUTO rows of the context to the dock (Issue #1619; was the approver of #806)"
 	)
@@ -295,7 +286,6 @@ class FrameDispatcherControlPanelIntegrationTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("a waiting SEMI_AUTO row opens no dialog and blocks nothing (Issue #1619; was the modal of #806)")
 	fun semiAutoRowOpensNoDialog() {
 		val context = buildContext()
@@ -326,7 +316,6 @@ class FrameDispatcherControlPanelIntegrationTest : AbstractFrameTestBase() {
 	 * longest shipped model tag (the screenshot of the PR).
 	 */
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("a run binds the dispatcher-dock line to its published queue figures and last silent cycle (#1624)")
 	fun runBindsTheDockLine() {
 		val context = buildContext()

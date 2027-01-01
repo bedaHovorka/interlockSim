@@ -20,9 +20,7 @@ import assertk.assertions.isTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import java.io.File
-import java.util.concurrent.TimeUnit
 import javax.swing.JButton
 import javax.swing.JLabel
 import javax.swing.JTextArea
@@ -57,7 +55,6 @@ class ValidationDialogTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("dialog has correct title")
 	fun dialogHasCorrectTitle() {
 		runOnEDT {
@@ -67,7 +64,6 @@ class ValidationDialogTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("dialog is modal")
 	fun dialogIsModal() {
 		runOnEDT {
@@ -77,7 +73,6 @@ class ValidationDialogTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("dialog has correct size")
 	fun dialogHasCorrectSize() {
 		runOnEDT {
@@ -88,7 +83,6 @@ class ValidationDialogTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("dialog contains error message")
 	fun dialogContainsErrorMessage() {
 		runOnEDT {
@@ -100,7 +94,6 @@ class ValidationDialogTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("dialog contains error explanation")
 	fun dialogContainsErrorExplanation() {
 		runOnEDT {
@@ -112,7 +105,6 @@ class ValidationDialogTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("dialog contains error location")
 	fun dialogContainsErrorLocation() {
 		runOnEDT {
@@ -124,7 +116,6 @@ class ValidationDialogTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("dialog has Cancel button")
 	fun dialogHasCancelButton() {
 		runOnEDT {
@@ -135,7 +126,6 @@ class ValidationDialogTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("dialog displays file path when provided")
 	fun dialogDisplaysFilePathWhenProvided() {
 		runOnEDT {
@@ -151,7 +141,6 @@ class ValidationDialogTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("dialog handles multiple errors")
 	fun dialogHandlesMultipleErrors() {
 		runOnEDT {
@@ -180,7 +169,6 @@ class ValidationDialogTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("dialog handles warnings")
 	fun dialogHandlesWarnings() {
 		runOnEDT {
@@ -211,7 +199,6 @@ class ValidationDialogTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("text area is not editable")
 	fun textAreaIsNotEditable() {
 		runOnEDT {
@@ -223,7 +210,6 @@ class ValidationDialogTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("text area has line wrap enabled")
 	fun textAreaHasLineWrapEnabled() {
 		runOnEDT {
@@ -235,7 +221,6 @@ class ValidationDialogTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("companion show method creates dialog")
 	fun companionShowMethodCreatesDialog() {
 		runOnEDT {
@@ -247,7 +232,6 @@ class ValidationDialogTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("dialog with allowOpenAnyway has Open Anyway button")
 	fun dialogWithAllowOpenAnywayHasOpenAnywayButton() {
 		runOnEDT {
@@ -258,7 +242,6 @@ class ValidationDialogTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("dialog without allowOpenAnyway has no Open Anyway button")
 	fun dialogWithoutAllowOpenAnywayHasNoOpenAnywayButton() {
 		runOnEDT {
@@ -269,7 +252,6 @@ class ValidationDialogTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("dialog with allowOpenAnyway has Warning title")
 	fun dialogWithAllowOpenAnywayHasWarningTitle() {
 		runOnEDT {
@@ -279,7 +261,6 @@ class ValidationDialogTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("dialog without allowOpenAnyway has Error title")
 	fun dialogWithoutAllowOpenAnywayHasErrorTitle() {
 		runOnEDT {
@@ -289,7 +270,6 @@ class ValidationDialogTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 5, unit = TimeUnit.SECONDS)
 	@DisplayName("dialog has both Cancel and Open Anyway buttons when allowed")
 	fun dialogHasBothButtonsWhenAllowed() {
 		runOnEDT {

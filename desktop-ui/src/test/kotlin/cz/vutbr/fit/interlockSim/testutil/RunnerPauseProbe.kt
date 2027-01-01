@@ -24,7 +24,7 @@ fun isSuspendedInPause(thread: Thread): Boolean =
 	thread.state == Thread.State.WAITING &&
 		thread.stackTrace.any { it.className == SimulationRunner::class.java.name && it.methodName == PAUSE_WAIT }
 
-/** Polls [condition] every [POLL_MS] until it holds; the caller's test `@Timeout` is the deadlock guard. */
+/** Polls [condition] every [POLL_MS] until it holds; the default timeout of a test method is the deadlock guard. */
 fun waitUntil(condition: () -> Boolean) {
 	while (!condition()) Thread.sleep(POLL_MS)
 }

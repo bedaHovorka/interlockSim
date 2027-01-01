@@ -40,7 +40,7 @@ import javax.swing.SwingUtilities
  */
 fun <T> Frame.withStartedSimulation(
 	context: SimulationContext,
-	startTimeoutSeconds: Long = 5L,
+	startTimeoutSeconds: Long = HANG_GUARD_SECONDS,
 	body: () -> T
 ): T {
 	val started = CountDownLatch(1)

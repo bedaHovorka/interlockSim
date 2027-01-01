@@ -88,7 +88,6 @@ class ExampleRegistryDriverLoopWiringTest : KoinTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("the supervised driver loop is installed in the context scope")
 	fun driverLoopIsReachableFromTheScope() {
 		val context = createShuntingLoopAIContext()
@@ -97,7 +96,6 @@ class ExampleRegistryDriverLoopWiringTest : KoinTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("the snapshot signal is declared in scope so coalesced ticks can be reported")
 	fun snapshotSignalIsReachableFromTheScope() {
 		val context = createShuntingLoopAIContext()
@@ -106,7 +104,6 @@ class ExampleRegistryDriverLoopWiringTest : KoinTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("the per-tick control step signals the driver, and the signal counts the tick")
 	fun controlStepSignalsTheDriver() {
 		val context = createShuntingLoopAIContext()
@@ -120,7 +117,6 @@ class ExampleRegistryDriverLoopWiringTest : KoinTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("the loop's admission cap is declared in scope for the agent's prompt (#1155)")
 	fun stationCapacityIsDeclaredFromTheLoop() {
 		val context = createShuntingLoopAIContext()
@@ -139,7 +135,6 @@ class ExampleRegistryDriverLoopWiringTest : KoinTestBase() {
 	 * applier's cap check (`activeTrainCountProvider() >= maxConcurrentTrains`) consults.
 	 */
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("the wired applier's admission-gate cap is the loop's station capacity, not the default (#1155)")
 	fun applierAdmissionGateIsWiredFromTheLoopCapacity() {
 		val context = createShuntingLoopAIContext()
@@ -172,7 +167,6 @@ class ExampleRegistryDriverLoopWiringTest : KoinTestBase() {
 	 * non-null; the applier is reached the way [applierAdmissionGateIsWiredFromTheLoopCapacity] reaches it.
 	 */
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("the wired applier's apply-time refusal callback delegates to the loop (#1627)")
 	fun applierRefusalCallbackIsWiredFromTheLoop() {
 		val context = createShuntingLoopAIContext()
@@ -224,7 +218,6 @@ class ExampleRegistryDriverLoopWiringTest : KoinTestBase() {
 	 * in `ExampleRegistry` reverts to that default and flips this test red.
 	 */
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("the driver's post-plan liveness probe is the loop's own flag (#1032)")
 	fun driverLivenessProbeIsWiredToTheLoop() {
 		val context = createShuntingLoopAIContext().tracked()
@@ -245,7 +238,6 @@ class ExampleRegistryDriverLoopWiringTest : KoinTestBase() {
 	 * The LLM arm and the lock-stepped rule-based arm both run the same runtime.
 	 */
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("the wiring creates and publishes the context's dispatcher runtime, not started (#1585)")
 	fun dispatcherRuntimeIsCreatedAndPublishedByTheWiring() {
 		val contexts =

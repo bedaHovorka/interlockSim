@@ -20,14 +20,12 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.koin.core.context.GlobalContext
 import org.koin.core.context.stopKoin
 import java.awt.AWTError
 import java.awt.HeadlessException
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
-import java.util.concurrent.TimeUnit
 
 private val logger = KotlinLogging.logger {}
 
@@ -42,7 +40,7 @@ private val logger = KotlinLogging.logger {}
  * - Does NOT extend KoinTestBase to avoid double Koin initialization
  * - main() starts Koin with interlockSimModule, not testModule
  * - Tagged as @Tag("integration-test") via base class
- * - Has timeout annotations to prevent 10-minute hangs
+ * - Is guarded against hangs by the default timeout of a test method (`desktop-ui/build.gradle.kts`)
  * - Properly disposes Frame instances created by main()
  * - Runs on separate integration test task
  *
@@ -132,7 +130,6 @@ class MainEditModeTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("edit mode selected with edit argument")
 	fun editModeSelectedWithEditArgument() {
 		// Arrange
@@ -171,7 +168,6 @@ class MainEditModeTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("edit mode accepts optional XML file")
 	fun editModeAcceptsOptionalXmlFile() {
 		// Arrange
@@ -204,7 +200,6 @@ class MainEditModeTest : AbstractFrameTestBase() {
 	}
 
 	@Test
-	@Timeout(value = 10, unit = TimeUnit.SECONDS)
 	@DisplayName("edit mode attempt without X11 is handled")
 	fun editModeAttemptWithoutX11IsHandled() {
 		// Arrange

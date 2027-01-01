@@ -15,15 +15,12 @@ import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
 import cz.vutbr.fit.interlockSim.objects.cells.InOut
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import java.io.ByteArrayInputStream
-import java.util.concurrent.TimeUnit
 
 /**
  * Edge-case tests for [XMLContextFactory]: empty, minimal, oversized, and
  * boundary networks built from inline XML.
  */
-@Timeout(value = 10, unit = TimeUnit.SECONDS)
 class XMLContextFactoryEdgeCaseTest : XMLContextFactoryTestBase() {
 	@Test
 	fun parseXML_largeGridSize_succeeds() {

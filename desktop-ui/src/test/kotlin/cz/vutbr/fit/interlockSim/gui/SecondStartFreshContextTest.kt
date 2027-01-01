@@ -25,6 +25,7 @@ import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.context.SimulationPacing
 import cz.vutbr.fit.interlockSim.dispatcher.dispatcherRuntimeOrNull
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
+import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_MILLIS
 import cz.vutbr.fit.interlockSim.testutil.IntegrationKoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.TestFixtures
 import cz.vutbr.fit.interlockSim.testutil.createExampleContextFromMap
@@ -32,9 +33,7 @@ import cz.vutbr.fit.interlockSim.xml.XMLContextFactory
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.koin.test.get
-import java.util.concurrent.TimeUnit
 
 /**
  * A GUI Start after Stop builds a fresh context from the kept recipe (Issue #1585, owner ruling R43): the example
@@ -48,7 +47,6 @@ import java.util.concurrent.TimeUnit
  */
 @Tag("integration-test")
 @DisplayName("Start after Stop runs a fresh context from the kept recipe (#1585 R43)")
-@Timeout(value = 60, unit = TimeUnit.SECONDS)
 class SecondStartFreshContextTest : IntegrationKoinTestBase() {
 	@Test
 	@DisplayName("a loop example started again runs a fresh context that steps, and its old runtime refuses a start")
@@ -120,13 +118,13 @@ class SecondStartFreshContextTest : IntegrationKoinTestBase() {
 
 	private fun fastController() = SimulationController().apply { setSpeed(SimulationPacing.MAX_SPEED) }
 
-	/** Starts [context] and waits (deadlock guard: the class timeout) until its run has ended. */
+	/** Starts [context] and waits, bounded, until its run has ended. */
 	private fun runToEnd(
 		controller: SimulationController,
 		context: SimulationContext
 	) {
 		controller.start(context)
-		while (controller.runner != null) Thread.sleep(POLL_MILLIS)
+		controller.awaitStopped()
 	}
 
 	/** Starts [context], waits until the run has advanced simulated time, then stops it. */
@@ -135,11 +133,9 @@ class SecondStartFreshContextTest : IntegrationKoinTestBase() {
 		context: SimulationContext
 	) {
 		controller.start(context)
-		while (controller.runner?.pacedSimulationTime()?.let { it > 0.0 } != true) Thread.sleep(POLL_MILLIS)
+		awaitTrueWithin("the run did not advance simulated time", HANG_GUARD_MILLIS) {
+			controller.runner?.pacedSimulationTime()?.let { it > 0.0 } == true
+		}
 		controller.stopAndAwaitStopped()
-	}
-
-	private companion object {
-		const val POLL_MILLIS = 10L
 	}
 }
