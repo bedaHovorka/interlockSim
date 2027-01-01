@@ -5,16 +5,20 @@
   osm_station.py SOUTH WEST NORTH EAST --save station.json
   osm_station.py --read station.json              works offline on a saved reply
 
-The box is in decimal degrees. Take one small box per station and do not loop: the public server is
-shared, and after error 429 or 504 wait before the next call. Only the box and the tags are sent.
+The box is in decimal degrees, with sides of at most 0.2. Take one small box per station and do not
+loop: the public server is shared, and after error 429 or 504 wait before the next call. Only the box
+and the tags are sent.
 Data: (c) OpenStreetMap contributors, ODbL. It has no routes, flank protection or locking.
-Exit code 0: done. 2: no result (no full reply, or no rails in the box). 64: wrong arguments.
+Exit code 0: done. 2: no result (no full reply, no rails in the box, or the output cannot be
+written). 64: wrong arguments, also a --save path that cannot be written.
 """
 
 import argparse
 import http.client
 import itertools
 import json
+import os
+import re
 import sys
 import tempfile
 import urllib.error
@@ -28,6 +32,8 @@ ENDPOINT = "https://overpass-api.de/api/interpreter"
 NODE_KINDS = "switch|railway_crossing|signal|station|halt|stop|buffer_stop|derail"
 # Names nobody: the operator of the server needs no project or person.
 USER_AGENT = "osm-query"
+MAX_SIDE = 0.2  # degrees: more than any station needs, and the public server is shared
+NOT_JSON = "not a readable Overpass reply: it is not JSON"
 
 
 class NoResult(Exception):
@@ -50,12 +56,33 @@ class Parser(argparse.ArgumentParser):
         sys.exit(64)
 
 
+def not_empty(text):
+    # Else an empty value of a shell variable would mean the public server or the current folder.
+    if not text.strip():
+        raise argparse.ArgumentTypeError("must not be empty")
+    return text
+
+
+def file_path(text):
+    return Path(not_empty(text))
+
+
+def make_writable(path):
+    """Creates the folder and tries the write, so that no call is made for a reply that cannot be saved."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        path.open("a", encoding="utf-8").close()
+    else:
+        with tempfile.TemporaryFile(dir=path.parent):
+            pass
+
+
 def arguments():
     parser = Parser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("box", type=float, nargs="*", metavar="SOUTH WEST NORTH EAST")
-    parser.add_argument("--endpoint", help=f"Overpass interpreter (default {ENDPOINT})")
-    parser.add_argument("--save", type=Path, help="where to save the reply (default: a new temporary folder)")
-    parser.add_argument("--read", type=Path, help="a saved reply; no call is made")
+    parser.add_argument("--endpoint", type=not_empty, help=f"Overpass interpreter (default {ENDPOINT})")
+    parser.add_argument("--save", type=file_path, help="where to save the reply (default: a new temporary folder)")
+    parser.add_argument("--read", type=file_path, help="a saved reply; no call is made")
     args = parser.parse_args()
     if args.read:
         if args.box or args.endpoint or args.save:
@@ -66,6 +93,14 @@ def arguments():
     south, west, north, east = args.box
     if not (-90 <= south < north <= 90 and -180 <= west < east <= 180):
         parser.error("the box needs -90 <= SOUTH < NORTH <= 90 and -180 <= WEST < EAST <= 180")
+    # Rounded, because 49.7 - 49.5 is a little more than 0.2.
+    if round(max(north - south, east - west), 7) > MAX_SIDE:
+        parser.error(f"a side of the box is over {MAX_SIDE} degrees: take one small box per station")
+    if args.save:
+        try:
+            make_writable(args.save)
+        except OSError as error:
+            parser.error(f"--save {args.save.as_posix()}: {error.strerror}")
     return args
 
 
@@ -89,9 +124,19 @@ def fetch(endpoint, box):
                 raise NoResult(f"the server answered HTTP {response.status}")
             return response.read().decode("utf-8")
     except urllib.error.HTTPError as error:
-        raise NoResult(f"the server answered HTTP {error.code} {error.reason}") from error
+        wait = "; wait before the next call" if error.code in (429, 504) else ""
+        raise NoResult(f"the server answered HTTP {error.code} {error.reason}{wait}") from error
     except (OSError, http.client.HTTPException, ValueError) as error:
         raise NoResult(f"no reply from {endpoint}: {error}") from error
+
+
+def read(path):
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise NoResult(f"cannot read {path.as_posix()}: {error.strerror}") from error
+    except UnicodeDecodeError as error:
+        raise NoResult(NOT_JSON) from error
 
 
 def parse(text):
@@ -105,6 +150,8 @@ def parse(text):
         elements = reply["elements"]
         nodes = {e["id"]: e for e in elements if e["type"] == "node"}
         ways = [e for e in elements if e["type"] == "way" and e.get("tags", {}).get("railway") == "rail"]
+    except json.JSONDecodeError as error:
+        raise NoResult(NOT_JSON) from error
     except (ValueError, KeyError, TypeError) as error:
         raise NoResult(f"not a readable Overpass reply: {type(error).__name__}: {error}") from error
     if not ways:
@@ -134,12 +181,31 @@ def legs_of(ways):
     return legs, members
 
 
+def tagged(nodes, kind):
+    return {number for number, node in nodes.items() if node.get("tags", {}).get("railway") == kind}
+
+
+def left_out_line(nodes, legs):
+    # The query also returns the switches of trams and of closed tracks: their ways are not railway=rail.
+    switches, crossings = (len(tagged(nodes, kind) - legs.keys()) for kind in ("switch", "railway_crossing"))
+    return f"Left out, on no railway=rail way of the reply: switches: {switches}, crossing nodes: {crossings}"
+
+
+def number_order(text):
+    """A sort key that puts 2 before 10 and 10 before 101a."""
+    return [int(part) if index % 2 else part for index, part in enumerate(re.split(r"(\d+)", text))]
+
+
+def switch_order(item):
+    number, tags = item
+    return ("ref" not in tags, number_order(tags.get("ref", "")), number)
+
+
 def switch_lines(nodes, legs):
     lines = []
-    for number, node in sorted(nodes.items()):
-        tags = node.get("tags", {})
-        if tags.get("railway") != "switch":
-            continue
+    switches = [(number, nodes[number]["tags"]) for number in tagged(nodes, "switch") & legs.keys()]
+    for number, tags in sorted(switches, key=switch_order):
+        node = nodes[number]
         name = f"switch {tags['ref']}" if "ref" in tags else "switch without ref"
         kind = f", {tags['railway:switch']}" if "railway:switch" in tags else ""
         lines.append(f"  {name}, node {number}, {position(node['lon'], node['lat'])}, legs {legs[number]}{kind}")
@@ -165,7 +231,7 @@ def track_lines(ways):
         f"Tracks: {len(tracks)} distinct railway:track_ref",
         *(
             way_line(f"track {ref}: ways {', '.join(str(way['id']) for way in tracks[ref])}", tracks[ref])
-            for ref in sorted(tracks)
+            for ref in sorted(tracks, key=number_order)
         ),
         f"Unnamed ways (no railway:track_ref): {len(unnamed)}",
         *(way_line(f"way {way['id']}", [way]) for way in unnamed),
@@ -213,7 +279,7 @@ def intersections(ways):
             continue
         pair = f"ways {one.way} and {other.way}"
         if one.level == other.level:
-            flat.add(f"  {pair} intersect without a common node at {position(*point)} (check for a mapping error)")
+            flat.add(f"  {pair} at {position(*point)}")
         else:
             separated.add(f"  {pair} are on different levels (layer, bridge or tunnel) at {position(*point)}")
     return sorted(flat), sorted(separated)
@@ -241,14 +307,16 @@ def crossing_nodes(nodes, ways, legs, members):
 
 def crossing_lines(nodes, ways, legs, members):
     flat, separated = intersections(ways)
-    crossings = crossing_nodes(nodes, ways, legs, members) + flat
+    crossings = crossing_nodes(nodes, ways, legs, members)
     return [
-        f"Crossings: {len(crossings)}",
+        f"Crossing nodes: {len(crossings)}",
         *crossings,
         (
             "  Note: the rule for a true diamond is untested (a common node with 4 legs, normally"
             " railway=railway_crossing). Check with a second source."
         ),
+        f"Intersections without a common node (check for a mapping error): {len(flat)}",
+        *flat,
         f"Not crossings: {len(separated)}",
         *separated,
     ]
@@ -267,6 +335,8 @@ def report(date, nodes, ways, source):
         f"© OpenStreetMap contributors, ODbL. Data date: {date}",
         f"Saved reply: {source.as_posix()}",
         f"Station: {', '.join(names) or 'no name in the box'}",
+        "All counts are for the whole box, which can hold several stations.",
+        left_out_line(nodes, legs),
         *switch_lines(nodes, legs),
         *track_lines(ways),
         *crossing_lines(nodes, ways, legs, members),
@@ -275,8 +345,8 @@ def report(date, nodes, ways, source):
 
 def station(args):
     if args.read:
-        return report(*parse(args.read.read_text(encoding="utf-8")), args.read)
-    text = fetch(args.endpoint or ENDPOINT, args.box)
+        return report(*parse(read(args.read)), args.read)
+    text = fetch(ENDPOINT if args.endpoint is None else args.endpoint, args.box)
     data = parse(text)  # Before the save, so that a bad reply replaces no good one.
     return report(*data, save(text, args.save))
 
@@ -287,12 +357,19 @@ def main():
         stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     args = arguments()
     try:
-        print("\n".join(station(args)))
+        lines = station(args)
     except NoResult as error:
         print(f"No result: {error}", file=sys.stderr)
         return 2
     except Exception as error:  # noqa: BLE001 - a crash must not end with 1.
         print(f"No result, the script failed: {type(error).__name__}: {error}", file=sys.stderr)
+        return 2
+    try:
+        print("\n".join(lines), flush=True)
+    except OSError as error:
+        # Else the interpreter flushes again at its exit, fails again and ends with 120.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        print(f"No result: the output cannot be written: {error}", file=sys.stderr)
         return 2
     return 0
 

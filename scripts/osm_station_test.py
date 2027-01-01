@@ -87,7 +87,9 @@ class Case(unittest.TestCase):
     def run_script(self, *args, **variables):
         env = {k: v for k, v in os.environ.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8")}
         env |= {name: str(self.folder) for name in ("TMPDIR", "TEMP", "TMP")}
-        env |= {"NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"} | variables
+        env |= {"NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
+        # A proxy that refuses: a fault in the script or in a test cannot reach the public server.
+        env |= {"HTTPS_PROXY": "http://127.0.0.1:1", "https_proxy": "http://127.0.0.1:1"} | variables
         done = subprocess.run(
             [sys.executable, SCRIPT, *args], check=False, capture_output=True, encoding="utf-8", env=env, timeout=60
         )
@@ -122,6 +124,33 @@ class Listing(Case):
         self.assertIn("switch 1, node 2, 49.5500000 14.5510000, legs 3", out)
         self.assertIn("switch without ref, node 3, 49.5500000 14.5520000, legs 3", out)
 
+    def test_switches_and_crossings_off_the_rail_ways_are_left_out(self):
+        content = station()
+        content["elements"] += [node(21, railway="switch", ref="T1"), node(23, railway="railway_crossing")]
+        content["elements"].append(way(400, [21, 23]) | {"tags": {"railway": "tram"}})
+        out = self.listing(content)
+        self.assertIn("Switches: 2", out)
+        self.assertNotIn("switch T1", out)
+        self.assertNotIn("node 23", out)
+        self.assertIn("Crossing nodes: 0", out)
+        self.assertIn("Left out, on no railway=rail way of the reply: switches: 1, crossing nodes: 1", out)
+
+    def test_counts_are_for_the_whole_box(self):
+        self.assertIn("All counts are for the whole box, which can hold several stations.", self.listing(station()))
+
+    def test_track_refs_in_number_order(self):
+        refs = ("10", "2", "101a", "1a", "1", "²", "B")
+        out = self.listing(reply(*(way(n, [1, 2], railway__track_ref=ref) for n, ref in enumerate(refs))))
+        found = [line.split(":")[0].removeprefix("  track ") for line in out.splitlines() if line.startswith("  track ")]
+        self.assertEqual(found, ["1", "1a", "2", "10", "101a", "B", "²"])
+
+    def test_switches_in_ref_order(self):
+        tags = ({}, {"ref": "10"}, {"ref": "2"}, {"ref": "1"})
+        switches = [node(number, railway="switch", **more) for number, more in enumerate(tags, start=1)]
+        out = self.listing(reply(*switches, way(1, [1, 2, 3, 4])))
+        found = [line.split(",")[0].strip() for line in out.splitlines() if line.startswith("  switch")]
+        self.assertEqual(found, ["switch 1", "switch 2", "switch 10", "switch without ref"])
+
     def test_slip_switch_is_named(self):
         content = station()
         content["elements"][1]["tags"]["railway:switch"] = "double_slip"
@@ -140,32 +169,37 @@ class Listing(Case):
 class Crossings(Case):
     def test_intersection_without_a_common_node(self):
         out = self.listing(pair({}, {}))
-        self.assertIn("ways 200 and 201 intersect without a common node at 49.5505000 14.5555000", out)
-        self.assertIn("Crossings: 1", out)
+        self.assertIn("ways 200 and 201 at 49.5505000 14.5555000", out)
+        self.assertIn("Intersections without a common node (check for a mapping error): 1", out)
+        self.assertIn("Crossing nodes: 0", out)
 
     def test_another_level_is_not_a_crossing(self):
         for tags in ({"layer": "1"}, {"bridge": "yes"}, {"tunnel": "yes"}):
             with self.subTest(tags):
                 out = self.listing(pair({}, tags))
-                self.assertIn("Crossings: 0", out)
+                self.assertIn("Intersections without a common node (check for a mapping error): 0", out)
                 self.assertIn("ways 200 and 201 are on different levels (layer, bridge or tunnel)", out)
 
     def test_bridge_no_is_the_same_level(self):
-        self.assertIn("Crossings: 1", self.listing(pair({"layer": "0"}, {"bridge": "no"})))
+        out = self.listing(pair({"layer": "0"}, {"bridge": "no"}))
+        self.assertIn("Intersections without a common node (check for a mapping error): 1", out)
 
     def test_common_node_with_four_legs_and_the_untested_rule(self):
         out = self.listing(reply(way(300, [21, 22, 23]), way(301, [24, 22, 25])))
-        self.assertIn("Crossings: 1", out)
+        self.assertIn("Crossing nodes: 1", out)
+        self.assertIn("Intersections without a common node (check for a mapping error): 0", out)
         self.assertIn("node 22, 49.5505000 14.5575000, legs 4, ways 300, 301", out)
         self.assertIn("rule for a true diamond is untested", out)
 
     def test_tagged_crossing_node(self):
         out = self.listing(reply(node(22, railway="railway_crossing"), way(300, [21, 22, 23]), way(301, [24, 22, 25])))
-        self.assertIn("Crossings: 1", out)
+        self.assertIn("Crossing nodes: 1", out)
         self.assertIn("legs 4, ways 300, 301, railway=railway_crossing", out)
 
     def test_no_crossing_in_two_parallel_tracks(self):
-        self.assertIn("Crossings: 0", self.listing(reply(way(1, [1, 2]), way(2, [5, 6]))))
+        out = self.listing(reply(way(1, [1, 2]), way(2, [5, 6])))
+        self.assertIn("Crossing nodes: 0", out)
+        self.assertIn("Intersections without a common node (check for a mapping error): 0", out)
 
 
 class NoResult(Case):
@@ -181,7 +215,14 @@ class NoResult(Case):
         self.check(reply(node(2, railway="switch")), "no rails")
 
     def test_not_json(self):
-        self.check("<html>", "not a readable Overpass reply")
+        self.check("<html>", "No result: not a readable Overpass reply: it is not JSON\n")
+
+    def test_not_utf8(self):
+        path = self.folder / "reply.json"
+        path.write_bytes(b"\xff\xfe")
+        code, _, err = self.run_script("--read", str(path))
+        self.assertEqual(code, 2)
+        self.assertIn("it is not JSON", err)
 
     def test_no_data_date(self):
         self.check({"elements": station()["elements"]}, "not a readable Overpass reply")
@@ -194,7 +235,36 @@ class NoResult(Case):
     def test_missing_file_with_a_czech_name(self):
         code, _, err = self.run_script("--read", str(self.folder / "chybí-ř.json"), PYTHONIOENCODING="cp1252")
         self.assertEqual(code, 2)
+        self.assertIn("No result: cannot read", err)
         self.assertIn("chybí-ř.json", err)
+        self.assertNotIn("Error", err)
+
+
+class Output(Case):
+    def check(self, stdout):
+        done = subprocess.run(
+            [sys.executable, SCRIPT, "--read", self.saved(station())],
+            check=False,
+            stdout=stdout,
+            stderr=subprocess.PIPE,
+            encoding="utf-8",
+            timeout=60,
+        )
+        self.assertEqual(done.returncode, 2, done.stderr)
+        self.assertIn("the output cannot be written", done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
+        self.assertNotIn("Exception ignored", done.stderr)
+
+    def test_closed_pipe(self):
+        read_end, write_end = os.pipe()
+        os.close(read_end)
+        self.addCleanup(os.close, write_end)
+        self.check(write_end)
+
+    @unittest.skipUnless(os.path.exists("/dev/full"), "no /dev/full on this system")
+    def test_full_device(self):
+        with open("/dev/full", "wb") as full:
+            self.check(full)
 
 
 class Call(Case):
@@ -251,6 +321,33 @@ class Call(Case):
                 self.assertEqual(len(self.server.requests), 1)
                 self.assertFalse(path.exists())
 
+    def test_missing_folder_of_the_save_path_is_created(self):
+        path = self.folder / "a" / "b" / "reply.json"
+        code, _, err = self.call("--save", str(path))
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(path.read_bytes(), self.server.answer[1].encode("utf-8"))
+
+    def test_unusable_save_path_is_refused_before_the_call(self):
+        file = Path(self.saved("old"))
+        for path in (self.folder, file / "reply.json"):
+            with self.subTest(path):
+                code, out, err = self.call("--save", str(path))
+                self.assertEqual((code, out), (64, ""))
+                self.assertIn("--save", err)
+        self.assertEqual(self.server.requests, [])
+        self.assertEqual(file.read_text(encoding="utf-8"), "old")
+
+    def test_the_check_of_the_save_path_leaves_no_file(self):
+        self.server.answer = (500, "busy")
+        self.assertEqual(self.call("--save", str(self.folder / "new.json"))[0], 2)
+        self.assertEqual(list(self.folder.iterdir()), [])
+
+    def test_wait_before_the_next_call(self):
+        for status, wait in ((429, True), (504, True), (500, False)):
+            with self.subTest(status):
+                self.server.answer = (status, "busy")
+                self.assertEqual("wait before the next call" in self.call()[2], wait)
+
     def test_bad_reply_is_not_saved(self):
         self.server.answer = (200, json.dumps(station() | {"remark": "runtime error: out of memory"}))
         code, _, err = self.call()
@@ -265,8 +362,15 @@ class Call(Case):
 
 
 class Arguments(Case):
+    def test_box_of_the_allowed_size(self):
+        # Port 1 refuses the connection: code 2 says that the arguments were accepted.
+        for box in (("49.52", "14.56", "49.65", "14.72"), ("49.5", "14.5", "49.7", "14.7")):
+            with self.subTest(box):
+                self.assertEqual(self.run_script(*box, "--endpoint", "http://127.0.0.1:1/")[0], 2)
+
     def test_wrong_arguments(self):
         reply_file = self.saved(station())
+        dead = ("--endpoint", "http://127.0.0.1:1/")
         for args in (
             (),
             BOX[:3],
@@ -278,6 +382,11 @@ class Arguments(Case):
             (*BOX, "--read", reply_file),
             ("--read", reply_file, "--save", "x.json"),
             ("--read", reply_file, "--endpoint", "http://127.0.0.1:1/"),
+            ("49.5", "14.5", "49.71", "14.6", *dead),
+            ("49.5", "14.5", "49.6", "14.71", *dead),
+            ("--read", ""),
+            (*BOX, "--endpoint", ""),
+            (*BOX, "--save", "", *dead),
         ):
             with self.subTest(args):
                 code, out, err = self.run_script(*args)

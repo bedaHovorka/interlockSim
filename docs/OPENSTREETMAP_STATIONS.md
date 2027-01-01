@@ -28,11 +28,14 @@ people, not an input of the program.
 
 | Part | Meaning |
 |---|---|
-| `SOUTH WEST NORTH EAST` | The box in decimal degrees |
-| `--save PATH` | Where the reply goes. The folder must exist. Without it, the script makes a new temporary folder and prints the path |
+| `SOUTH WEST NORTH EAST` | The box in decimal degrees, each side at most 0.2 |
+| `--save PATH` | Where the reply goes. A missing folder is created. Without it, the script makes a new temporary folder and prints the path |
 | `--read PATH` | Work on a saved reply, without a call. Takes no box, `--save` or `--endpoint` |
 | `--endpoint URL` | Another Overpass server |
-| Exit code | 0 done, 2 no result (no full reply, or no rails in the box), 64 wrong arguments |
+| Exit code | 0 done, 2 no result (no full reply, no rails in the box, or the output cannot be written), 64 wrong arguments |
+
+An empty value of an option, a box that is too large and a `--save` path that cannot be written end with 64 before any
+call.
 
 - **Take a tight box**: from the first to the last switch of the station, with a small margin. The box of the first
   version of this recipe was about 14 km by 12 km and held several places. Find the station by its coordinates, because
@@ -55,8 +58,8 @@ people, not an input of the program.
 | End of track | Node `railway=buffer_stop` |
 | Platform | `railway=platform` or `public_transport=platform`. *Not tested*; the script does not ask for it |
 
-The script lists switches, tracks and crossings only. It also asks for signals and buffer stops: they are in the saved
-reply, but not in the list.
+The script lists the names of stations and halts, the switches, the tracks and the crossings. The query also asks for
+signals, stops, buffer stops and derailers: they are in the saved reply, but not in the list.
 
 ### 3. Topology
 
@@ -67,16 +70,17 @@ reply, but not in the list.
 - **Two crossovers** have four switches with 3 legs each, no common node and no intersection.
 - **A diamond crossing** is a common node with 4 legs, normally `railway=railway_crossing`. At Praha hl.n. all ten such
   nodes have 4 legs, but no second source confirms them.
-- **Tracks that meet without a common node**: on one level the script reports them as a crossing to check for a mapping
-  error. With a different `layer`, `bridge` or `tunnel` it lists them under "Not crossings".
+- **Tracks that meet without a common node**: on one level the script lists them in a count of their own, to check for a
+  mapping error; they are not in the count of crossing nodes. With a different `layer`, `bridge` or `tunnel` it lists them
+  under "Not crossings".
 
 ### 4. Traps
 
-- **A neighbour station in the box.** Station names, switch numbers and track numbers repeat. The script puts all ways
+- **A neighbour station in the box.** All counts are for the whole box. Station names, switch numbers and track numbers repeat. The script puts all ways
   with one `railway:track_ref` into one line, so track 1 of two stations looks like one track. If a smaller box cannot
   separate the stations, split the saved reply by connected tracks: keep the ways that hang together with one known switch.
-- **Trams.** `railway=switch` is also a tram switch. It stands in the list with `legs 0`, because its track is not
-  `railway=rail`. A switch on a closed or removed track looks the same. Do not count them.
+- **Trams.** `railway=switch` is also a tram switch. The script leaves out a switch or a diamond crossing that lies on
+  no `railway=rail` way of the reply, so also one on a closed or removed track, and prints how many.
 - **Not every `railway:track_ref` is a station track.** At Praha hl.n. the short pieces between switches have a value too,
   with a capital letter at the end, and so have the tracks of the open line.
 - **The grid is not a map.** Our layouts need simplified lengths and their own names.
@@ -102,8 +106,8 @@ Done on 2027-01-01 by the `railway-civil-engineer`. © OpenStreetMap contributor
 `prahaHlavniNadrazi` examples. It says itself that it is not the real station plan.
 
 **How the OSM numbers were made.** One call with the box 50.0780 14.4310 50.0880 14.4430. The box also holds
-Praha Masarykovo nádraží, metro stops and trams: of the 122 switches in the list, 87 belong to Praha hl.n., 10 to
-Masarykovo nádraží, and 25 lie on no `railway=rail` way of the reply. The two stations are so close that no box separates
+Praha Masarykovo nádraží, metro stops and trams: of the 122 `railway=switch` nodes in the reply, 87 belong to
+Praha hl.n., 10 to Masarykovo nádraží, and 25 lie on no `railway=rail` way of the reply (the script leaves them out). The two stations are so close that no box separates
 them, so the numbers below count only the tracks that hang together with the switches of Praha hl.n.
 
 **Second sources**
