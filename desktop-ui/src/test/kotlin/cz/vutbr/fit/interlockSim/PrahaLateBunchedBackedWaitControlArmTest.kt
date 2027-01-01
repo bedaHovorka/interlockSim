@@ -27,8 +27,8 @@ import java.util.concurrent.TimeUnit
  * its 600 s planned dwell was stopped at 180 s on #1642 (`TERMINATED_EARLY` at 1324 s, 2 of 16 exited). With the stall
  * deferral that wait is backed and the run passes its old stop. Measured on this leaf: a later wait of train #13 at
  * `S_4_12` behind train #11, which then needs `N-Vys-1` that #13 holds (the head-on of seed 13, class b), loses its
- * backing when #11's dwell ends and ends the run at a re-check, naming the cycle; that later stop is reported on
- * #1447, not fixed here (Issue #1675, "a later wait that stops is reported with its class").
+ * backing when #11's dwell ends, and the run ends 60 s later (Issue #1976); that later stop is reported on #1447, not
+ * fixed here (Issue #1675, "a later wait that stops is reported with its class").
  */
 @Tag("integration-test")
 @DisplayName("Late-and-bunched seed 20 (#1675): a wait backed by a planned dwell passes the old 180 s stop")

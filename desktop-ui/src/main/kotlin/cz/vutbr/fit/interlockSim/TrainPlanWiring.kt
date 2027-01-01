@@ -28,9 +28,7 @@ import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
  *
  * It builds, publishes and records the capacity per through route of Issue #1640 for every arm.
  *
- * It also arms the stall deferral of Issue #1675 with the traffic's longest planned dwell
- * ([ShuntingLoop.installStallDeferral]): the same term the idle bound takes, over the train list the run runs. A
- * traffic without planned entries or with no planned dwell arms nothing.
+ * It also arms the stall deferral of Issues #1675 and #1976 ([ShuntingLoop.installStallDeferral]), for every traffic.
  */
 internal fun DefaultSimulationContext.installTrainPlan(
 	traffic: ExampleRegistry.LoopTraffic,
@@ -39,7 +37,7 @@ internal fun DefaultSimulationContext.installTrainPlan(
 	scope.get<TrainPlanHolder>().install(traffic.trainPlan, loop::plannedTrainNumberOf)
 	// Issue #1641: the run end copies the traffic identity into the run JSON (DispatcherRunSummaries).
 	scope.publish(traffic.identity)
-	loop.installStallDeferral(traffic.longestPlannedDwellSeconds)
+	loop.installStallDeferral()
 	installThroughRouteCapacity(traffic)
 }
 

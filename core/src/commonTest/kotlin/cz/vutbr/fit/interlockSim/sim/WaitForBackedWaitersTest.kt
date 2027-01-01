@@ -19,7 +19,7 @@ import kotlin.test.Test
  * Pins [WaitForGraph.backedWaiters] (Issue #1675): the least fixed point over the waiters, OR over a waiter's
  * candidate routes and AND over the blockers of one route. A route is a backing route when it has a blocker and every
  * blocker progresses on its own or is backed itself. A route with no blocker backs nothing, a standing train that is
- * neither progressing nor a recorded waiter backs nothing, and a held waiter is never backed.
+ * neither progressing nor a recorded waiter backs nothing.
  *
  * `p` and `q` progress on their own; `s` stands and is no recorded waiter.
  */
@@ -97,18 +97,37 @@ class WaitForBackedWaitersTest {
 	}
 
 	@Test
-	fun heldWaiterIsNeverBackedAndBacksNothing() {
-		val backed =
-			graph("h" to listOf(setOf("p")), "a" to listOf(setOf("h")))
-				.backedWaiters(progressing = setOf("p"), held = setOf("h"))
+	fun cycleOfThreeIsNotBackedWhileAnotherTrainProgresses() {
+		val graph =
+			graph(
+				"a" to listOf(setOf("b")),
+				"b" to listOf(setOf("c")),
+				"c" to listOf(setOf("a")),
+				"d" to listOf(setOf("p"))
+			)
 
-		assertThat(backed, name = "backed waiters").isEmpty()
+		assertThat(graph.backedWaiters(progressing = setOf("p")), name = "backed waiters").isEqualTo(mapOf("d" to "p"))
+		assertThat(graph.findCycle(), name = "cycle").isEqualTo(listOf("a", "b", "c"))
 	}
 
 	@Test
-	fun heldTrainNamedAsProgressingStillBacksNothing() {
-		val backed = graph("a" to listOf(setOf("h"))).backedWaiters(progressing = setOf("h"), held = setOf("h"))
+	fun secondRouteOfOneMemberResolvesACycle() {
+		val backed =
+			graph("a" to listOf(setOf("b")), "b" to listOf(setOf("a"), setOf("p"))).backedWaiters(progressing = setOf("p"))
 
-		assertThat(backed, name = "backed waiters").isEmpty()
+		assertThat(backed, name = "backed waiters").isEqualTo(mapOf("b" to "p", "a" to "p"))
+	}
+
+	@Test
+	fun trainLeftOutOfBothSetsBacksNothing() {
+		// How the caller names a train held with no known end: it is no recorded waiter and does not progress.
+		assertThat(graph("a" to listOf(setOf("h"))).backedWaiters(progressing = setOf("p")), name = "backed").isEmpty()
+	}
+
+	@Test
+	fun reachableTrainsAreNearestFirstAndWithoutTheWaiter() {
+		val graph = graph("a" to listOf(setOf("b"), setOf("c")), "b" to listOf(setOf("d")), "d" to listOf(setOf("a")))
+
+		assertThat(graph.reachableFrom("a").toList(), name = "reachable").isEqualTo(listOf("b", "c", "d"))
 	}
 }

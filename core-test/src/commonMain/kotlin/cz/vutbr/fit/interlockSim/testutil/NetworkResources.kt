@@ -27,6 +27,16 @@ object NetworkResources {
 	/** Shunting loop — delegates to [BuiltinNetworks.VYHYBNA_XML] (production asset). */
 	val VYHYBNA_XML: String get() = BuiltinNetworks.VYHYBNA_XML
 
+	/**
+	 * [VYHYBNA_XML] with an entry block at InOut A of [lengthMetres] instead of 100 m (Issue #1976): a train on it
+	 * moves for a long time, and a train bound for A waits behind it as long.
+	 */
+	fun vyhybnaWithEntryBlockA(lengthMetres: Double): String {
+		val block = Regex("""(<SimpleTrackBlock fromX="11" fromY="8"[^>]*length=")[0-9.]+""")
+		check(block.containsMatchIn(VYHYBNA_XML)) { "vyhybna.xml has no entry block at A any more" }
+		return block.replace(VYHYBNA_XML) { "${it.groupValues[1]}$lengthMetres" }
+	}
+
 	/** Two-node linear track connecting InOut A and InOut B. */
 	val LINEAR_TRACK_XML: String by lazy { fixture("linear-track.xml") }
 

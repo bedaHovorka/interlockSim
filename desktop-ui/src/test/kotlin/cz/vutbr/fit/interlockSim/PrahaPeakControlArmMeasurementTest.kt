@@ -54,7 +54,7 @@ import kotlin.math.ceil
  *
  * - the seed rule (natural completion of the seed's traffic, class A blind 0);
  * - every wait of 60 s or more (train, place, start, length, held / dwelling / neither), the longest wait of a ready
- *   train at a home signal and at a departure signal, the 60 s stall WARNs and the 180 s error stops of
+ *   train at a home signal and at a departure signal, the 60 s stall WARNs and the error stops of
  *   `Train.waitForPathOrReportStall`;
  * - the decisions per control tick and per simulated minute (p50, p95);
  * - the idle clock of the idle-work trigger replayed over the run (its known limit: a correct long wait at a signal
@@ -117,7 +117,8 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 		val probe: PrahaPeakControlRunProbe,
 		val wallSeconds: Double,
 		val journeys: List<TrainJourneyEvent>,
-		val entryNumbers: Map<String, Int>
+		val entryNumbers: Map<String, Int>,
+		val stallStop: String?
 	)
 
 	private fun measure(
@@ -139,6 +140,7 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 		val started = System.nanoTime()
 		val journeys = java.util.concurrent.CopyOnWriteArrayList<TrainJourneyEvent>()
 		val loop: ShuntingLoop
+		val stallStop: String?
 		try {
 			capture.install()
 			val context =
@@ -152,6 +154,7 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 			probe.attach(loop)
 			context.onTrainJourneyEvent { journeys += it }
 			get<Main>().runExampleContext(context, horizon.toDouble(), example)
+			stallStop = stallStopOf(context)
 		} finally {
 			capture.uninstall()
 			currentProbe = null
@@ -172,7 +175,8 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 			probe,
 			wall,
 			journeys.toList(),
-			loop.getPlannedEntryLog().associate { it.trainName to it.number }
+			loop.getPlannedEntryLog().associate { it.trainName to it.number },
+			stallStop
 		)
 	}
 
@@ -431,7 +435,7 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 				}
 			}
 			appendLine()
-			appendLine("## 60 s stall WARNs and 180 s error stops (`Train.waitForPathOrReportStall`)")
+			appendLine("## 60 s stall WARNs and error stops (`Train.waitForPathOrReportStall`)")
 			appendLine()
 			for (run in runs) {
 				(run.probe.stallWarns() + run.probe.stallErrorStops()).forEach {
@@ -439,10 +443,10 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 				}
 			}
 			appendLine()
-			appendLine("## Deferred 180 s stops and stops at the hard bound (Issue #1675)")
+			appendLine("## Normal waits over 600 s (Issue #1976)")
 			appendLine()
 			for (run in runs) {
-				(run.probe.stallDeferrals() + run.probe.boundStops()).forEach {
+				run.probe.longWaitWarns().forEach {
 					appendLine("- ${run.label} at ${it.simTime?.let { t -> "%.0f".format(t) } ?: "?"} s [${it.level}]: ${it.message}")
 				}
 			}
@@ -537,22 +541,14 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 			appendLine("Bar = ceil(${fewest ?: "-"} / 2) = $bar; horizon ${level.horizon} s")
 		}
 
-	/**
-	 * The 180 s error stop of `Train.waitForPathOrReportStall` that ended [run], if one did: the error stop is not
-	 * logged by the simulation package (the run ends with the event queue drained), so it is read from the run's
-	 * end second, which lies 120 s after the train's 60 s WARN.
-	 */
-	private fun stoppingWarn(run: Measured): PrahaPeakControlRunProbe.LoggedLine? {
-		if (run.snapshot.endCause == RunEndCause.NATURAL_COMPLETION) return null
-		val end = run.snapshot.railwayOutcome.simulationSeconds ?: return null
-		val horizonGap = OWNERSHIP_ERROR_HORIZON - OWNERSHIP_WARN_HORIZON
-		return run.probe.stallWarns().lastOrNull { warn ->
-			warn.simTime?.let { kotlin.math.abs(it + horizonGap - end) <= STOP_MATCH_TOLERANCE } == true
-		}
-	}
+	/** The standstill stop of `Train.waitForPathOrReportStall` that ended the run of [context], if one did. */
+	private fun stallStopOf(context: DefaultSimulationContext): String? =
+		generateSequence<Throwable>(context.runEnd.value?.failure) { it.cause }
+			.mapNotNull { it.message }
+			.firstOrNull { message -> PrahaPeakControlRunProbe.STALL_STOPS.any { it in message } }
 
 	private fun stopCause(run: Measured): String =
-		stoppingWarn(run)?.let { "yes, at ${"%.0f".format(run.snapshot.railwayOutcome.simulationSeconds)} s" }
+		run.stallStop?.let { "yes, at ${"%.0f".format(run.snapshot.railwayOutcome.simulationSeconds)} s" }
 			?: run.probe
 				.stallErrorStops()
 				.size
@@ -627,9 +623,6 @@ class PrahaPeakControlArmMeasurementTest : KoinTestBase() {
 		const val P95 = 95.0
 		const val MAX_ACTIONS_PER_TICK = 3
 		const val DEFAULT_IDLE_BOUND = 300.0
-		const val OWNERSHIP_WARN_HORIZON = 60.0
-		const val OWNERSHIP_ERROR_HORIZON = 180.0
-		const val STOP_MATCH_TOLERANCE = 2.5
 
 		/** The named platform signals of the Station variant (`S2` to `S20`): the station-track signals. */
 		val STATION_TRACK_SIGNAL = Regex("S\\d+")

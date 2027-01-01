@@ -5,49 +5,41 @@
  *
  * Railway Interlocking Simulator
  *
- * Goal 9B SP13.11 (Issue #1675): the backed-wait deferral of the 180 s stall stop.
+ * Issues #1675 and #1976: a normal wait is not a stall.
  */
 package cz.vutbr.fit.interlockSim.sim
 
 import cz.vutbr.fit.interlockSim.sim.Train.Companion.OWNERSHIP_CONFLICT_ERROR_HORIZON_SECONDS
-import cz.vutbr.fit.interlockSim.sim.Train.Companion.OWNERSHIP_CONFLICT_WARN_HORIZON_SECONDS
 
 /**
- * The read-only port that `Train.waitForPathOrReportStall` asks at the 180 s stall horizon and at each 60 s re-check
- * (Issue #1675, owner decision O4): whether the train's wait is backed now, and the hard bound of the run.
+ * The read-only port that `Train.waitForPathOrReportStall` asks whether its wait is normal (Issues #1675, #1976).
  *
- * A wait is backed when some chain of trains ahead leads to a train that progresses on its own
- * ([WaitForGraph.backedWaiters]); a backed wait is not stopped at 180 s but re-checked every
- * [OWNERSHIP_CONFLICT_WARN_HORIZON_SECONDS], up to [hardBoundSeconds] from the start of the wait. A train with no
- * provider (every run without a planned dwell) keeps the 180 s stop of Issue #943 byte for byte.
+ * A wait is **normal** while some chain of trains ahead leads to a train that moves on without help
+ * ([WaitForGraph.backedWaiters]): such a wait has no upper limit. The run stops at a **standstill**: no such chain for
+ * [StandstillClock.STANDSTILL_SECONDS] without a break, and never before
+ * [OWNERSHIP_CONFLICT_ERROR_HORIZON_SECONDS] of waiting. A free route that nobody sets is no support. A train with no
+ * port (a run without a dispatcher, [MultiTrainLoop]) keeps the 180 s stop of Issue #943.
  *
- * Read only, simulation thread only, and asked only at the horizon instants, never in a wait condition.
+ * Simulation thread only. It is asked inside a wait condition, so it must schedule, activate and terminate nothing.
  */
 internal interface StallDeferral {
-	/** The hard bound of a deferred wait, in seconds from the start of the wait ([hardBoundFor]). */
-	val hardBoundSeconds: Double
+	/** Who waits for whom now, built from the live state. */
+	fun picture(): WaitPicture
 
-	/** Whether the wait of [trainName] is backed now, and by which progressing train. */
-	fun verdict(trainName: String): StallVerdict
+	/** `true` for the first caller of the run: the one WARN about a long normal wait is written once per run. */
+	fun claimLongWaitWarning(): Boolean
 
 	companion object {
-		/**
-		 * The hard bound of a deferred wait (Issue #1675): [OWNERSHIP_CONFLICT_ERROR_HORIZON_SECONDS] plus the longest
-		 * planned dwell of the run's train list. A blocker that has just started the longest dwell is ready at most
-		 * one longest dwell later, and the 180 s cover its run-out and release. Strictly below
-		 * [IdleWorkWatchdog.boundFor] whenever the dwell term is positive (180 s <
-		 * [IdleWorkWatchdog.RUNNING_TIME_ALLOWANCE_SECONDS]), so a stuck wait still ends by its own error stop first.
-		 */
-		fun hardBoundFor(longestPlannedDwellSeconds: Double): Double =
-			OWNERSHIP_CONFLICT_ERROR_HORIZON_SECONDS + longestPlannedDwellSeconds
+		/** Below this speed (m/s) a train does not count as moving, so a creeping train cannot back a wait for ever. */
+		const val MOVING_ABOVE_MPS: Double = 0.01
 
 		/**
 		 * Whether a train progresses on its own (Issue #1675, traffic-simulation-expert ruling): it needs nothing
 		 * from another train or from the dispatcher to move on. That is a train in its planned or commanded dwell
-		 * ([dwelling]) or a running train: no [stand] mark and [moving] (a positive velocity). A train that stands
+		 * ([dwelling]) or a running train: no [stand] mark and [moving]. A train that stands
 		 * without a mark (a stop no [FrontStand] names, such as a mid-block standstill, or an approved train still
-		 * waiting for its entry) does not progress (kotlin-tech-lead review of #1680). Never a [held] train (a hold
-		 * ends only by a dispatcher command, ADR part 2 §2.5) and never a [terminated] one.
+		 * waiting for its entry) does not progress (kotlin-tech-lead review of #1680). Never a [held] train, whose
+		 * hold decides instead ([LoopStallDeferral]), and never a [terminated] one.
 		 */
 		fun progresses(
 			stand: FrontStand?,
@@ -75,50 +67,130 @@ internal enum class FrontStand {
 }
 
 /**
- * The answer of [StallDeferral.verdict] (Issue #1675).
+ * Who waits for whom at one instant (Issue #1976).
  *
- * @property backedBy a progressing train at the end of the wait's backing chain; `null` when the wait is not backed
- * @property cycle a wait-for cycle among the unbacked waiters, in wait order; `null` when none is known
+ * @property progressing the trains that move on without help: running, in a station stop, held until a known time
+ * @property backed each waiter in a normal wait, with one progressing train at the end of its chain
+ * @property freeRoute the waiters with a route that could be set now, so that only a command is missing
+ * @property atStop the trains with a route set that stand at a signal at STOP: only the dispatcher clears it
+ * @property waiters every train that waits for another train, in train order
  */
-internal data class StallVerdict(
-	val backedBy: String?,
-	val cycle: List<String>?
-)
+internal class WaitPicture(
+	val progressing: Set<String>,
+	val backed: Map<String, String>,
+	private val freeRoute: Set<String>,
+	private val atStop: Set<String>,
+	private val waiters: Set<String>,
+	private val graph: WaitForGraph
+) {
+	/** Whether [train] stands for a good reason and no command could move it on now. */
+	fun waitsNormally(train: String): Boolean = train in progressing || (train in backed && train !in freeRoute)
 
-/** What a train does at the stall horizon or at a re-check (Issue #1675). */
-internal sealed interface StallDecision {
-	/** The wait is backed by [backedBy] and shorter than the hard bound: wait on, re-check at [recheckAt]. */
-	data class Defer(
-		val backedBy: String,
-		val recheckAt: Double
-	) : StallDecision
-
-	/** Stop the run; [reason] is appended to today's message, `null` adds nothing. */
-	data class Stop(
-		val reason: String?
-	) : StallDecision
+	/** What is known about the wait of [train]. */
+	fun verdictOf(train: String): StallVerdict {
+		val backer = backed[train]
+		if (backer != null) return StallVerdict(backer, cycle = null)
+		return StallVerdict(
+			backedBy = null,
+			cycle = graph.findCycle(within = waiters.filterTo(linkedSetOf()) { it !in backed }),
+			routeFree = train in freeRoute,
+			signalTrain = graph.reachableFrom(train).firstOrNull { it in atStop }
+		)
+	}
 }
 
 /**
- * The decision for a wait that started at [waitSince], asked at [now] under the hard bound [hardBoundSeconds]
- * (Issue #1675): not backed, stop now (naming a wait-for cycle when one is known); backed but at the bound, stop and
- * name the bound; else defer to the next re-check, [OWNERSHIP_CONFLICT_WARN_HORIZON_SECONDS] later and never past
- * the bound.
+ * The answer about one wait (Issues #1675, #1976).
+ *
+ * @property backedBy a progressing train at the end of the wait's backing chain; `null` when the wait is not backed
+ * @property cycle a wait-for cycle among the unbacked waiters, in wait order; `null` when none is known
+ * @property routeFree whether a route of the train is free and only nobody sets it
+ * @property signalTrain a train ahead that stands at a signal at STOP with its route set; `null` when there is none
  */
-internal fun StallVerdict.decideAtHorizon(
-	waitSince: Double,
-	now: Double,
-	hardBoundSeconds: Double
-): StallDecision {
-	val backer = backedBy ?: return StallDecision.Stop(cycle?.let(::cycleReason))
-	val bound = waitSince + hardBoundSeconds
-	if (now >= bound) {
-		return StallDecision.Stop(
-			"The trains ahead still progressed, but the wait passed the bound of ${hardBoundSeconds.toInt()} s."
-		)
+internal data class StallVerdict(
+	val backedBy: String?,
+	val cycle: List<String>?,
+	val routeFree: Boolean = false,
+	val signalTrain: String? = null
+)
+
+/**
+ * When an unbroken wait becomes a standstill (Issue #1976). It holds the one fact the rule needs beside the clock: the
+ * last time the wait was backed. One per train front; [reset] with the rest of the wait bookkeeping.
+ */
+internal class StandstillClock {
+	private var lastBackedAt: Double? = null
+	private var lastAskedAt: Double? = null
+
+	/** Starts over for a new wait. */
+	fun reset() {
+		lastBackedAt = null
+		lastAskedAt = null
 	}
-	return StallDecision.Defer(backer, minOf(now + OWNERSHIP_CONFLICT_WARN_HORIZON_SECONDS, bound))
+
+	/** Notes that the wait is backed at [now]. */
+	fun noteBacked(now: Double) {
+		lastBackedAt = now
+	}
+
+	/**
+	 * Whether the wait that began at [start] is a standstill at [now]. [isBacked] is asked only from
+	 * [ASK_FROM_SECONDS] on: an earlier support cannot change the answer, so a shorter wait costs nothing.
+	 *
+	 * The condition of a wait is tested after every event and integration step, and one answer reads every train of the
+	 * loop. So [isBacked] is asked once in [ASK_EVERY_SECONDS], and always before the answer becomes `true`. A support
+	 * shorter than that can be missed; a run never stops while the wait is backed.
+	 */
+	fun isStandstill(
+		start: Double,
+		now: Double,
+		isBacked: () -> Boolean
+	): Boolean {
+		val waited = now - start
+		if (waited < ASK_FROM_SECONDS) return false
+		val due =
+			waited >= OWNERSHIP_CONFLICT_ERROR_HORIZON_SECONDS &&
+				(lastBackedAt?.let { now - it >= STANDSTILL_SECONDS } ?: true)
+		if (!due && lastAskedAt?.let { now - it < ASK_EVERY_SECONDS } == true) return false
+		lastAskedAt = now
+		if (!isBacked()) return due
+		noteBacked(now)
+		return false
+	}
+
+	companion object {
+		/** How long no train ahead may be able to clear a route before the run stops. */
+		const val STANDSTILL_SECONDS: Double = 60.0
+
+		/** The wait length from which support is observed. */
+		const val ASK_FROM_SECONDS: Double = OWNERSHIP_CONFLICT_ERROR_HORIZON_SECONDS - STANDSTILL_SECONDS
+
+		/** How often support is observed: the length of one control step. */
+		const val ASK_EVERY_SECONDS: Double = 2.0
+
+		/** A normal wait of this length gets one WARN per run; the run goes on. */
+		const val LONG_WAIT_SECONDS: Double = 600.0
+	}
 }
 
-private fun cycleReason(cycle: List<String>): String =
-	"No train ahead can progress: wait-for cycle ${(cycle + cycle.first()).joinToString(" -> ")}."
+/**
+ * Why a wait ended the run (Issue #1976): the `getObject()` of the [cz.vutbr.fit.interlockSim.exceptions.SimulationException]
+ * that stops it. The exception message stays short; a window can say more from here.
+ *
+ * @property train the train that waited
+ * @property place the name of the signal or entry it waited at
+ * @property waitedSeconds how long it waited, in whole simulated seconds
+ * @property atEntry whether it still stood outside, at its entry
+ * @property cycle trains that wait for each other, in wait order; `null` when none is known
+ * @property routeFree whether a route was free and only nobody set it
+ * @property signalTrain a train ahead that stood at a signal at STOP with its route set; `null` when none is known
+ */
+data class StandstillDetails(
+	val train: String,
+	val place: String,
+	val waitedSeconds: Int,
+	val atEntry: Boolean,
+	val cycle: List<String>? = null,
+	val routeFree: Boolean = false,
+	val signalTrain: String? = null
+)

@@ -411,6 +411,7 @@ class ExampleRegistry {
 			val loop = ShuntingLoop(this, endTime)
 			// Issue #1641: the loop runs with ShuntingLoop's default seed, the seed of LoopTraffic.DEFAULT.
 			scope.publish(LoopTraffic.DEFAULT.identity)
+			loop.installStallDeferral()
 			wireSynchronousDispatcher(this, loop)
 			setMainProcess(loop)
 		}
