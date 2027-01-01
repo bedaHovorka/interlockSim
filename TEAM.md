@@ -48,11 +48,14 @@ block reservation, dispatchers, loop scenarios. `core/CLAUDE.md` has its stricte
   (`ListAgents`), the owner's words, the open requests and the queues, passes each reply unchanged to the same
   helper, runs the timers, asks the owner and writes the ledger. Quiet work (live runs, long experiments) needs a
   separate session, and so do standups, unless the owner orders them from the helper. The leader asks the owner to
-  start it: `claude --agent inter-os-session-broker --name inter-os-session-broker --remote-control`. Once it runs,
-  the leader sends it the topic, the open requests with the last ID, the queues and the rulings. After its ACK it has
-  the timers, the helper gets no more calls, and the leader passes late replies on to it unchanged; new requests go
-  to the separate session from its start message on, and the helper forwards what arrived meanwhile. Only in that form
-  can the broker ask the owner itself. The leader is the session that the owner names; with no other session it is yours.
+  start it: `claude --agent inter-os-session-broker --name inter-os-session-broker --remote-control`. It writes
+  first. A session that has or had the helper always answers to the `from` address of the broker's newest message, also
+  when it no longer leads, because by name `SendMessage` finds only the helper. The first answer holds the topic, the
+  open requests with the last IDs, the queues and the rulings. From that answer on, the helper gets no more calls, and
+  the leader passes on unchanged what still arrives. After its STATUS the separate session has the timers. In both
+  forms only the broker gives IDs: every other session, the leader too, uses the ID of the broker's request or writes
+  without one. Only in the separate form can the broker ask the owner itself. The leader is the session that the owner
+  names; with no other session it is yours.
 - **The agent-architect stays on opus.** Do not pass another model when you call it; a hook blocks that.
   The owner wants its designs to come from deep reasoning on a model that is strong at it.
 - **Scripts.** The python-developer writes the Python and Bash scripts and their tests; its file holds the rules for

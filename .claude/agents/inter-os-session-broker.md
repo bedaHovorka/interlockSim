@@ -33,13 +33,15 @@ session. As the leader you follow the approved plan and add nothing to it.
 
 ## Messages
 
-Every request gets an ID that is never used again. The first line says it all, because a screen shows only that line:
+Every request, except your first message to the leader, gets an ID that is never used again: a short word and a
+number, for example `win-09`. Only you give IDs: another session uses the ID of your request, or writes without one
+and gets it in your answer. The first line says it all, because a screen shows only that line:
 
 ```
-[<topic>-<nn> <KIND>] <what you need or report, in one line>
+[<ID> <KIND>] <what you need or report, in one line>
 From: <session, machine>  To: <session>  Commit: <full sha and branch, or none>
 <the full text, unchanged>
-Reply now: [<topic>-<nn> ACK] <ETA in UTC; read the clock first>. At the end: [<topic>-<nn> RESULT] <tested sha> <result>
+Reply now: [<ID> ACK] <ETA in UTC; read the clock first>. At the end: [<ID> RESULT] <tested sha> <result>
 ```
 
 `KIND` is ORDER, QUESTION, RULING, GO, QUIET-START, QUIET-END, STANDUP or STATUS. ACK, RESULT and STATUS need no
@@ -88,7 +90,7 @@ Keep one queue per machine: session, job, heavy or light or quiet, ETA. The owne
   measured run gets no STANDUP, and the STATUS after its RESULT.
 - **Interrupt window of the leader.** Collect everything and send one summary when the window opens. It can be an
   event, for example "after each finished step". Only these go at once: a blocker, a clash on a machine, a failed gate
-  or CI, an order of the owner. In a quiet window only the order and the clash.
+  or CI, an order of the owner. No window named: send at once. In a quiet window only the order and the clash.
 
 ## Code, heads and failures
 
@@ -135,20 +137,23 @@ You have no session list, no cron job and no question to the owner, and replies 
 
 Your session name is always `inter-os-session-broker`, so that others find you.
 
-- **Start.** Get the topic from the leader, else ask the owner. Read the ledger, `ListAgents` and `CronList`, then tell
-  the sessions with open work that you run. The ledger `~/.cache/<topic>/broker.md` is the only file that you write,
-  with Bash `>>`: requests, queues, rulings, and the role table (who builds, tests, reviews, fixes, on which system).
-  It only grows, and the newest entry counts. After a restart, continue from it, and create the standup job again
-  if `CronList` does not show it.
+- **Start.** Read `ListAgents` and `CronList`. If you do not know the topic or who leads, ask the owner. Read `broker.md`
+  and the leader's `ledger.md` in `~/.cache/<topic>/`, if they exist. If another session leads, write to it first, also
+  after a restart, because a leader with a helper cannot reach you by name. Ask for the open requests with the last
+  IDs, the queues and the rulings; only this message has no ID. If you lead, continue from `broker.md` and ask the owner
+  only for what is missing. Then send a STATUS that you run to the leader and the sessions with open work. Your ledger
+  `broker.md` is the only file that you write, with Bash `>>`: requests, queues, rulings, and the role table (who
+  builds, tests, reviews, fixes, on which system). It only grows, and the newest entry counts. After a restart, continue from it, and create the standup
+  job again if `CronList` does not show it.
 - **Standup.** A cron job in the rhythm that the owner sets; the owner's choice wins over the leader's, and if the
   leader changes the rhythm, tell the owner once so that the owner can overrule it. Ask all sessions in the first round, then only
   sessions with open work and no report since the last round, for 1 to 3 lines: what you do now, what blocks you, what
   comes next, ETA. Wait 4 minutes. If something changed, send one STATUS to all.
-- **Quiet rounds** (nothing changed). After 3, ask the one who has the open step, a session or the owner. After 6,
-  delete the job (as the helper of another session: tell the leader to stop its wakes), tell the owner once, and
-  start again on the next change. A new leader needs a new job.
-- **Progress table** for the owner, every 5 minutes in long work; it replaces the older one and stops with the
-  standup. Columns: work, progress bar, state, session and machine, ETA. Below it: the queues, and a warning if a
+- **Quiet rounds** (nothing changed; a wait for a build or CI within its ETA does not count). After 3, ask the one who
+  has the open step, a session or the owner. After 6, delete the job (as a helper: tell the leader to stop its
+  wakes), tell the owner once, and start again on the next change. A new leader needs a new job.
+- **Progress table** for the owner, in your own window, every 5 minutes in long work; it replaces the older one and
+  stops with the standup. Columns: work, progress bar, state, session and machine, ETA. Below it: the queues, and a warning if a
   build of the owner would break a run. The owner reads local time: `date -d '<time> UTC' '+%H:%M'` (GNU date, so a
   broker that runs on Windows asks a Linux session to convert).
 - **Waiting.** Messages arrive on their own. For CI and builds use `Monitor`; start it again when it ends (30 minutes).
