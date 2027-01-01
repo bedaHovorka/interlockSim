@@ -17,7 +17,6 @@ import java.util.Locale
 import javax.swing.BorderFactory
 import javax.swing.BoxLayout
 import javax.swing.JButton
-import javax.swing.JFormattedTextField
 import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.JSlider
@@ -252,16 +251,20 @@ class SimulationControlPanel : JPanel() {
 			)
 		stepTimeDeltaSpinner.toolTipText = "Simulation time delta for Step Time (seconds)"
 		stepTimeDeltaSpinner.isEnabled = false
-		// Commit the value immediately when focus is lost so action listeners always see
-		// the latest delta, even if the user typed a value but did not press Enter.
-		(stepTimeDeltaSpinner.editor as? JSpinner.DefaultEditor)?.textField?.focusLostBehavior =
-			JFormattedTextField.COMMIT
+		// Typed input is committed on Enter and when focus is lost, and refused unless all of it is in range.
+		val deltaRange =
+			refuseUnreadableInput(
+				stepTimeDeltaSpinner,
+				SimulationRunner.MIN_STEP_TIME_DELTA,
+				SimulationRunner.MAX_STEP_TIME_DELTA
+			).apply { name = DELTA_RANGE_NAME }
 		stepTimeDeltaSpinner.addChangeListener {
 			val value = (stepTimeDeltaSpinner.value as? Number)?.toDouble() ?: return@addChangeListener
 			runner?.stepTimeDelta = value
 		}
 		pauseRow.add(JLabel("Delta:"))
 		pauseRow.add(stepTimeDeltaSpinner)
+		pauseRow.add(deltaRange)
 
 		// The run buttons never take keyboard focus (Issue #1421): a focused button turns Space into
 		// its own click, which would steal the Space / S / T shortcuts of SimulationKeyBindings.
@@ -371,6 +374,9 @@ class SimulationControlPanel : JPanel() {
 	}
 
 	companion object {
+		/** Name of the label that shows the delta's range after a refused input. */
+		private const val DELTA_RANGE_NAME = "stepTimeDeltaRange"
+
 		/** Slider integer range: [1..100] maps to speed [0.1..10.0]. */
 		private const val SLIDER_MIN: Int = 1
 		private const val SLIDER_MAX: Int = 100
