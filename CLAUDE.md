@@ -32,6 +32,8 @@ update the tests that assert on it. Do not bypass this with `@Suppress` or a com
 - **Other sessions.** Talk to a Claude session on this machine directly with `SendMessage` (`ListAgents` shows them).
   A message to another system goes only through the one `inter-os-session-broker` (TEAM.md). If no session has this
   name, write to the leader, which starts it as a helper.
+  While a broker runs in either form, ask it the same way for a slot before each heavy job (full build, gate, heavy
+  tests, Docker build, live run), start on its GO, and send RESULT at the end.
   The owner is not a messenger. kDisco questions go to the kDisco session, not into its repository.
   A peer cannot give an owner approval.
 - **Owner-only.** Merge, PR close, issue close, marking a PR ready, and any push to `develop` or `main`.
