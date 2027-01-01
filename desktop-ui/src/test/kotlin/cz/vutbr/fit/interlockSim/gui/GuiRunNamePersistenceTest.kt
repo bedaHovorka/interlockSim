@@ -17,6 +17,7 @@ import assertk.assertions.isNull
 import cz.vutbr.fit.interlockSim.ExampleNames
 import cz.vutbr.fit.interlockSim.ExampleRegistry
 import cz.vutbr.fit.interlockSim.Main
+import cz.vutbr.fit.interlockSim.PROGRAM_FULL_NAME
 import cz.vutbr.fit.interlockSim.context.EditingContext
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
@@ -34,6 +35,7 @@ import cz.vutbr.fit.interlockSim.testutil.TestFixtures
 import cz.vutbr.fit.interlockSim.testutil.createMockShuntingContext
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -117,6 +119,34 @@ class GuiRunNamePersistenceTest : AbstractFrameTestBase() {
 		getKoin().get<Main>().loadSimWithGui(arrayOf("simgui", xmlFile.path))
 
 		assertThat(awaitSnapshot(root).example, "example").isEqualTo(XML_FILE_NAME)
+	}
+
+	@Test
+	@DisplayName("a simgui run names its file in the title, also after Stop and Start (#1990)")
+	fun simGuiTitleNamesTheFileAlsoAfterASecondStart(
+		@TempDir root: Path
+	) {
+		val first = persistingContext(root.resolve("first"))
+		val secondRoot = root.resolve("second")
+		val second = persistingContext(secondRoot)
+		val factory = mockk<SimulationContextFactory>()
+		every { factory.createContext(any<EditingContext>()) } returnsMany listOf(first, second)
+		getKoin().loadModules(listOf(module { single<SimulationContextFactory> { factory } }), allowOverride = true)
+		lateinit var frame: Frame
+		SwingUtilities.invokeAndWait { frame = getKoin().get<Frame>() }
+		frames.add(frame)
+		val xmlFile = fixtureCopyInWorkingDirectory()
+		val title = "$PROGRAM_FULL_NAME - $XML_FILE_NAME"
+
+		getKoin().get<Main>().loadSimWithGui(arrayOf("simgui", xmlFile.path))
+
+		awaitSnapshot(root.resolve("first")) // the first run started and ended
+		SwingUtilities.invokeAndWait { assertThat(frame.title, "first start").isEqualTo(title) }
+		frame.stopSimulationAndAwaitStopped()
+		SwingUtilities.invokeAndWait { frame.startSimulation() }
+		SwingUtilities.invokeAndWait { assertThat(frame.title, "second start").isEqualTo(title) }
+		awaitSnapshot(secondRoot) // the second run started too
+		verify(exactly = 2) { factory.createContext(any<EditingContext>()) }
 	}
 
 	@Test

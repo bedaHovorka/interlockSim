@@ -940,7 +940,7 @@ class Main {
 			frame.setContext(context)
 			// Do not update modificationTracker/currentFile in simulation mode:
 			// File->Save uses that state to enter editing-only save flow.
-			sourceFile?.let { frame.title = it.name }
+			frame.showRunFileName(sourceFile?.name)
 			frame.isVisible = true
 		}, afterOpen = {
 			// Issue #1729 F1: -Dinterlocksim.gui.startPaused=true begins the run paused, to set SEMI_AUTO before row 1.
