@@ -65,8 +65,12 @@ internal object LayoutVariants {
 	 */
 	fun withoutThroughRoute(): String = twoLoops(emptyList())
 
-	/** Two passing loops in series: `vyhybna.xml` with its B side moved behind a second loop, 20 cells to the right. */
-	fun twoLoopsInSeries(): String = twoLoops(listOf(block(26, 8, 15 + SHIFT, 8, "F", "A")))
+	/**
+	 * Two passing loops in series: `vyhybna.xml` with its B side moved behind a second loop, 20 cells to the right, and
+	 * a single track of [linkMetres] between them.
+	 */
+	fun twoLoopsInSeries(linkMetres: Double = 100.0): String =
+		twoLoops(listOf(block(26, 8, 15 + SHIFT, 8, "F", "A").replacing("""length="100.0"""", """length="$linkMetres"""")))
 
 	private fun twoLoops(link: List<String>): String {
 		val shifted = Regex("""(X|fromX|toX)="(\d+)"""")

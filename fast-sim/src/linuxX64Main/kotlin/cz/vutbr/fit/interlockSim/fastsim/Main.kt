@@ -375,6 +375,7 @@ internal fun runSimContext(
 	ctx.addPropertyChangeListener(reporter)
 	try {
 		val loop = ShuntingLoop(ctx, endTime)
+		loop.installStallDeferral()
 		wireSynchronousDispatcher(ctx, loop)
 		configure(loop)
 		ctx.setMainProcess(loop)

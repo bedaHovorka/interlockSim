@@ -130,9 +130,12 @@ class RunSimPersistsFailedRunTest {
 		val ctx = NativeContextFactory().createFromXml(EmbeddedResources.VYHYBNA_XML)
 		val persistence = RunRecordPersistence(root, simRunName(FILE_NAME), END_TIME)
 
-		val exit = runSimContext(ctx, END_TIME, Verbosity.QUIET, persistence)
+		var armed: Boolean? = null
+		val exit = runSimContext(ctx, END_TIME, Verbosity.QUIET, persistence) { armed = it.isStallDeferralArmed }
 
 		assertThat(exit, name = "exit code").isEqualTo(0)
+		// Issue #1976: a run with a dispatcher does not stop on a normal wait.
+		assertThat(armed, name = "stall deferral armed").isEqualTo(true)
 		// Issue #1485: only the CLI entry installs a process exit; the default never ends a test process.
 		assertThat(ctx.runHarnessSettings.exitAction, name = "exit action").isNull()
 		val path = writtenFile(root)

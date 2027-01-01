@@ -60,6 +60,15 @@ class NativeExampleRegistryCervenyUjezdTest {
 	}
 
 	@Test
+	fun `every example arms the stall deferral - Issue 1976`() {
+		for (name in NativeExampleRegistry.AVAILABLE) {
+			NativeExampleRegistry.create(name, END_TIME, NativeContextFactory()).use { ctx ->
+				assertTrue((ctx.mainProcess as ShuntingLoop).isStallDeferralArmed, "$name: stall deferral armed")
+			}
+		}
+	}
+
+	@Test
 	fun `cervenyUjezd runs by name on the four-track station and trains get through`() {
 		NativeExampleRegistry.create(ExampleNames.CERVENY_UJEZD, END_TIME, NativeContextFactory()).use { ctx ->
 			val loop = ctx.mainProcess as ShuntingLoop
