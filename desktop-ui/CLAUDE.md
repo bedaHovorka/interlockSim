@@ -1,8 +1,9 @@
 # CLAUDE.md — :desktop-ui
 
 Guidance for Claude Code when working in `:desktop-ui`. Repo-wide rules
-(English-only output, heavy-test policy, Koin rules, code quality) live in the
-[root CLAUDE.md](../CLAUDE.md) and are not repeated here.
+(English-only output, Koin rules, code quality) live in the
+[root CLAUDE.md](../CLAUDE.md); how a heavy test is run stands in the root file and the skill `heavy-tests`,
+and the cases of this module are in this file.
 
 `:desktop-ui` is the JVM application module: the Swing editor and animated
 simulation GUI, the Koin bootstrap, and the `Main` entry point.
@@ -215,6 +216,17 @@ Ktlint is disabled for the JMH source set only (wildcard imports and underscore
 names are idiomatic there) — the one sanctioned exception to the repo-wide
 ktlint rule. See `src/jmh/kotlin/README.md`.
 
+## When heavy tests are needed
+
+The skill `heavy-tests` runs them. The root cases (root `CLAUDE.md`, "Tests") need all three modules. A change of behaviour in these
+places needs `:desktop-ui` only:
+
+- the stop and the end cause of a GUI run (`SimulationController`);
+- the Praha examples in `ExampleRegistry`: their timetable and wiring, also wiring that all examples share;
+- how this module fills the fields of the run record (`DispatcherRunSnapshot`).
+
+The guide of `:dispatcher-agent` names more cases that need this module.
+
 ## Package Structure
 
 ```
@@ -239,5 +251,3 @@ desktop-ui/src/
 - Docker X11 forwarding on Fedora needs the SELinux modules in `docker-x11/`
   (`sudo semodule -i desktop-ui/docker-x11/docker-x11-complete.pp`); see
   [../docs/FEDORA_DOCKER_X11_SETUP.md](../docs/FEDORA_DOCKER_X11_SETUP.md).
-- A `heavyTest` task exists here too; run it only per the root CLAUDE.md
-  heavy-test policy.

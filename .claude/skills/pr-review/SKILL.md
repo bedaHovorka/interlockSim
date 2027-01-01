@@ -117,7 +117,8 @@ two exceptions.
    Read the threads once more. A push can bring new ones.
 
 8. **End.** The review is done when no finding and no thread is unanswered, CI is green, Sonar is green on a new
-   analysis for the last head, and `heavyTest` passed on that head if this change needs it (for a stack row,
+   analysis for the last head, and the answer of the skill `heavy-tests` for that head is a pass or "not needed"
+   (for a stack row,
    `stack-review` checks that at the end). A second Copilot run is not a condition. If Copilot comments again before
    the end, treat it as step 3.
 
@@ -128,11 +129,9 @@ two exceptions.
 
 Do not merge, close or mark the PR ready.
 
-**heavyTest.** If `CLAUDE.md` ("Tests") asks for it for this change, run it on the last head, before the report.
-The push does not wait for it, but the end of the review does. Do not switch branches or edit files in this
-worktree while it runs. A failed heavy test is a finding: find the cause with the `traffic-simulation-expert`, fix
-it, and go back to step 6. Do not call it flaky without a run of the same test on the base that fails in the
-same way. For a stack row, `stack-review` runs it once on the top row instead.
+**heavyTest.** Call the skill `heavy-tests` without an argument on the last head, before the report. The push does not
+wait for the run, but the end of the review does. A failure is a finding: after the fix, go back to step 6. For a stack
+row, `stack-review` runs it once on the top row instead.
 
 ## Keep this skill current
 
