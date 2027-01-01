@@ -137,6 +137,9 @@ are `prahaHlavniNadraziLevel16` (control arm) and `prahaHlavniNadraziLevel16AI` 
 #1593 sign-off, R51); its golden is `PrahaLevel16ControlArmGoldenTest` and its exit bar the `ExitPassBars` entry of
 `prahaHlavniNadraziLevel16` (5400 s horizon).
 
+Since #1675 and #1976 such a correct long wait does not end a run any more (`StallDeferral`); the decision stays as it was
+made.
+
 ### Switch legality and the changes it forced
 
 The rule behind `ShuntingLoop.switchLegalPairsOnly` is `SwitchLegalPairs.accepts`, a

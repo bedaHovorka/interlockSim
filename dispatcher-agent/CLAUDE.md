@@ -103,8 +103,11 @@ The open work is Goal 9C (#1841); the state is in [GOAL_9C_DEMANDS.md](../docs/G
 - `DispatcherMode.MANUAL` is monitor-only, and the Goal 9A conflict-resolution classes still exist.
 - #1808 (Goal 4): in the low-traffic Praha examples (`prahaHlavniNadrazi`, `prahaHlavniNadraziAI`) a train without a
   planned track can get a track with no way to its own exit, when every track toward that exit is busy. The rule-based
-  arm and V2 let it leave by another exit (`WRONG_OUT`); V1 refuses and the run ends at the 180 s stop. Seen on traffic
+  arm and V2 let it leave by another exit (`WRONG_OUT`); V1 refuses and the run ends at the standstill stop. Seen on traffic
   seeds 5, 7 and 8, not on 0 to 4. The timetabled Praha examples are not affected. It is never an unsafe route.
+- The wait rule of #1976 (2027-01) changed when a run ends, in the rule-based arm and the LLM arm. A normal wait ends no run
+  (no 180 s stop, no `DISPATCHER_IDLE`), so end causes, exits and passes measured before it cannot be compared with
+  later ones.
 
 ## Configuration
 
