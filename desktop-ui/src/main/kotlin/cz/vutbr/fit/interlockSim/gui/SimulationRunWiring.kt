@@ -346,6 +346,7 @@ internal class SimulationRunWiring(
 		try {
 			val modeState = context.scope.getOrNull<DispatcherModeState>()
 			if (modeState != null) {
+				dispatcherControlPanel.hasDispatcher = DispatcherRunSummaries.wiresDispatcher(context.scope)
 				dispatcherControlPanel.modeState = modeState
 				// The operator's combo-box selection propagates to the shared DispatcherModeState override.
 				// In SEMI_AUTO mode each decision waits as a non-modal row in the dock (Issue #1619, wired below).

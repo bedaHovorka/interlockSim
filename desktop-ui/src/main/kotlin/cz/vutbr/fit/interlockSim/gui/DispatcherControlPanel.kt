@@ -75,7 +75,7 @@ class DispatcherControlPanel : JPanel() {
 	private val modeComboBox: JComboBox<DispatcherMode> = JComboBox(DispatcherMode.values())
 
 	/** Active mode indicator (visual circle). */
-	private val activeIndicator: JLabel = JLabel("● Active")
+	private val activeIndicator: JLabel = JLabel(ACTIVE_TEXT)
 
 	/** "Why this route?" button to display rationale for last decision. */
 	private val whyButton: JButton = JButton("Why this route?")
@@ -165,6 +165,17 @@ class DispatcherControlPanel : JPanel() {
 				whyButton.isEnabled = false
 				activeIndicator.foreground = Color.GRAY
 			}
+		}
+
+	/**
+	 * Whether the run wired a dispatcher. Without one the indicator reads "No dispatcher" in grey, whatever the mode
+	 * (Issue #1990). Set it before [modeState]. EDT only.
+	 */
+	var hasDispatcher: Boolean = true
+		set(value) {
+			field = value
+			activeIndicator.text = if (value) ACTIVE_TEXT else NO_DISPATCHER_TEXT
+			if (!value) activeIndicator.foreground = Color.GRAY
 		}
 
 	/**
@@ -338,6 +349,7 @@ class DispatcherControlPanel : JPanel() {
 	 * Must be called from the EDT.
 	 */
 	private fun updateIndicator(mode: DispatcherMode) {
+		if (!hasDispatcher) return
 		activeIndicator.foreground =
 			when (mode) {
 				DispatcherMode.AUTO -> Color.GREEN
@@ -370,6 +382,9 @@ class DispatcherControlPanel : JPanel() {
 	}
 
 	companion object {
+		private const val ACTIVE_TEXT = "● Active"
+		private const val NO_DISPATCHER_TEXT = "● No dispatcher"
+
 		/**
 		 * The width the wrapped model line may take, in pixels: the dock width ([SideDock.DOCK_WIDTH]) minus the
 		 * margins the row's FlowLayout and the label's insets keep between them, so the wrapped line stays within the

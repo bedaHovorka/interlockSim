@@ -309,6 +309,29 @@ class FrameDispatcherControlPanelIntegrationTest : AbstractFrameTestBase() {
 		}
 	}
 
+	@Test
+	@DisplayName("a run without a dispatcher does not show a green Active indicator, also after a mode change (#1990)")
+	fun runWithoutDispatcherShowsNoActiveIndicator() {
+		val context = buildContext()
+		context.use {
+			runOnEDT { frame.setContext(it) }
+			runOnEDT { frame.startSimulation() }
+			try {
+				runOnEDT {
+					val panel = frame.dispatcherControlPanel
+					findComboBox(panel).selectedItem = DispatcherMode.SEMI_AUTO
+					findComboBox(panel).selectedItem = DispatcherMode.AUTO
+					val indicator =
+						findAllComponents(panel, javax.swing.JLabel::class.java).first { label -> label.text.startsWith("●") }
+					assertThat(indicator.text).isEqualTo("● No dispatcher")
+					assertThat(indicator.foreground).isEqualTo(java.awt.Color.GRAY)
+				}
+			} finally {
+				frame.stopSimulationAndAwaitStopped()
+			}
+		}
+	}
+
 	/**
 	 * Issue #1624: a run binds the dock line to its published values. Before the run publishes anything the lines show
 	 * their empty states; after a sample and a silent cycle a refresh shows them, beside the model line, in the side
