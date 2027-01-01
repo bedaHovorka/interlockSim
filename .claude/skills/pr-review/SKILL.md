@@ -81,8 +81,10 @@ two exceptions.
      simulation and the model: check it with `llm-bugfix`, end of step 6, before the push. If it would end the retest,
      do not make it alone: decide with the build session, or with the owner if none runs.
    - Wrong: say why, with the place in the code (symbol name) that shows it.
-   - Right, but large or not part of this PR: search for an existing issue, else file one with labels, milestone
-     and parent. If the existing issue has an open PR, write a comment and do not edit it. A small thing is fixed
+   - Right, but large or not part of this PR: first prove it in the code or in a result file, also if another session
+     or agent reported it. The read-only seats reported in the review of #1991 that a test never runs, and nobody had
+     looked at the results, where its 9 tests
+     stood. Then search for an existing issue, else file one with labels, milestone and parent. If the existing issue has an open PR, write a comment and do not edit it. A small thing is fixed
      here, not filed.
    - Two agents disagree: the arbitration rule of `TEAM.md`. A question of scope goes to the owner.
 
