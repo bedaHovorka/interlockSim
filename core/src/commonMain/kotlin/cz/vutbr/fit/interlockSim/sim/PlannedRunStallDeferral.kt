@@ -10,10 +10,9 @@
 package cz.vutbr.fit.interlockSim.sim
 
 import cz.vutbr.fit.interlockSim.context.navigation.CandidateBlockerScan
-import cz.vutbr.fit.interlockSim.context.navigation.DEFAULT_MAX_PATH_DEPTH
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
+import cz.vutbr.fit.interlockSim.context.navigation.ReservationTargetDiscovery
 import cz.vutbr.fit.interlockSim.context.navigation.ReservationTargetQuery
-import cz.vutbr.fit.interlockSim.context.navigation.TopologyNavigator
 import cz.vutbr.fit.interlockSim.context.navigation.extractUniqueBlocks
 import cz.vutbr.fit.interlockSim.objects.cells.DynamicRailSemaphore
 import cz.vutbr.fit.interlockSim.objects.core.OrientedPathSeparator
@@ -27,7 +26,9 @@ import cz.vutbr.fit.interlockSim.objects.core.OrientedPathSeparator
  * - the waiters are the trains whose front stands in [FrontStand.PATH_WAIT]; their candidate routes are the routes
  *   to every next reservation target of the separator they wait at, the search the loop runs for its per-tick
  *   observation ([ReservationTargetQuery.findReservationTargetCandidates]; at an entry InOut, the entry route), each
- *   switch-legal route of a target being one alternative;
+ *   switch-legal route of a target that leaves through the forward section and ends facing the train being one
+ *   alternative ([ReservationTargetDiscovery.forwardRoutesTo], Issue #1986: a route at the rear of the separator backs
+ *   nothing);
  * - of those targets only the ones the reservation policy can grant the waiter now count ([grantsTarget]), read from
  *   the loop's latest published block inputs ([inputs]; at most one control step old): while the pick holds out for
  *   the own exit (Issue #1299) or for a track that reaches it (Issue #1655), a route the train will never take backs
@@ -45,7 +46,7 @@ internal class PlannedRunStallDeferral(
 	private val held: (String) -> Boolean,
 	private val inputs: () -> List<BlockInputObservation>,
 	private val targetQuery: ReservationTargetQuery,
-	private val navigator: TopologyNavigator,
+	private val discovery: ReservationTargetDiscovery,
 	registry: PathReservationRegistry
 ) : StallDeferral {
 	private val blockerScan = CandidateBlockerScan(registry)
@@ -89,7 +90,7 @@ internal class PlannedRunStallDeferral(
 				val target = candidate.toCandidateTarget()
 				grantsTarget(input, target.name, target.kind)
 			}.flatMap { candidate ->
-				navigator.findAllSwitchConstrainedPaths(at, candidate.separator, DEFAULT_MAX_PATH_DEPTH).map { path ->
+				discovery.forwardRoutesTo(at, candidate.separator).map { path ->
 					val blocked = blockerScan.scan(waiter.name, 0, extractUniqueBlocks(path))
 					routeBlockers(blocked.blockedBlocks.values, blocked.lockedSwitches.values)
 				}

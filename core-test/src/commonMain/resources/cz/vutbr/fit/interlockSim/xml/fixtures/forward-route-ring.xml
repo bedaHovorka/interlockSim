@@ -1,0 +1,46 @@
+<?xml version="1.0"?>
+<!DOCTYPE net>
+<!--
+  The ring of Issue #1986 (PR #2002): vyhybna with one signal-free closing track between two new
+  switches X and Y. The waiter stands at doB1: its target doB2 is reachable round the closing track
+  (a forward route, the only kind of route that backs its wait) and over a rear route that leaves
+  doB1 at its back. The planned-run stall deferral counts only the forward routes (#1922 rule);
+  the rear one backs nothing. Pinned by PlannedRunStallDeferralForwardRouteTest, and the layout
+  must carry a shunting loop (ShuntingLoop.compatibilityIssues is empty).
+
+                  doA1 - k1 - doB1
+  A - zA - X - vA                  vB - Y - zB - B
+             \    doA2 - k2 - doB2
+              \__________________________/
+
+  Switches: X and vB are SIMPLE_LEFT_TRUE (D is their branch leg), vA and Y are
+  SIMPLE_RIGHT_FALSE (G is their branch leg). The 300 m block X..Y closes the ring from X's D arm
+  to Y's G arm and carries no interior cells.
+-->
+<net X="100" Y="100">
+  <InOut X="9" Y="8" SpatialType="HORIZONTAL" orientation="false" name="A"/>
+  <RailSemaphore X="12" Y="8" SpatialType="HORIZONTAL" orientation="false" name="zA"/>
+  <RailSwitch X="13" Y="8" SpatialType="HORIZONTAL" Type="SIMPLE_LEFT_TRUE" name="X"/>
+  <RailSwitch X="15" Y="8" SpatialType="HORIZONTAL" Type="SIMPLE_RIGHT_FALSE" name="vA"/>
+  <RailSemaphore X="16" Y="8" SpatialType="HORIZONTAL" orientation="true" name="doA1"/>
+  <RailSemaphore X="17" Y="9" SpatialType="HORIZONTAL" orientation="true" name="doA2"/>
+  <RailSemaphore X="24" Y="9" SpatialType="HORIZONTAL" orientation="false" name="doB2"/>
+  <RailSemaphore X="25" Y="8" SpatialType="HORIZONTAL" orientation="false" name="doB1"/>
+  <RailSwitch X="26" Y="8" SpatialType="HORIZONTAL" Type="SIMPLE_LEFT_TRUE" name="vB"/>
+  <RailSwitch X="28" Y="8" SpatialType="HORIZONTAL" Type="SIMPLE_RIGHT_FALSE" name="Y"/>
+  <RailSemaphore X="29" Y="8" SpatialType="HORIZONTAL" orientation="true" name="zB"/>
+  <InOut X="32" Y="8" SpatialType="HORIZONTAL" orientation="true" name="B"/>
+  <SimpleTrackBlock fromX="9" fromY="8" toX="12" toY="8" fromSegment="F" toSegment="A" length="100.0" maxSpeedfrom="24.0" maxSpeedto="24.0"/>
+  <SimpleTrackBlock fromX="12" fromY="8" toX="13" toY="8" fromSegment="F" toSegment="A" length="5.0" maxSpeedfrom="24.0" maxSpeedto="24.0"/>
+  <SimpleTrackBlock fromX="13" fromY="8" toX="15" toY="8" fromSegment="F" toSegment="A" length="5.0" maxSpeedfrom="24.0" maxSpeedto="24.0"/>
+  <SimpleTrackBlock fromX="15" fromY="8" toX="16" toY="8" fromSegment="F" toSegment="A" length="5.0" maxSpeedfrom="24.0" maxSpeedto="24.0"/>
+  <SimpleTrackBlock fromX="16" fromY="8" toX="25" toY="8" fromSegment="F" toSegment="A" length="100.0" maxSpeedfrom="24.0" maxSpeedto="24.0"/>
+  <SimpleTrackBlock fromX="17" fromY="9" toX="15" toY="8" fromSegment="A" toSegment="G" length="100.0" maxSpeedfrom="24.0" maxSpeedto="24.0"/>
+  <SimpleTrackBlock fromX="17" fromY="9" toX="24" toY="9" fromSegment="F" toSegment="A" length="100.0" maxSpeedfrom="24.0" maxSpeedto="24.0"/>
+  <SimpleTrackBlock fromX="24" fromY="9" toX="26" toY="8" fromSegment="F" toSegment="D" length="100.0" maxSpeedfrom="24.0" maxSpeedto="24.0"/>
+  <SimpleTrackBlock fromX="25" fromY="8" toX="26" toY="8" fromSegment="F" toSegment="A" length="5.0" maxSpeedfrom="24.0" maxSpeedto="24.0"/>
+  <SimpleTrackBlock fromX="26" fromY="8" toX="28" toY="8" fromSegment="F" toSegment="A" length="5.0" maxSpeedfrom="24.0" maxSpeedto="24.0"/>
+  <SimpleTrackBlock fromX="28" fromY="8" toX="29" toY="8" fromSegment="F" toSegment="A" length="5.0" maxSpeedfrom="24.0" maxSpeedto="24.0"/>
+  <SimpleTrackBlock fromX="29" fromY="8" toX="32" toY="8" fromSegment="F" toSegment="A" length="100.0" maxSpeedfrom="24.0" maxSpeedto="24.0"/>
+  <SimpleTrackBlock fromX="13" fromY="8" toX="28" toY="8" fromSegment="D" toSegment="G" length="300.0" maxSpeedfrom="24.0" maxSpeedto="24.0"/>
+</net>

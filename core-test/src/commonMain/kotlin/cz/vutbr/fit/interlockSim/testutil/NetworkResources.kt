@@ -88,4 +88,12 @@ object NetworkResources {
 	 * and `w0` — the offer the navigator refuses, pinned by the Issue #1390 review round.
 	 */
 	val SWITCH_LOOP_UNDRIVABLE_TARGET_XML: String by lazy { fixture("switch-loop-undrivable-target.xml") }
+
+	/**
+	 * The ring of Issue #1986: vyhybna with one signal-free closing track between two new switches —
+	 * a target of the waiter at `doB1` is reachable round the ring (a forward route, the only kind of
+	 * route that backs its wait) and over a rear route that backs nothing. Read by the
+	 * PlannedRunStallDeferralForwardRouteTest of `:core` jvmTest.
+	 */
+	val FORWARD_ROUTE_RING_XML: String by lazy { fixture("forward-route-ring.xml") }
 }

@@ -15,6 +15,7 @@ import cz.vutbr.fit.interlockSim.context.SimulationContext.ReportType
 import cz.vutbr.fit.interlockSim.context.SimulationEnvironment
 import cz.vutbr.fit.interlockSim.context.navigation.PathReservationRegistry
 import cz.vutbr.fit.interlockSim.context.navigation.PathResult
+import cz.vutbr.fit.interlockSim.context.navigation.ReservationTargetDiscovery
 import cz.vutbr.fit.interlockSim.context.navigation.ReservationTargetQuery
 import cz.vutbr.fit.interlockSim.context.navigation.TrainNavigationService
 import cz.vutbr.fit.interlockSim.exceptions.requireSimulation
@@ -1128,7 +1129,7 @@ class ShuntingLoop(
 				held = { holdEvaluator?.isHeld(it) == true },
 				inputs = { latestObservation.innerBlockInputs + latestObservation.outerBlockInputs },
 				targetQuery = reservationTargetQuery,
-				navigator = routing.getTopologyNavigator(),
+				discovery = ReservationTargetDiscovery(routing.getTopologyNavigator(), env),
 				registry = registry
 			)
 	}
