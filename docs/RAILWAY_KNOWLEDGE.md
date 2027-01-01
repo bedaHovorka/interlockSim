@@ -46,10 +46,14 @@ need to judge a run, a GUI or a layout. State:
 | SŽ čj. 51861/2024-SŽ-GŘ-O14, release times | As cited in INTERLOCKING_SCOPE_LIMITATIONS.md, B1 | Not read |
 | [SŽDC D1 with changes 1 to 4](https://profesis.ckait.cz/wp-content/uploads/2020/07/szdc-d1.pdf) | *historical*: from 2013-07-01, change 4 from 2018-06-10 | Article 38 only; replaced by D1 above |
 | [Hradlo repository](https://github.com/hradlo-app/hradlo) (a similar app, not a regulation) | - | Licence file, README, docs/guide/automatic-operation, docs/guide/start-screen, src/deadlock.rs, read 2026-12-30 |
+| [SŽ railML export of the network](https://provoz.spravazeleznic.cz/Portal/ViewArticle.aspx?oid=2276482) (data, not a regulation) | From 2026-12-13 to 2027-12-11 | Tracks of Praha hl.n. only, read 2027-01-01. It has no switches and no signals |
 | Manuals of ESA 11 and other makes | - | None found in the open |
 
 Local station rules (ZDD, "basic traffic documentation") complete D1 for each station: which routes exclude each other, who checks what,
 how early shunting must stop. For our layouts there are none, so such a value is always an *assumption*.
+
+**Real stations.** [OPENSTREETMAP_STATIONS.md](OPENSTREETMAP_STATIONS.md) says how to read the tracks and switches of a real station
+from OpenStreetMap, what that data cannot tell, and how our Praha hl.n. network differs from the real station.
 
 ## Terms and setting a route
 
