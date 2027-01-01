@@ -39,7 +39,8 @@ call.
 
 - **Take a tight box**: from the first to the last switch of the station, with a small margin. The box of the first
   version of this recipe was about 14 km by 12 km and held several places. Find the station by its coordinates, because
-  its name can be missing.
+  its name can be missing: take them from the station's Wikipedia article or from openstreetmap.org. You do not know the
+  first and last switch before the call, so start with a box of about 1 km by 1 km along the tracks and check the edges.
 - **Not too tight.** A box edge can cut a throat. Count the line tracks that leave the station against the second source:
   if one is missing, each count is only a lower bound.
 - **One call per station, no loops.** The public server is shared. After error 429 or 504, wait before the next call.
@@ -53,19 +54,21 @@ call.
 | Switch | Node `railway=switch`, number in `ref`, kind in `railway:switch` (`default`, `wye`, `single_slip`, `double_slip`). Turnout side and normal position are often missing |
 | Track | Way `railway=rail`; `usage=main`; `service=siding`, `yard` or `crossover`; track number in `railway:track_ref` |
 | Speed | `maxspeed`. A crossover way has its own speed |
-| Signal | Node `railway=signal`, name in `ref`; `railway:signal:combined` is a main signal, `railway:signal:shunting` a shunting signal. Many signals have a name but no kind |
+| Signal | Node `railway=signal`, name in `ref`; `railway:signal:combined` and `railway:signal:combined_repeated` are main signals (the second also repeats the next one; intermediate signals in a station often have this tag), `railway:signal:shunting` a shunting signal. Many signals have a name but no kind |
 | Direction of a signal | `railway:signal:direction`, forward or backward along the node order of the way. *Not tested* |
 | End of track | Node `railway=buffer_stop` |
+| Derailer | Node `railway=derail` |
 | Platform | `railway=platform` or `public_transport=platform`. *Not tested*; the script does not ask for it |
 
 The script lists the names of stations and halts, the switches, the tracks and the crossings. The query also asks for
-signals, stops, buffer stops and derailers: they are in the saved reply, but not in the list.
+signals, stops, buffer stops and derailers: they are in the saved reply, but not in the list: search the saved JSON
+file for their tags. The script also gives no count of line tracks: follow the ways that leave the station box.
 
 ### 3. Topology
 
 - `nodes` and `geometry` of a way have the same order. A switch belongs to a way if its node is in `nodes`.
-- **Legs** (the script prints them): the end of a way counts 1, the middle of a way 2. A normal switch has 3 legs and a
-  double slip has 4.
+- **Legs** (the script prints them): the end of a way counts 1, the middle of a way 2. A normal switch has 3 legs, and a
+  single or double slip has 4. A switch at a box edge or at a mapping gap can show fewer.
 - **Which two legs are straight** is not in the list. Judge it from the angle or from `usage=main`. *Not tested.*
 - **Two crossovers** have four switches with 3 legs each, no common node and no intersection.
 - **A diamond crossing** is a common node with 4 legs, normally `railway=railway_crossing`. At Praha hl.n. all ten such
@@ -138,8 +141,8 @@ them, so the numbers below count only the tracks that hang together with the swi
 None of these is a fault: the README and the network file state the simplification. They matter when a scenario or a result
 is called "real".
 
-1. **Most real through lines are two tracks one behind the other.** 14 of the 15 lines have a pair of signals near the middle
-   in OSM, and SŽ lists two named tracks for each. Two short trains can stand in one line, one behind the other. Our
+1. **Most real through lines are two tracks one behind the other.** 14 of the 15 lines have a pair of intermediate main signals
+   (*cestová návěstidla*) near the middle in OSM, and SŽ lists two named tracks for each. Two short trains can stand in one line, one behind the other. Our
    station track is one block for one train. This is the largest difference for a dispatcher: the real station holds more
    trains than its number of through lines says.
 2. **Nothing ends in our station.** Five real main tracks end at a buffer (ends from OSM). Our trains always run through, see
