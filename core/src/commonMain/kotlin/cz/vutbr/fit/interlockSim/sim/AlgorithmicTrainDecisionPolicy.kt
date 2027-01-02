@@ -45,13 +45,18 @@ private val logger = KotlinLogging.logger {}
  * the perception already shows no reserved path, and [ReactiveTrainDecider] naturally returns
  * COAST at 0 for that case.
  *
+ * A hold replaces the engine's own approach to the signal. With STOP ahead the decider sends no command
+ * (Issue #2011), so a hold that ends with STOP ahead needs a new approach command from whoever ends it.
+ * No production code sends a hold to this policy today.
+ *
  * ## LS (Liniový vlakový zabezpečovač) inspiration
  *
  * Czech LS conveys the current and next signal aspect continuously in-cab; the driver reacts:
  * - Green (Volno): proceed at line speed — modelled by [ReactiveTrainDecider].
  * - Yellow (Výstraha): begin braking now, next signal red — modelled by the 2-aspect
  *   předvěst logic in [ReactiveTrainDecider].
- * - Red (Stůj): full service brake — modelled by [ReactiveTrainDecider].
+ * - Red (Stůj): the engine's own approach stops the train before the signal; [ReactiveTrainDecider] sends
+ *   no command.
  * - "Postaveno a volno" radio/voice: route granted → [TrainDirective.RouteGranted] clears hold.
  * - "Stůj!" radio/voice: emergency stop → [TrainDirective.HoldImmediately] activates hold.
  *

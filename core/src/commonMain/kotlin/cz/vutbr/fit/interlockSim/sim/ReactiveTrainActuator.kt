@@ -42,7 +42,7 @@ import cz.vutbr.fit.interlockSim.ports.TrainActuatorPort
  * 1. **Acceleration / braking** — [applyDecision] calls
  *    [TrainActuatorPort.setTargetSpeed] with the decided [TrainAccelerationDecision.targetSpeedMps].
  *    The simulation kernel applies the ramp within physics limits; this object only
- *    forwards the desired target.
+ *    forwards the desired target. A decision without a target speed sends nothing.
  *
  * 2. **Station dwell** — [holdAtStation] calls [TrainActuatorPort.holdAtStation], which
  *    spawns a fire-and-forget kDisco process holding the train for the requested number
@@ -76,7 +76,7 @@ object ReactiveTrainActuator {
 	/**
 	 * Apply [decision] by commanding the [actuator] to the decided target speed.
 	 *
-	 * Translates the qualitative [AccelerationTarget] intent into a single
+	 * Translates the qualitative [AccelerationTarget] intent into at most one
 	 * [TrainActuatorPort.setTargetSpeed] call.  The simulation kernel's physics model
 	 * performs the actual acceleration or braking ramp; this method only forwards the
 	 * permitted target speed.
@@ -84,8 +84,8 @@ object ReactiveTrainActuator {
 	 * - [AccelerationTarget.ACCELERATE] / [AccelerationTarget.COAST] / [AccelerationTarget.BRAKE]
 	 *   all map to `setTargetSpeed(decision.targetSpeedMps)` — the kernel determines the
 	 *   direction of the ramp from the sign of `(target − current velocity)`.
-	 * - A target of `0.0` (STOP signal or no movement authority) triggers full-service
-	 *   braking.
+	 * - A target of `0.0` (a hold or no movement authority) brings the train to a stand.
+	 * - [AccelerationTarget.NO_COMMAND] makes no call: the engine goes on with its leg (Issue #2011).
 	 *
 	 * @param decision The acceleration target decided by [ReactiveTrainDecider.decide].
 	 * @param actuator The actuator port wrapping the train's engine.
@@ -94,7 +94,7 @@ object ReactiveTrainActuator {
 		decision: TrainAccelerationDecision,
 		actuator: TrainActuatorPort
 	) {
-		actuator.setTargetSpeed(decision.targetSpeedMps)
+		decision.targetSpeedMps?.let { actuator.setTargetSpeed(it) }
 	}
 
 	/**

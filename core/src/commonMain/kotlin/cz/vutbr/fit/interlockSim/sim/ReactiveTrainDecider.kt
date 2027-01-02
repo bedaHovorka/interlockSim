@@ -32,8 +32,12 @@ import cz.vutbr.fit.interlockSim.ports.TrainPerceptionReading
  * pair exactly as the SŽ D1 distant-signal (*předvěst*) model prescribes — see the
  * [TrainPerceptionReading] KDoc "Předvěst / Výstraha are ENCODED by the 2-aspects pair":
  *
- * - **No authority** — `signalAheadAspect == null` (no reserved path) or `STOP`
- *   (red immediate signal): target `0.0` → brake to a stand.
+ * - **No authority** — `signalAheadAspect == null` (no reserved path): target `0.0` → brake to a stand.
+ * - **STOP ahead** (red immediate signal): [AccelerationTarget.NO_COMMAND]. The train may run up to the
+ *   signal, and the engine drives that approach itself: it ramps up, keeps the braking room and stands
+ *   before the signal ([Train] `Engine.onWarning` and its late-aspect watch). A target of `0.0` here
+ *   replaced that approach at the next control step and spread the braking over the whole distance, so a
+ *   train that had just started crawled at 0.3 m/s through a long block (Issue #2011).
  * - **Volno ahead** — immediate allowing and next allowing (or absent, i.e. within one
  *   semaphore of the destination InOut): target = `min(track limit, immediate allowed
  *   speed, next allowed speed)`, unrestricted running toward the permitted speed.
@@ -56,6 +60,7 @@ import cz.vutbr.fit.interlockSim.ports.TrainPerceptionReading
  * With target speed `t` and current velocity `v`:
  * `t > v + ε` → [AccelerationTarget.ACCELERATE]; `t < v − ε` → [AccelerationTarget.BRAKE];
  * otherwise [AccelerationTarget.COAST] (holding speed, or holding a stop when `t = v = 0`).
+ * A decision without a target speed is [AccelerationTarget.NO_COMMAND].
  * `ε` = [SPEED_MATCH_TOLERANCE_MPS] absorbs floating-point and near-target jitter.
  *
  * @since Issue #553 (SP2a.2 — Goal 10 reactive train agent)
@@ -77,13 +82,19 @@ object ReactiveTrainDecider {
 		val immediate = reading.signalAheadAspect
 		val next = reading.nextSignalAheadAspect
 
+		// Red immediate signal — the engine's own approach ends before it.
+		if (immediate == Signal.STOP) {
+			return TrainAccelerationDecision(
+				AccelerationTarget.NO_COMMAND,
+				null,
+				listOf("STOP signal ahead; the engine drives the approach")
+			)
+		}
+
 		val (targetSpeed, reason) =
 			when {
 				// No reserved path ahead — no movement authority.
 				immediate == null -> 0.0 to listOf("No path reserved ahead; hold")
-
-				// Red immediate signal — stop at the signal.
-				immediate == Signal.STOP -> 0.0 to listOf("STOP signal ahead; brake to a stand")
 
 				else -> permittedTargetForAllowingSignal(reading, immediate, next)
 			}
