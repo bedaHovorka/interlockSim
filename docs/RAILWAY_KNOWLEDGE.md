@@ -264,6 +264,11 @@ shows was read on that page, and the Hradlo claims were checked against its repo
 - **K68** None of the four describes an LLM dispatcher, runs that can be replayed exactly, or series of runs with figures. This is where
   interlockSim differs. More manual clicking does not serve this purpose.
 
+## Signals and the speed of a train
+
+- **K69** *documented* (D1 art. 112): a caution signal (*Výstraha*) permits the run and announces stop at the next main signal, at least
+  the braking distance away. It sets no lower speed. The simulator's half-speed approach to a signal at stop is an *assumption*.
+
 | Idea | Issue | Value for LLM experiments | Facts |
 |---|---|---|---|
 | Show the reason of the last refusal | #1937 | diagnosis only | K12, K28 |
