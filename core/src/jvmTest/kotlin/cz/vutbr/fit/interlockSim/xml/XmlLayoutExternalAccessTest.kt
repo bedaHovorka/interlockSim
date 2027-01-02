@@ -42,7 +42,8 @@ class XmlLayoutExternalAccessTest {
 				<!ENTITY xxe SYSTEM "http://127.0.0.1:$port/pull">
 			]>
 			<net X="10" Y="10">
-				<InOut X="1" Y="1" SpatialType="HORIZONTAL" orientation="false" name="&xxe;"/>
+				&xxe;
+				<InOut X="1" Y="1" SpatialType="HORIZONTAL" orientation="false" name="A"/>
 			</net>"""
 
 	private fun externalDtdLayout(port: Int): String =

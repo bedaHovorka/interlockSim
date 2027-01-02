@@ -141,6 +141,17 @@ class XmlContextReaderLimitsTest {
 	}
 
 	@Test
+	fun parseRejectsAnExternalDtdAfterADoctypeInAComment() {
+		val hidden =
+			"""<?xml version="1.0"?>
+				<!-- <!DOCTYPE <!DOCTYPE net> -->
+				<!DOCTYPE net SYSTEM "http://127.0.0.1:1/net.dtd">
+				<net X="10" Y="10"/>"""
+		assertFailure { XmlContextReader().parse(hidden) }
+			.messageContains("external DTD is not allowed")
+	}
+
+	@Test
 	fun parseAcceptsAPlainDoctypeWithoutEntities() {
 		val plainDoctype =
 			"""<?xml version="1.0"?>

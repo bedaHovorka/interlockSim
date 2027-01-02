@@ -365,12 +365,13 @@ class XmlContextReader {
 				break
 			}
 			val closing = xmlContent.indexOf('>', doctypeStart)
-			val declaration =
-				if (closing >= 0) xmlContent.substring(doctypeStart, closing) else xmlContent.substring(doctypeStart)
+			val declarationEnd = if (closing >= 0) closing else xmlContent.length
+			val declaration = xmlContent.substring(doctypeStart, declarationEnd)
 			if (declaration.contains(EXTERNAL_ID_SYSTEM) || declaration.contains(EXTERNAL_ID_PUBLIC)) {
 				error("An external DTD is not allowed in a layout file")
 			}
-			searchFrom = doctypeStart + DOCTYPE_DECLARATION.length
+			// Continue after this span: a token inside it was checked with it. This keeps the scan linear.
+			searchFrom = declarationEnd
 		}
 	}
 
