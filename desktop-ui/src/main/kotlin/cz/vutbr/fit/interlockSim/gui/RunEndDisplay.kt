@@ -21,6 +21,7 @@ import cz.vutbr.fit.interlockSim.dispatcher.planner.CountedAutomatic
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
 import cz.vutbr.fit.interlockSim.dispatcher.publishedOrNull
+import cz.vutbr.fit.interlockSim.exceptions.SimulationException
 import cz.vutbr.fit.interlockSim.sim.collision.CollisionWarning
 import io.github.oshai.kotlinlogging.KotlinLogging
 import javax.swing.SwingUtilities
@@ -96,6 +97,9 @@ internal class RunEndDisplay(
 	 * the kinds past their bound are listed, stamped [runEndTime]. A run end of a [forGeneration] older than the
 	 * current [generation] is dropped. [breaches] are the R9 entries ([RunNoticeLog.breachNotices]); a caller off the
 	 * EDT builds them before the hand-off, so the EDT only lists them.
+	 *
+	 * @param failure The wrapped error that ended a failed run; it becomes the one sentence of the failure row
+	 *   ([RunFailureSentence], Issue #1957); `null` when no error ended the run.
 	 */
 	fun runEnded(
 		cause: RunEndCause?,
@@ -104,13 +108,14 @@ internal class RunEndDisplay(
 		final: Boolean,
 		forGeneration: Long = generation,
 		breaches: List<CollisionWarning.RunNotice> =
-			if (final) RunNoticeLog.breachNotices(snapshot, runEndTime) else emptyList()
+			if (final) RunNoticeLog.breachNotices(snapshot, runEndTime) else emptyList(),
+		failure: SimulationException? = null
 	) {
 		if (forGeneration != generation) {
 			logger.debug { "A run end of display generation $forGeneration arrived in generation $generation; dropped" }
 			return
 		}
-		dashboard.showRunEnd(cause, snapshot, log.observed)
+		dashboard.showRunEnd(cause, snapshot, log.observed, failure, runEndTime)
 		if (final) log.runEnd(snapshot, runEndTime, breaches).forEach(showNotice)
 	}
 

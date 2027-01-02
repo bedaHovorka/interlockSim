@@ -408,11 +408,16 @@ class Frame internal constructor(
 							// SimulationController.lastRunEnd -- the monitor thread is the only STOPPED
 							// publisher (Issue #1586), so each run reaches this branch once.
 							try {
-								runWiring
-									.finishRun(runEndCause, processFailure, stalledAt, joinTimeoutSeconds, finalPacedTime)
-									?.let {
-										statusBar.setStarvedIndicator(it == RunEndCause.STARVED)
-									}
+								val persisted =
+									runWiring.finishRun(
+										runEndCause,
+										processFailure,
+										stalledAt,
+										joinTimeoutSeconds,
+										finalPacedTime,
+										runEnd?.failure
+									)
+								persisted?.let { statusBar.setStarvedIndicator(it == RunEndCause.STARVED) }
 							} finally {
 								// Issue #1585 (ruling F4): a stopped run with a kept recipe can be started again; only here
 								// (Issue #1586). Then what waited for this STOPPED: a replaced context's close, a close.

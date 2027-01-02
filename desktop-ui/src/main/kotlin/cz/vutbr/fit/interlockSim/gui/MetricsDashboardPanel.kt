@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim.gui
 import cz.vutbr.fit.interlockSim.dispatcher.planner.CountedAutomatic
 import cz.vutbr.fit.interlockSim.dispatcher.planner.DispatcherRunSnapshot
 import cz.vutbr.fit.interlockSim.dispatcher.planner.RunEndCause
+import cz.vutbr.fit.interlockSim.exceptions.SimulationException
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricGroup
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsCollectionService
 import cz.vutbr.fit.interlockSim.sim.metrics.MetricsSnapshot
@@ -322,9 +323,11 @@ class MetricsDashboardPanel : JPanel() {
 	fun showRunEnd(
 		cause: RunEndCause?,
 		snapshot: DispatcherRunSnapshot?,
-		observed: Map<CountedAutomatic, Long> = emptyMap()
+		observed: Map<CountedAutomatic, Long> = emptyMap(),
+		failure: SimulationException? = null,
+		stopTime: Double? = null
 	) {
-		showHealth(RunHealthText.of(snapshot, cause, observed))
+		showHealth(RunHealthText.of(snapshot, cause, observed, failure, stopTime))
 	}
 
 	/** Clear the run-health lines for a run about to start: dashes, no failure line. @since Issue #1622 */
@@ -337,7 +340,10 @@ class MetricsDashboardPanel : JPanel() {
 			this.text = text.run
 			toolTipText = text.runDetail
 		}
-		labels.getValue(FAILURE_NAME).text = text.failure
+		labels.getValue(FAILURE_NAME).apply {
+			this.text = text.reason?.let { htmlWrapped(it, REASON_WIDTH) } ?: text.failure
+			toolTipText = text.reason
+		}
 		labels.getValue(P95_DN_NAME).text = text.p95Dn
 		labels.getValue(P95_DO_NAME).text = text.p95Do
 		labels.getValue(STALE_REFUSALS_NAME).text = text.staleRefusals
@@ -349,6 +355,9 @@ class MetricsDashboardPanel : JPanel() {
 
 	/** The text currently shown by the label named [labelName]. @since Issue #675 (Goal 6 SP3) */
 	fun textOf(labelName: String): String = labels.getValue(labelName).text
+
+	/** The un-wrapped tooltip of the label named [labelName], `null` when none is set. @since Issue #1957 */
+	fun tooltipOf(labelName: String): String? = labels.getValue(labelName).toolTipText
 
 	/** Start one poll now (the timer's tick), unless one is still running. @since Issue #675 (Goal 6 SP3) */
 	internal fun pollNow() {
@@ -473,6 +482,9 @@ class MetricsDashboardPanel : JPanel() {
 
 		/** The failure line of the run's end cause, empty when there is none (Issue #1622). */
 		const val FAILURE_NAME = "dashboardFailure"
+
+		/** The width the sentence of a failed run wraps at, to fit the side dock (Issue #1957). */
+		private const val REASON_WIDTH = 200
 
 		/** p95 D−N (Issue #1622). */
 		const val P95_DN_NAME = "dashboardP95Dn"
