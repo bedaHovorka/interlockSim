@@ -85,7 +85,7 @@ internal class DispatcherDockRefresher(
 		timer.stop()
 		refresh()
 		val frozen = panel.dockSource?.invoke()
-		panel.dockSource = frozen?.let { values -> { values } }
+		panel.dockSource = frozen?.copy(atRunEnd = true)?.let { values -> { values } }
 		reachabilityBoard = null
 		panel.refreshDockLines()
 	}

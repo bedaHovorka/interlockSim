@@ -137,7 +137,7 @@ data class StalledRun(
  *   process included), `ENGINE_RETRY_BOUND` when the kernel's integration retry bound ended the run,
  *   `ENGINE_STALLED` or `DISPATCHER_IDLE` when the run watchdog did (Issue #1485);
  *   otherwise `TERMINATED_EARLY` when the kernel clock stopped short of the horizon by more than
- *   max(1 s, 5 %) (`RunCompletionCheck`); otherwise `STARVED` when no train left the railway
+ *   max(1 s, 5 %) ([reachedHorizon]); otherwise `STARVED` when no train left the railway
  *   (`starvationAdjusted`), else `NATURAL_COMPLETION`. The snapshot's `processFailure` carries the failure.
  * - **Parameters**: the values a JVM run records with no `-Dinterlocksim.dispatcher.*` property
  *   (`ruleBasedRunParameters` over `DispatcherRunConfig.fromProperties` and the shipped
@@ -332,10 +332,10 @@ object RunRecordJsonWriter {
 	/** The dispatcher failure bound ended the run (Issue #1585). */
 	const val END_DISPATCHER_FAILURE_BOUND: String = "DISPATCHER_FAILURE_BOUND"
 
-	/** Shortfall tolerated as complete, as a fraction of the horizon (`RunCompletionCheck`). */
+	/** Shortfall tolerated as complete, as a fraction of the horizon ([reachedHorizon]). */
 	private const val TOLERANCE_FRACTION: Double = 0.05
 
-	/** Smallest shortfall tolerated as complete, in seconds (`RunCompletionCheck`). */
+	/** Smallest shortfall tolerated as complete, in seconds ([reachedHorizon]). */
 	private const val MIN_TOLERANCE_SECONDS: Double = 1.0
 
 	// The rule-based parameters of a JVM run with no -D property (ruleBasedRunParameters).

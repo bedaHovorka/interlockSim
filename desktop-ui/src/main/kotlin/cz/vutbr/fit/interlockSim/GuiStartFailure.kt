@@ -11,6 +11,7 @@ package cz.vutbr.fit.interlockSim
 
 import cz.vutbr.fit.interlockSim.context.ContextCreationException
 import cz.vutbr.fit.interlockSim.context.EmptyContextException
+import cz.vutbr.fit.interlockSim.gui.multiLineText
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.awt.AWTError
 import java.awt.GraphicsEnvironment
@@ -18,8 +19,6 @@ import java.awt.HeadlessException
 import java.io.File
 import java.io.FileNotFoundException
 import javax.swing.JOptionPane
-import javax.swing.JScrollPane
-import javax.swing.JTextArea
 import javax.swing.SwingUtilities
 
 /** The exit code of a GUI mode whose window could not open (Issue #1963): a wrong argument or file, or no display. */
@@ -33,7 +32,6 @@ private val logger = KotlinLogging.logger {}
 private const val CANNOT_START = "Cannot Start"
 private const val CANNOT_START_EXAMPLE = "Cannot Start Example"
 private const val TEXT_ROWS = 8
-private const val TEXT_COLUMNS = 60
 private const val END_TIME_INDEX = 2
 private const val SEED_INDEX = 3
 
@@ -116,14 +114,7 @@ internal fun showGuiStartFailureDialog(
 ) {
 	if (GraphicsEnvironment.isHeadless()) return
 	val show = {
-		val area =
-			JTextArea(text, TEXT_ROWS, TEXT_COLUMNS).apply {
-				isEditable = false
-				lineWrap = true
-				wrapStyleWord = true
-				caretPosition = 0
-			}
-		JOptionPane.showMessageDialog(null, JScrollPane(area), title, JOptionPane.ERROR_MESSAGE)
+		JOptionPane.showMessageDialog(null, multiLineText(text, TEXT_ROWS), title, JOptionPane.ERROR_MESSAGE)
 	}
 	try {
 		if (SwingUtilities.isEventDispatchThread()) show() else SwingUtilities.invokeAndWait(show)

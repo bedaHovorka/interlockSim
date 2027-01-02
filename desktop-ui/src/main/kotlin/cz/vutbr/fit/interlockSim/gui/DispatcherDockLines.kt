@@ -27,7 +27,9 @@ data class DispatcherDockValues(
 	val lastSilentCycle: LastSilentCycle?,
 	val reachability: LlmReachability? = null,
 	/** The trains that wait for the dispatcher, with their last refusal (Issue #1937); `null` when the run has no such values. */
-	val waitingTrains: List<WaitingTrain>? = null
+	val waitingTrains: List<WaitingTrain>? = null,
+	/** The run ended: these are its last values, and the waiting lines are headed "At run end:" (Issue #1990). */
+	val atRunEnd: Boolean = false
 )
 
 /**
@@ -88,6 +90,9 @@ object DispatcherDockLines {
 	/** The lines of the [waiting] trains: at most [MAX_WAITING_LINES], and then how many more there are. */
 	fun waitingLines(waiting: List<WaitingTrain>?): List<String> =
 		listed(waiting, MAX_WAITING_LINES) { "${it.trainId}: ${refusalText(it.refusal)}" }
+
+	/** The first waiting line once the run ended (Issue #1990). */
+	const val AT_RUN_END: String = "At run end:"
 
 	/** The [waiting] trains with the full reason of each refusal and its time, for the tooltip. */
 	fun waitingDetails(waiting: List<WaitingTrain>?): List<String> =

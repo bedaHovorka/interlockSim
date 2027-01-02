@@ -119,6 +119,8 @@ internal class SimulationRunWiring(
 	 */
 	fun contextReplaced() {
 		runEndDisplay?.contextReplaced()
+		// Issue #1990: "No dispatcher" belonged to the replaced context's run.
+		dispatcherControlPanel.hasDispatcher = true
 	}
 
 	/**
@@ -181,9 +183,9 @@ internal class SimulationRunWiring(
 	/**
 	 * One last dashboard poll, then stop (Issue #675). It reads the run record after any stop and
 	 * retries a missing one briefly (Issue #1326): since Issue #1586 STOPPED comes after the simulation thread
-	 * ended, so only a run whose RunEnded never came (an abandoned run) misses it. The cause only picks the label
-	 * when no record comes:
-	 * "stopped manually" for a manual stop, else a dash.
+	 * ended, so only a run whose RunEnded never came (an abandoned run) misses it. [manual] makes the end cause read
+	 * MANUAL_STOP, as the run JSON does (Issue #1990); it is `false` for an abandoned run, whose run JSON reads
+	 * ENGINE_STALLED also after a user stop.
 	 */
 	fun stopDashboard(manual: Boolean) {
 		dashboardPanel.stop(manual = manual)
@@ -347,6 +349,7 @@ internal class SimulationRunWiring(
 		try {
 			val modeState = context.scope.getOrNull<DispatcherModeState>()
 			if (modeState != null) {
+				dispatcherControlPanel.hasDispatcher = DispatcherRunSummaries.wiresDispatcher(context.scope)
 				dispatcherControlPanel.modeState = modeState
 				// The operator's combo-box selection propagates to the shared DispatcherModeState override.
 				// In SEMI_AUTO mode each decision waits as a non-modal row in the dock (Issue #1619, wired below).

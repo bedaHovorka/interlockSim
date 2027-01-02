@@ -52,8 +52,7 @@ internal data class ContentionLine(
  * the last published open contentions and -- on the final poll -- the run record, when the run has
  * reached `RunEnded` (Issue #1326).
  *
- * @property stoppedManually the run was stopped manually and the final poll found no record, even after
- *   its bounded retries: the run was stopped before it ended
+ * @property stoppedManually the run's end cause is a manual stop (set on the final poll)
  * @since Issue #675 (Goal 6 SP3)
  */
 internal data class DashboardReading(
@@ -69,9 +68,9 @@ internal data class DashboardReading(
  *
  * The stall and the end cause come from the [RunRecord] the final poll read; until then they show a
  * dash. With the train-wait metric group off the capacity-pressure figures (queued, blocked, open
- * contentions) are not collected and show a dash, never a misleading zero. When a manual stop's final
- * poll found no record, the end cause reads "stopped manually"; a natural stop without a record shows a
- * dash (Issue #1326).
+ * contentions) are not collected and show a dash, never a misleading zero. After a manual stop the end cause
+ * reads MANUAL_STOP, as the run JSON says (Issue #1990), also for a stalled run that returned, whose stall line
+ * stays; a natural stop or an abandoned run without a record shows a dash (Issue #1326).
  *
  * @since Issue #675 (Goal 6 SP3)
  */
@@ -129,7 +128,7 @@ internal data class DashboardText(
 				openContentions = "Open contentions: ${pressure(reading, s.openContentions)}",
 				contentionDetail = if (reading.trainWaitEnabled) contentionDetail(reading.contentions) else null,
 				stall = stallText(reading.runEnd),
-				endCause = if (reading.stoppedManually) "End: stopped manually" else endCauseText(reading.runEnd),
+				endCause = endCauseText(reading.runEnd, reading.stoppedManually),
 				time = "t = ${fixed(s.time, 1)} s"
 			)
 		}
@@ -159,7 +158,13 @@ internal data class DashboardText(
 				record.stall?.let { "Stall: yes (${it.knot.sorted().joinToString(", ")})" } ?: "Stall: none"
 			}
 
-		private fun endCauseText(record: RunRecord?): String = "End: ${record?.classification?.name ?: NONE}"
+		private fun endCauseText(
+			record: RunRecord?,
+			stoppedManually: Boolean
+		): String {
+			val cause = if (stoppedManually) RunEndCause.MANUAL_STOP.name else record?.classification?.name
+			return "End: ${cause ?: NONE}"
+		}
 	}
 }
 
@@ -286,10 +291,10 @@ class MetricsDashboardPanel : JPanel() {
 	 * The last poll reads the run record after every stop: the stall and the end cause come from it
 	 * whenever the run reached `RunEnded`. A final poll without a record retries the read (both stop
 	 * kinds; [stop] runs before the simulation thread has delivered `RunEnded` after a manual stop).
-	 * Without a record after the retries, the end cause reads "stopped manually" after a manual stop
-	 * and a dash otherwise (Issue #1326).
+	 * After a manual stop the end cause reads MANUAL_STOP; without a record after the retries
+	 * of a natural stop it reads a dash (Issue #1326).
 	 *
-	 * @param manual whether the user stopped the run; it only chooses the label when no record exists
+	 * @param manual whether the run's end cause is a manual stop
 	 * @since Issue #675 (Goal 6 SP3)
 	 */
 	fun stop(manual: Boolean) {
@@ -353,6 +358,9 @@ class MetricsDashboardPanel : JPanel() {
 	/** Whether the polling timer is running. @since Issue #675 (Goal 6 SP3) */
 	val isPolling: Boolean get() = timer.isRunning
 
+	/** Whether a run is still attached: false once the final poll of [stop] was shown, or after [detach]. */
+	internal val hasOpenRun: Boolean get() = run != null
+
 	/** The text currently shown by the label named [labelName]. @since Issue #675 (Goal 6 SP3) */
 	fun textOf(labelName: String): String = labels.getValue(labelName).text
 
@@ -397,7 +405,7 @@ class MetricsDashboardPanel : JPanel() {
 					retryRecord(current)
 					return
 				}
-				val shown = if (final) reading?.copy(stoppedManually = current.manualStop && reading.runEnd == null) else reading
+				val shown = if (final) reading?.copy(stoppedManually = current.manualStop) else reading
 				shown?.let { show(DashboardText.of(it)) }
 				afterPoll(current, final)
 			}

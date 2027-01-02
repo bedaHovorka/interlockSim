@@ -215,6 +215,17 @@ class DispatcherControlPanelTest {
 	}
 
 	@Test
+	fun `without a dispatcher the mode box and the Why button stay disabled`() {
+		SwingUtilities.invokeAndWait {
+			panel.hasDispatcher = false
+			panel.modeState = DispatcherModeState()
+
+			assertThat(findComboBox().isEnabled, name = "mode box").isFalse()
+			assertThat(findButton("Why this route?").isEnabled, name = "Why button").isFalse()
+		}
+	}
+
+	@Test
 	fun `clicking 'Why this route' calls onRationale callback`() {
 		val capturedRationales = mutableListOf<List<String>>()
 

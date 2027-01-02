@@ -34,8 +34,8 @@ import org.junit.jupiter.params.provider.CsvSource
  * Round 2's third verification run ended at simTime 72.0 s of a requested 600 s and still exited 0.
  * That matters beyond this PR: #847's sweep would count such a run as a valid data point.
  *
- * Reached-vs-requested simulated time is the one signal available on every headless path without
- * touching `core/`, so that is what this checks.
+ * Reached-vs-requested simulated time is the one signal available on every headless path, so that is
+ * what this checks, with the rule of `RunRecordJsonWriter.reachedHorizon` in `:core` (Issue #1990).
  *
  * @since Issue #847 (round 3)
  */
@@ -58,15 +58,8 @@ class RunCompletionCheckTest {
 		requested: Double,
 		expected: RunOutcome
 	) {
-		assertThat(RunCompletionCheck.evaluate(reached, requested, toleranceSeconds = 1.0))
+		assertThat(RunCompletionCheck.evaluate(reached, requested))
 			.isEqualTo(expected)
-	}
-
-	@Test
-	@DisplayName("exactly one tolerance short still counts as completed")
-	fun boundaryIsInclusive() {
-		assertThat(RunCompletionCheck.evaluate(599.0, 600.0, toleranceSeconds = 1.0))
-			.isEqualTo(RunOutcome.COMPLETED)
 	}
 
 	/**
@@ -85,7 +78,7 @@ class RunCompletionCheckTest {
 	}
 
 	@Test
-	@DisplayName("the default tolerance scales with the requested end time")
+	@DisplayName("the tolerance scales with the requested end time")
 	fun defaultToleranceScalesWithRequestedEndTime() {
 		// 5% of 600s = 30s: absorbs a normal early stop, still an order of magnitude tighter than
 		// round 2's 72s deadlock.
@@ -101,14 +94,6 @@ class RunCompletionCheckTest {
 	@DisplayName("a non-positive requested end time is a caller error, not an early termination")
 	fun rejectsNonPositiveRequestedEndTime() {
 		assertThrows<IllegalArgumentException> { RunCompletionCheck.evaluate(0.0, 0.0) }
-	}
-
-	@Test
-	@DisplayName("a negative tolerance is a caller error")
-	fun rejectsNegativeTolerance() {
-		assertThrows<IllegalArgumentException> {
-			RunCompletionCheck.evaluate(10.0, 600.0, toleranceSeconds = -1.0)
-		}
 	}
 
 	@Test

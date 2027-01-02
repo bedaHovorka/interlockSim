@@ -33,8 +33,8 @@ import javax.swing.event.ListDataListener
  * Warning log panel that lists the warnings of a run and the notices about the layout.
  *
  * Each row in the list shows:
- * - A severity icon: ⚠ for a CRITICAL warning, ℹ for an advisory WARNING (a train still queued
- *   when the run stopped, Issue #1331), which is also drawn in the list's normal color
+ * - A severity icon: ⚠ for a CRITICAL warning and for a notice about the layout, ℹ for another advisory
+ *   WARNING (a train still queued when the run stopped, Issue #1331); only CRITICAL rows are drawn in red
  * - Simulation time of detection (formatted as `T=XX.XXs`)
  * - Involved trains (e.g. `[Train-A vs Train-B]`)
  * - A brief message describing the hazard type
@@ -210,10 +210,13 @@ class WarningPanel : JPanel() {
 				}
 
 				is CollisionWarning.RunNotice -> {
-					if (warning.kind == LAYOUT_NOTICE_KIND) "ℹ ${warning.text}" else "ℹ $time  ${warning.text}"
+					if (warning.kind == LAYOUT_NOTICE_KIND) "${warningMark()} ${warning.text}" else "ℹ $time  ${warning.text}"
 				}
 			}
 		}
+
+		/** The warning sign, or "!" when the font of the row cannot draw it. */
+		private fun warningMark(): String = if (font.canDisplay('⚠')) "⚠" else "!"
 
 		private fun formatTooltip(warning: CollisionWarning): String =
 			when (warning) {

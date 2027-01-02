@@ -163,8 +163,11 @@ class MenuBar : JMenuBar() {
 				// Unexpected error during parsing
 				JOptionPane.showMessageDialog(
 					this@MenuBar,
-					"Failed to open file: ${exception.message}\n\n" +
-						"An unexpected error occurred while loading the file.",
+					multiLineText(
+						"Failed to open file: ${exception.message}\n\n" +
+							"An unexpected error occurred while loading the file.",
+						8
+					),
 					"Cannot Open File",
 					JOptionPane.ERROR_MESSAGE
 				)
@@ -586,6 +589,7 @@ internal fun startSimulationFromFile(
 	frame.modificationTracker.markClean()
 	frame.modificationTracker.setCurrentFile(null)
 	frame.setContext(simContext)
+	frame.showRunFileName(sourceFile.name)
 	// Issue #1586: setContext stops a running run, which ends only when its STOPPED is handled; start after it.
 	frame.startSimulationWhenStopped(runName, recipe)
 }

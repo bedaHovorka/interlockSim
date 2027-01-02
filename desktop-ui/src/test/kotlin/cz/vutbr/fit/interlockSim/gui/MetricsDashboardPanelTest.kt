@@ -126,6 +126,17 @@ class MetricsDashboardPanelTest {
 		assertThat(fake.runRecordReads.get()).isGreaterThanOrEqualTo(reads)
 	}
 
+	/** Waits until [p] has processed its last poll of the run and dropped the run. */
+	private fun awaitRunClosed(p: MetricsDashboardPanel) {
+		val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(AWAIT_BUDGET_SECONDS)
+		var open = true
+		while (open && System.nanoTime() < deadline) {
+			onEdt { open = p.hasOpenRun }
+			if (open) Thread.sleep(20)
+		}
+		assertThat(open).isFalse()
+	}
+
 	@Nested
 	@DisplayName("DashboardText formatting")
 	inner class Formatting {
@@ -256,7 +267,7 @@ class MetricsDashboardPanelTest {
 
 		@Test
 		@Timeout(value = POLLING_TEST_TIMEOUT_SECONDS, unit = TimeUnit.SECONDS)
-		@DisplayName("a natural stop without a record shows a dash for the end cause, never stopped manually")
+		@DisplayName("a natural stop without a record shows a dash for the end cause, never a manual stop")
 		fun naturalStopWithoutRecordShowsDash() {
 			val fake = FakeMetricsCollectionService()
 			fake.published = snapshot
@@ -268,9 +279,10 @@ class MetricsDashboardPanelTest {
 
 			onEdt { p.stop(manual = false) }
 			awaitReads(fake, readsBefore + 1 + MetricsDashboardPanel.RECORD_RETRIES)
-			awaitText(p, MetricsDashboardPanel.CONFLICTS_NAME, "Conflicts: 11")
-			flushEDT()
+			// Only the last retry's done() shows the end cause as it stays (#1942).
+			awaitRunClosed(p)
 
+			assertThat(p.textOf(MetricsDashboardPanel.CONFLICTS_NAME)).isEqualTo("Conflicts: 11")
 			assertThat(p.textOf(MetricsDashboardPanel.END_CAUSE_NAME)).isEqualTo(DashboardText.EMPTY.endCause)
 			assertThat(p.textOf(MetricsDashboardPanel.STALL_NAME)).isEqualTo(DashboardText.EMPTY.stall)
 			assertThat(fake.runEndSummaryReads.get()).isEqualTo(0)
@@ -278,8 +290,8 @@ class MetricsDashboardPanelTest {
 
 		@Test
 		@Timeout(value = POLLING_TEST_TIMEOUT_SECONDS, unit = TimeUnit.SECONDS)
-		@DisplayName("a manual stop after RunEnded shows the record's end cause and stall")
-		fun manualStopAfterRunEndedShowsRecord() {
+		@DisplayName("a manual stop of a stalled run shows MANUAL_STOP and keeps the stall line")
+		fun manualStopOfStalledRunShowsManualStopAndStall() {
 			val fake = FakeMetricsCollectionService()
 			fake.published = snapshot
 			val p = newPanel()
@@ -288,9 +300,9 @@ class MetricsDashboardPanelTest {
 			fake.record = record(RunEndClassification.STALLED, RunStall(listOf("t1", "t2"), setOf("t2", "t1"), 3, 99.0))
 
 			onEdt { p.stop(manual = true) }
-			awaitText(p, MetricsDashboardPanel.END_CAUSE_NAME, "STALLED")
+			awaitText(p, MetricsDashboardPanel.STALL_NAME, "Stall: yes") // the record was read
 
-			assertThat(p.textOf(MetricsDashboardPanel.END_CAUSE_NAME)).isEqualTo("End: STALLED")
+			assertThat(p.textOf(MetricsDashboardPanel.END_CAUSE_NAME)).isEqualTo("End: MANUAL_STOP")
 			assertThat(p.textOf(MetricsDashboardPanel.STALL_NAME)).isEqualTo("Stall: yes (t1, t2)")
 			assertThat(p.isPolling).isFalse()
 			assertThat(fake.runEndSummaryReads.get()).isEqualTo(0)
@@ -298,7 +310,7 @@ class MetricsDashboardPanelTest {
 
 		@Test
 		@Timeout(value = POLLING_TEST_TIMEOUT_SECONDS, unit = TimeUnit.SECONDS)
-		@DisplayName("a record that arrives just after a manual stop is shown, not stopped manually")
+		@DisplayName("a record that arrives just after a manual stop is read and shows the cause of the run JSON")
 		fun recordArrivingAfterManualStopIsShown() {
 			val fake = FakeMetricsCollectionService()
 			fake.published = snapshot
@@ -322,14 +334,13 @@ class MetricsDashboardPanelTest {
 			fake.record = record(RunEndClassification.TERMINATED_EARLY)
 			gate.countDown()
 
-			awaitText(p, MetricsDashboardPanel.END_CAUSE_NAME, "TERMINATED_EARLY")
-			assertThat(p.textOf(MetricsDashboardPanel.END_CAUSE_NAME)).isEqualTo("End: TERMINATED_EARLY")
-			assertThat(p.textOf(MetricsDashboardPanel.STALL_NAME)).isEqualTo("Stall: none")
+			awaitText(p, MetricsDashboardPanel.STALL_NAME, "Stall: none") // the record was read
+			assertThat(p.textOf(MetricsDashboardPanel.END_CAUSE_NAME)).isEqualTo("End: MANUAL_STOP")
 		}
 
 		@Test
 		@Timeout(value = POLLING_TEST_TIMEOUT_SECONDS, unit = TimeUnit.SECONDS)
-		@DisplayName("a manual stop whose record never comes says stopped manually after the bounded retries")
+		@DisplayName("a manual stop whose record never comes says MANUAL_STOP after the bounded retries")
 		fun manualStopWithoutRecordAfterRetries() {
 			val fake = FakeMetricsCollectionService()
 			fake.published = snapshot
@@ -339,9 +350,9 @@ class MetricsDashboardPanelTest {
 			val readsBefore = fake.runRecordReads.get()
 
 			onEdt { p.stop(manual = true) }
-			awaitText(p, MetricsDashboardPanel.END_CAUSE_NAME, "stopped manually")
+			awaitText(p, MetricsDashboardPanel.END_CAUSE_NAME, "MANUAL_STOP")
 
-			assertThat(p.textOf(MetricsDashboardPanel.END_CAUSE_NAME)).isEqualTo("End: stopped manually")
+			assertThat(p.textOf(MetricsDashboardPanel.END_CAUSE_NAME)).isEqualTo("End: MANUAL_STOP")
 			assertThat(fake.runRecordReads.get() - readsBefore)
 				.isEqualTo(1 + MetricsDashboardPanel.RECORD_RETRIES)
 		}

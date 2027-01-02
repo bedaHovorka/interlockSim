@@ -145,8 +145,10 @@ modes (#1421); it polls only in simulation mode and is cleared in editing mode. 
 after any stop (natural or manual), makes that final poll, which reads the record (set at
 `RunEnded`) for the stall and the end cause. Since #1586 the monitor thread publishes STOPPED only after the
 simulation thread ended (and joined the dispatcher thread), so `RunEnded` has come for every run that returned; a
-final poll without a record (an abandoned run) still re-reads it from a one-shot timer (10 × 100 ms). With
-no record after that, the end cause reads "stopped manually" after a manual stop and "–" otherwise (#1326). With `MetricGroup.TRAIN_WAIT` off, Queued, Blocked and
+final poll without a record (an abandoned run) still re-reads it from a one-shot timer (10 × 100 ms). After a
+manual stop the end cause reads MANUAL_STOP, as the run JSON does, also for a stalled run, whose stall line stays
+(#1990). A hung run
+that the watchdog abandons is no manual stop: with no record it reads "–", as after a natural stop (#1326). With `MetricGroup.TRAIN_WAIT` off, Queued, Blocked and
 Open contentions show "–" (not measured).
 
 **Operator display of a failed run (#1622):** at STOPPED the dashboard also shows the run line ("Run clean" /

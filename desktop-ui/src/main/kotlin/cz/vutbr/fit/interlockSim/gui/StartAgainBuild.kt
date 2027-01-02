@@ -58,7 +58,7 @@ internal fun showSimulationStartFailedDialog(
 ) {
 	JOptionPane.showMessageDialog(
 		owner,
-		"Failed to start simulation: ${failure.message}\n\nEnsure the file is a valid railway network XML.",
+		multiLineText("Failed to start simulation: ${failure.message}\n\nEnsure the file is a valid railway network XML.", 8),
 		"Cannot Start Simulation",
 		JOptionPane.ERROR_MESSAGE
 	)

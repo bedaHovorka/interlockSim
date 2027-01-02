@@ -15,6 +15,7 @@ import assertk.assertions.contains
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isTrue
+import cz.vutbr.fit.interlockSim.gui.layoutNotice
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
 import cz.vutbr.fit.interlockSim.sim.collision.CollisionWarning
 import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
@@ -214,6 +215,20 @@ class WarningPanelTest {
 		val criticalCell = renderer.getListCellRendererComponent(list, reservation, 1, false, false) as JLabel
 		assertThat(criticalCell.text).contains("ReservationConflict")
 		assertThat(criticalCell.foreground).isEqualTo(WarningPanel.CRITICAL_COLOR)
+	}
+
+	@Test
+	@DisplayName("a layout notice is marked as a warning, not as an information (#1990)")
+	fun rendererMarksLayoutNoticeAsWarning() {
+		val list = JList<CollisionWarning>()
+		val renderer = WarningPanel.WarningCellRenderer()
+
+		val cell = renderer.getListCellRendererComponent(list, layoutNotice("Tracks cross."), 0, false, false) as JLabel
+
+		// A font without the sign gets "!" instead, so the row never starts with a box.
+		val mark = if (cell.font.canDisplay('⚠')) "⚠" else "!"
+		assertThat(cell.text).isEqualTo("$mark Tracks cross.")
+		assertThat(cell.foreground).isEqualTo(list.foreground)
 	}
 
 	@Test

@@ -75,7 +75,7 @@ class DispatcherControlPanel : JPanel() {
 	private val modeComboBox: JComboBox<DispatcherMode> = JComboBox(DispatcherMode.values())
 
 	/** Active mode indicator (visual circle). */
-	private val activeIndicator: JLabel = JLabel("● Active")
+	private val activeIndicator: JLabel = JLabel(ACTIVE_TEXT)
 
 	/** "Why this route?" button to display rationale for last decision. */
 	private val whyButton: JButton = JButton("Why this route?")
@@ -137,6 +137,19 @@ class DispatcherControlPanel : JPanel() {
 	private var lastDecisionRationale: List<String> = emptyList()
 
 	/**
+	 * Whether the run wired a dispatcher. Without one the indicator reads "No dispatcher" in grey, whatever the mode,
+	 * and the mode box and "Why this route?" are disabled (Issue #1990). A replaced context resets it to `true`.
+	 * EDT only.
+	 */
+	var hasDispatcher: Boolean = true
+		set(value) {
+			field = value
+			activeIndicator.text = if (value) ACTIVE_TEXT else NO_DISPATCHER_TEXT
+			if (!value) activeIndicator.foreground = Color.GRAY
+			enableControls()
+		}
+
+	/**
 	 * The [DispatcherModeState] instance currently wired to this panel, or `null`.
 	 *
 	 * Setting this property:
@@ -157,15 +170,18 @@ class DispatcherControlPanel : JPanel() {
 
 			if (value != null) {
 				syncUiToMode(value.getEffectiveMode())
-				modeComboBox.isEnabled = true
-				whyButton.isEnabled = true
 			} else {
-				// When value is null: disable controls
-				modeComboBox.isEnabled = false
-				whyButton.isEnabled = false
 				activeIndicator.foreground = Color.GRAY
 			}
+			enableControls()
 		}
+
+	/** The mode box and "Why this route?" act only on a wired mode state of a run with a dispatcher. */
+	private fun enableControls() {
+		val usable = hasDispatcher && modeState != null
+		modeComboBox.isEnabled = usable
+		whyButton.isEnabled = usable
+	}
 
 	/**
 	 * Optional callback invoked when the user selects a new mode from the combo box.
@@ -273,14 +289,18 @@ class DispatcherControlPanel : JPanel() {
 		val values = dockSource?.invoke()
 		show(queueLabel, DispatcherDockLines.queueLine(values?.queues))
 		show(lastCycleLabel, DispatcherDockLines.lastCycleLine(values?.lastSilentCycle))
-		showWaiting(if (values == null) emptyList() else values.waitingTrains)
+		showWaiting(if (values == null) emptyList() else values.waitingTrains, values?.atRunEnd == true)
 		val unreachable = DispatcherDockLines.unreachableLine(values?.reachability)
 		show(unreachableLabel, unreachable.orEmpty())
 		if (unreachableRow.isVisible != (unreachable != null)) unreachableRow.isVisible = unreachable != null
 	}
 
-	private fun showWaiting(waiting: List<WaitingTrain>?) {
-		waitingLines = DispatcherDockLines.waitingLines(waiting)
+	private fun showWaiting(
+		waiting: List<WaitingTrain>?,
+		atRunEnd: Boolean
+	) {
+		val lines = DispatcherDockLines.waitingLines(waiting)
+		waitingLines = if (atRunEnd && waiting != null) listOf(DispatcherDockLines.AT_RUN_END) + lines else lines
 		val text = MODEL_LINE_TAG + waitingLines.joinToString("<br>") { htmlEscaped(it) } + MODEL_LINE_END
 		if (waitingLabel.text != text) waitingLabel.text = text
 		val details =
@@ -338,6 +358,7 @@ class DispatcherControlPanel : JPanel() {
 	 * Must be called from the EDT.
 	 */
 	private fun updateIndicator(mode: DispatcherMode) {
+		if (!hasDispatcher) return
 		activeIndicator.foreground =
 			when (mode) {
 				DispatcherMode.AUTO -> Color.GREEN
@@ -370,6 +391,9 @@ class DispatcherControlPanel : JPanel() {
 	}
 
 	companion object {
+		private const val ACTIVE_TEXT = "● Active"
+		private const val NO_DISPATCHER_TEXT = "● No dispatcher"
+
 		/**
 		 * The width the wrapped model line may take, in pixels: the dock width ([SideDock.DOCK_WIDTH]) minus the
 		 * margins the row's FlowLayout and the label's insets keep between them, so the wrapped line stays within the
