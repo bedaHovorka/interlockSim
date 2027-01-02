@@ -944,17 +944,24 @@ class Frame internal constructor(
 			}
 		}
 
+	/** Says why [context] has no dispatcher, if [reasons] names any; `false` when [context] is no longer shown. */
+	private fun showNoDispatcherIfAny(
+		context: SimulationContext,
+		reasons: List<String>
+	): Boolean {
+		if (reasons.isEmpty()) return true
+		showNoDispatcher(reasons)
+		// The dialog runs an event loop of its own: another context can be shown when it returns.
+		return currentSimulationContext === context
+	}
+
 	/** The rest of [startSimulation] for [context], once its LLM run preflight passed (Issue #1626). EDT only. */
 	private fun launchRun(
 		context: SimulationContext,
 		runName: String?
 	) {
 		val findings = fileRunFindingsOf(context)
-		if (findings != null && findings.noDispatcherReasons.isNotEmpty()) {
-			showNoDispatcher(findings.noDispatcherReasons)
-			// The dialog runs an event loop of its own: another context can be shown when it returns.
-			if (currentSimulationContext !== context) return
-		}
+		if (!showNoDispatcherIfAny(context, findings?.noDispatcherReasons.orEmpty())) return
 		runWiring.stageRunName(runName)
 
 		// Register collision warning listener BEFORE context.run() is called (Issue #616).
