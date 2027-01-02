@@ -223,17 +223,28 @@ class RunPreflightGateTest : KoinTestBase() {
 			}
 
 		gate.startAfterPreflight(llmContext(), onRefused = { events += "refused" }, start = recordStart("first"))
-		assertFailure { tasks.removeFirst().run() }.isInstanceOf(AssertionError::class)
+		tasks.removeFirst().run()
 
 		assertThat(gate.isPending, name = "still pending").isFalse()
 		broken = false
 		gate.startAfterPreflight(llmContext(), start = recordStart("retry"))
 		tasks.removeFirst().run()
 		assertThat(events).containsExactly(
-			"present on EDT=false: LLM preflight failed: the check ended with an error; see the log",
+			"present on EDT=false: LLM preflight failed: check broke",
 			"refused",
 			"start retry"
 		)
+	}
+
+	@Test
+	fun `a worker that cannot be started leaves no preflight pending (#2015)`() {
+		val gate = RunPreflightGate(presenter, worker = { throw OutOfMemoryError("no thread") })
+
+		assertFailure { gate.startAfterPreflight(llmContext(), start = recordStart("first")) }
+			.isInstanceOf(OutOfMemoryError::class)
+
+		assertThat(gate.isPending, name = "still pending").isFalse()
+		assertThat(events).isEmpty()
 	}
 
 	private companion object {

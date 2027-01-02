@@ -11,10 +11,13 @@ package cz.vutbr.fit.interlockSim.gui
 
 import assertk.assertFailure
 import assertk.assertThat
+import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNull
+import assertk.assertions.isSameInstanceAs
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.context.SimulationContext
+import cz.vutbr.fit.interlockSim.exceptions.EngineRetryBoundException
 import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_MILLIS
 import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
 import cz.vutbr.fit.interlockSim.testutil.HOLD_GUARD_SECONDS
@@ -52,6 +55,39 @@ class SimulationControllerFailedStartTest {
 	}
 
 	@Test
+	fun `a start that throws keeps startPaused for the next start`() {
+		every { context.scope } throws AssertionError("no scope")
+		val controller = SimulationController()
+		controller.startPaused = true
+
+		assertFailure { controller.start(context) }.isInstanceOf(AssertionError::class)
+
+		assertThat(controller.startPaused, name = "flag kept").isTrue()
+	}
+
+	@Test
+	fun `a RUNNING callback failure is the recorded end of the run, not a user stop`() {
+		every { context.run(ofType<CoreSimulationController>()) } answers {
+			blockSim.await(HOLD_GUARD_SECONDS, TimeUnit.SECONDS)
+		}
+		val failure = EngineRetryBoundException(IllegalStateException("display"))
+		val stopped = CountDownLatch(1)
+		val controller =
+			SimulationController(
+				onStateChanged = { state ->
+					if (state == SimulationController.SimulationStatus.RUNNING) throw failure
+					stopped.countDown()
+				}
+			)
+
+		assertFailure { controller.start(context) }.isInstanceOf(EngineRetryBoundException::class)
+
+		assertThat(stopped.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS), name = "STOPPED published").isTrue()
+		assertThat(controller.lastRunEnd?.failure, name = "recorded failure").isSameInstanceAs(failure)
+		assertThat(controller.lastRunEnd?.stoppedByUser, name = "stopped by the user").isEqualTo(false)
+	}
+
+	@Test
 	fun `a RUNNING callback that throws stops the run, STOPPED is published, and a later Start works`() {
 		every { context.run(ofType<CoreSimulationController>()) } answers {
 			blockSim.await(HOLD_GUARD_SECONDS, TimeUnit.SECONDS)
@@ -74,6 +110,7 @@ class SimulationControllerFailedStartTest {
 
 		assertThat(stopped.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS), name = "STOPPED published").isTrue()
 		awaitTrueWithin("the monitor did not clear the runner", HANG_GUARD_MILLIS) { controller.runner == null }
+		assertThat(controller.lastRunEnd?.stoppedByUser, name = "stopped by the user").isEqualTo(false)
 		assertLaterStartRuns(controller)
 	}
 

@@ -10,6 +10,7 @@
 
 package cz.vutbr.fit.interlockSim.gui
 
+import cz.vutbr.fit.interlockSim.RunFailureEnd
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
 import cz.vutbr.fit.interlockSim.context.HostRunEnd
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
@@ -141,8 +142,8 @@ internal class SimulationController(
 	/**
 	 * Whether the next [start] begins paused (Issue #1729 F1): the new runner is paused before its thread starts, so the
 	 * run holds at its first before-event hook until Resume or a step, and an operator can set SEMI_AUTO before the
-	 * first row. Consumed by that start: a Start again runs at once. The flag belongs to the thread that calls
-	 * [start]: it is read and cleared there, before the runner's thread starts.
+	 * first row. Consumed by that start: a Start again runs at once. A start that throws before the run thread started
+	 * keeps it. The flag belongs to the thread that calls [start]: it is read and cleared there.
 	 */
 	var startPaused: Boolean = false
 
@@ -201,11 +202,18 @@ internal class SimulationController(
 		try {
 			announceRunning(newRunner)
 			announced = true
+		} catch (t: Throwable) {
+			// Issue #2015: recorded before stop(), which would make the run's end a user stop (first writer wins).
+			newRunner.runEnd.record(HostRunEnd.ended(RunFailureEnd.failureOf(t)))
+			throw t
 		} finally {
 			// Issue #2015: the simulation thread already runs, so the run is stopped and the monitor publishes its
 			// STOPPED like that of any other run.
-			if (!announced) stop()
-			launchMonitorThread(newRunner)
+			try {
+				if (!announced) stop()
+			} finally {
+				launchMonitorThread(newRunner)
+			}
 		}
 	}
 
@@ -216,10 +224,7 @@ internal class SimulationController(
 	) {
 		newRunner.joinBoundOverride = joinBoundOverride
 		newRunner.speedMultiplier = desiredSpeed
-		if (startPaused) {
-			newRunner.isPaused = true
-			startPaused = false
-		}
+		if (startPaused) newRunner.isPaused = true
 		runner = newRunner
 		val mainProcess = (context as? DefaultSimulationContext)?.mainProcess
 		val controllable = mainProcess as? SpeedControllable
@@ -247,6 +252,8 @@ internal class SimulationController(
 		// Start synchronously BEFORE enabling the Stop button or launching the monitor
 		// thread. This ensures stopSimulation() always has a live thread to interrupt.
 		newRunner.start()
+		// Issue #2015: consumed only by a run that started.
+		startPaused = false
 	}
 
 	/** Registers the speed listener of the started [newRunner] and publishes RUNNING. */

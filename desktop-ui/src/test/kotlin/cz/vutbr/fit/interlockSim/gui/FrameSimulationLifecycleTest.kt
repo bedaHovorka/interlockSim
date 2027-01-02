@@ -14,6 +14,7 @@ package cz.vutbr.fit.interlockSim.gui
 import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.contains
+import assertk.assertions.containsExactly
 import assertk.assertions.doesNotContain
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
@@ -341,6 +342,49 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		}
 		assertThat(ran.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS), name = "the later run ran").isTrue()
 		frame.stopSimulationAndAwaitStopped()
+	}
+
+	@Test
+	@DisplayName("a start that fails before the run thread is reported and Start again stays enabled (#2015)")
+	fun aFailedStartIsReportedAndCanBeStartedAgain() {
+		assertFailedStartCanBeRepeated(IllegalStateException("no thread"))
+	}
+
+	@Test
+	@DisplayName("an Error before the run thread leaves Start again enabled (#2015)")
+	fun aStartThatThrowsAnErrorCanBeStartedAgain() {
+		assertFailedStartCanBeRepeated(AssertionError("no thread"))
+	}
+
+	/** Starts a context whose scope throws [failure] inside [SimulationRunner.start], then checks the window. */
+	private fun assertFailedStartCanBeRepeated(failure: Throwable) {
+		val mockContext = createMockShuntingContext()
+		val context =
+			object : SimulationContext by mockContext {
+				override val scope
+					get() =
+						if (Throwable().stackTrace.any { it.className == SimulationRunner::class.java.name }) {
+							throw failure
+						} else {
+							mockContext.scope
+						}
+			}
+		val reported = CopyOnWriteArrayList<Throwable>()
+
+		runOnEDT {
+			frame.showStartFailure = { reported += it }
+			frame.setContext(context)
+			val thrown = runCatching { frame.startSimulation("run") { createMockShuntingContext() } }.exceptionOrNull()
+
+			assertThat(frame.runInFlight, name = "run in flight").isFalse()
+			assertThat((frame.jMenuBar as MenuBar).startAgainEnabled, name = "Start again enabled").isTrue()
+			if (failure is Exception) {
+				assertThat(reported.toList(), name = "reported").containsExactly(failure)
+			} else {
+				assertThat(thrown, name = "the Error reaches the caller").isEqualTo(failure)
+			}
+		}
+		mockContext.close()
 	}
 
 	// ── the Timeline after a restart (#2015) ──────────────────────────────────

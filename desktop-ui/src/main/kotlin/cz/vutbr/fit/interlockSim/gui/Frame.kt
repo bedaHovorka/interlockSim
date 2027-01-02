@@ -984,6 +984,7 @@ class Frame internal constructor(
 		// Issue #2015: a run started again on the shown context starts with an empty Timeline.
 		eventTimelinePanel?.clearEvents()
 
+		var launched = false
 		try {
 			// Issue #1421: a fresh clock source per run, so a second run on this context starts at zero.
 			// Attached before start, so the tracker sees the run's first events too.
@@ -1034,8 +1035,15 @@ class Frame internal constructor(
 				statusBar.setPaused(startedPaused)
 				controlPanel.showPaused(startedPaused)
 			}
+			launched = true
 		} catch (e: Exception) {
 			logger.error(e) { "Failed to start simulation" }
+			showStartFailure(e)
+		} finally {
+			// Issue #2015: also after an Error; a run that got as far as RUNNING reports STOPPED, which does this.
+			if (!launched && !runEnds.inFlight) {
+				showStartAgain(freshContexts.canStartAgain(currentSimulationContext, running = false))
+			}
 		}
 	}
 
