@@ -19,7 +19,7 @@ the owner, so its report ends with its open questions; only the broker as a sepa
 | `java-senior-dev` | Nothing (analysis only) | Regression against the Java baseline (git tag `java`); null-safety questions | Nothing | sonnet |
 | `qa-engineer` | Nothing (advises) | GUI change, test plan, regression check, UX and accessibility review; a new or changed Python or Bash script, run as its user does; a check of evidence for the skill `customer-view`; the retest in the skill `llm-bugfix` | Test plans, scenarios, test data; no automated tests | sonnet |
 | `project-assistant` | Nothing (data only; the traffic-simulation-expert rules on its questions) | Past numbers and existing issues for a plan; issues of an approved plan; links, labels and real numbers of a PR; status table; memory list and move | `docs/ESTIMATE_ACTUALS.md`, session memory and ledgers; on GitHub only the issues that an approved plan lists | sonnet |
-| `inter-os-session-broker` | Nothing (carries messages; orders each machine queue by the rank that the owner or the leader gives; the queue holds also when only one system runs) | Work that needs the other operating system: the leader calls it as a helper; for quiet work the owner starts it as a separate session | Nothing in the repository; its ledger `broker.md`; on GitHub only an issue that the owner ordered | sonnet |
+| `inter-os-session-broker` | Only the work order between sessions (machine queues, order of jobs, file clashes), by the rank that the owner or the leader gives, also when only one system runs; else it carries messages | Work that needs the other operating system: the leader calls it as a helper; for quiet work the owner starts it as a separate session | Nothing in the repository; its ledger `broker.md` and, through its script, the open questions and their `CLOSED` lines; on GitHub only an issue that the owner ordered | sonnet |
 | `angry-customer` | Nothing (gives a view) | Through the skill `customer-view`: end of a goal or of an order that a user can see, a new feature, a replan, a vote on the goals | Nothing | haiku |
 | `happy-customer` | Nothing (gives a view) | Together with the `angry-customer`, with the same context sheet | Nothing | haiku |
 | `station-dispatcher-customer` | Nothing (gives a view) | In every customer round, with the same context sheet; its vote has the same weight | Nothing | haiku |
@@ -59,6 +59,16 @@ block reservation, dispatchers, loop scenarios. `core/CLAUDE.md` has its stricte
   forms only the broker gives IDs: every other session, the leader too, uses the ID of the broker's request or writes
   without one. Only in the separate form can the broker ask the owner itself. The leader is the session that the owner
   names; with no other session it is yours.
+- **Open questions.** The broker keeps them, with asker and answerer, until the answer is delivered, and it decides
+  questions about the work order (the owner or the leader can overrule it). A leader that is not the broker, with the
+  broker as a separate session, may decide a minor question that another session has for the owner: it can be undone,
+  it lies inside the approved plan that the asker names, and the role that owns the topic has answered first. Never a
+  merge, close, "ready", push to `develop` or `main`, permission, an action that a hook or a check refused, scope, time
+  box, live run hours, security or veto matter, secrets or data sent out, a change of hooks, settings, agent files,
+  skills, `CLAUDE.md` or this file, an issue outside the plan, deletion of work or worktrees, or a kDisco question. In
+  doubt, and in the helper form, the question stays open for the owner, also in a quiet window. The leader answers
+  "leader decided for the owner". That is no owner approval, and the asker does not pass it on as one. The owner sees it
+  at the next standup (at once if no standup runs); if the owner rejects it, work that builds on it stops at once.
 - **The agent-architect stays on opus.** Do not pass another model when you call it; a hook blocks that.
   The owner wants its designs to come from deep reasoning on a model that is strong at it.
 - **Scripts.** The python-developer writes the Python and Bash scripts and their tests; its file holds the rules for
