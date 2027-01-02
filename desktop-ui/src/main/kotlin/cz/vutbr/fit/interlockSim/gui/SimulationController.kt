@@ -167,6 +167,9 @@ internal class SimulationController(
 	 * 4. Launches a daemon "SimulationMonitor" thread that polls [SimulationRunner.isRunning]
 	 *    and on every run end emits [SimulationStatus.STOPPED] and invokes [onCompleted].
 	 *
+	 * A start that throws (Issue #2015) is passed on to the caller. Before the simulation thread started, nothing
+	 * is kept and no callback follows; after it started, the run is stopped and the monitor thread publishes STOPPED.
+	 *
 	 * @param context The simulation context to run.
 	 */
 	fun start(context: SimulationContext) {
@@ -185,6 +188,32 @@ internal class SimulationController(
 		}
 
 		val newRunner = SimulationRunner(context)
+		var started = false
+		try {
+			prepareAndStartRunner(context, newRunner)
+			started = true
+		} finally {
+			// Issue #2015: a start that threw leaves nothing behind, so a later start works.
+			if (!started) discardUnstartedRunner()
+		}
+
+		var announced = false
+		try {
+			announceRunning(newRunner)
+			announced = true
+		} finally {
+			// Issue #2015: the simulation thread already runs, so the run is stopped and the monitor publishes its
+			// STOPPED like that of any other run.
+			if (!announced) stop()
+			launchMonitorThread(newRunner)
+		}
+	}
+
+	/** Wires [newRunner] to [context] and starts its simulation thread. */
+	private fun prepareAndStartRunner(
+		context: SimulationContext,
+		newRunner: SimulationRunner
+	) {
 		newRunner.joinBoundOverride = joinBoundOverride
 		newRunner.speedMultiplier = desiredSpeed
 		if (startPaused) {
@@ -218,7 +247,10 @@ internal class SimulationController(
 		// Start synchronously BEFORE enabling the Stop button or launching the monitor
 		// thread. This ensures stopSimulation() always has a live thread to interrupt.
 		newRunner.start()
+	}
 
+	/** Registers the speed listener of the started [newRunner] and publishes RUNNING. */
+	private fun announceRunning(newRunner: SimulationRunner) {
 		// Wire speed callback for SimulationRunner speed changes.
 		// The listener is removed when the simulation stops (in stop() or monitor finally).
 		val listener =
@@ -235,8 +267,13 @@ internal class SimulationController(
 		onSpeedChanged(newRunner.speedMultiplier)
 
 		onStateChanged(SimulationStatus.RUNNING)
+	}
 
-		launchMonitorThread(newRunner)
+	/** Takes back what [prepareAndStartRunner] wired for a runner that did not start (Issue #2015). */
+	private fun discardUnstartedRunner() {
+		speedControllable = null
+		detachAgentPacing()
+		runner = null
 	}
 
 	/**

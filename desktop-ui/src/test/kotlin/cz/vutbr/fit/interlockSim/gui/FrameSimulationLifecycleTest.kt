@@ -11,10 +11,12 @@
 
 package cz.vutbr.fit.interlockSim.gui
 
+import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.contains
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
+import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotEqualTo
 import assertk.assertions.isNotNull
 import assertk.assertions.isNull
@@ -37,6 +39,7 @@ import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import javax.swing.JLabel
 import javax.swing.SwingUtilities
 
 /**
@@ -291,6 +294,43 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 			assertThat(frame.clockUpdating, name = "clock timer after STOPPED").isFalse()
 		}
 		assertThat(inFlightAtStart, name = "run in flight right after the start").isTrue()
+	}
+
+	// ── a start that fails after the run began (#2015) ────────────────────────
+
+	@Test
+	@DisplayName("a failure while the window shows RUNNING does not leave a run in flight (#2015)")
+	fun aFailingRunningDisplayDoesNotLeaveTheWindowWaiting() {
+		val first = createMockShuntingContext()
+		runOnEDT {
+			frame.setContext(first)
+			val label =
+				frame.controlPanel.components
+					.filterIsInstance<JLabel>()
+					.first { it.text.startsWith("Status:") }
+			var failed = false
+			label.addPropertyChangeListener("text") {
+				if (!failed && (it.newValue as String).contains("Running")) {
+					failed = true
+					throw AssertionError("status display failed")
+				}
+			}
+			assertFailure { frame.startSimulation("run") }.isInstanceOf(AssertionError::class)
+		}
+
+		frame.awaitRunStopped()
+		awaitTrueWithin("the monitor did not clear the runner", RUNNER_CLEAR_BOUND_MILLIS) {
+			frame.simulationController.runner == null
+		}
+		val second = createMockShuntingContext()
+		val ran = CountDownLatch(1)
+		second.addPropertyChangeListener { _ -> ran.countDown() }
+		runOnEDT {
+			frame.setContext(second)
+			frame.startSimulation("run")
+		}
+		assertThat(ran.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS), name = "the later run ran").isTrue()
+		frame.stopSimulationAndAwaitStopped()
 	}
 
 	// ── Goal 9 SP5 suggestions, without the SC3 + SC4 recording (Issue #1454) ──

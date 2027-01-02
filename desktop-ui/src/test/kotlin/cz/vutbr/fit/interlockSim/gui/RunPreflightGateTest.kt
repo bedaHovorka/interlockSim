@@ -9,12 +9,14 @@
  */
 package cz.vutbr.fit.interlockSim.gui
 
+import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.contains
 import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
+import assertk.assertions.isInstanceOf
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.ExampleNames
 import cz.vutbr.fit.interlockSim.ExampleRegistry
@@ -209,6 +211,29 @@ class RunPreflightGateTest : KoinTestBase() {
 
 		assertThat(events).containsExactly("start second")
 		assertThat(gate.cancel(), name = "pending after both verdicts").isFalse()
+	}
+
+	@Test
+	fun `an Error from the check ends the wait, is reported, and the next Start works (#2015)`() {
+		val tasks = mutableListOf<Runnable>()
+		var broken = true
+		val gate =
+			manualGate(tasks) {
+				if (broken) throw AssertionError("check broke") else PreflightVerdict.Passed
+			}
+
+		gate.startAfterPreflight(llmContext(), onRefused = { events += "refused" }, start = recordStart("first"))
+		assertFailure { tasks.removeFirst().run() }.isInstanceOf(AssertionError::class)
+
+		assertThat(gate.isPending, name = "still pending").isFalse()
+		broken = false
+		gate.startAfterPreflight(llmContext(), start = recordStart("retry"))
+		tasks.removeFirst().run()
+		assertThat(events).containsExactly(
+			"present on EDT=false: LLM preflight failed: the check ended with an error; see the log",
+			"refused",
+			"start retry"
+		)
 	}
 
 	private companion object {

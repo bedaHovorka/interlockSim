@@ -86,14 +86,17 @@ internal class RunPreflightGate(
 		val request = ++generation
 		isPending = true
 		worker {
-			val verdict =
-				try {
-					check(context.scope)
-				} catch (e: Exception) {
-					logger.error(e) { "The LLM run preflight could not run" }
-					PreflightVerdict.Failed("LLM preflight failed: ${e.message ?: e.javaClass.simpleName}")
-				}
-			toEdt { complete(request, verdict, onRefused, start) }
+			// Issue #2015: stays when the check ends with an Error, which is not caught; the wait ends all the same.
+			var verdict: PreflightVerdict? = PreflightVerdict.Failed(CHECK_ENDED_WITH_ERROR)
+			try {
+				verdict = check(context.scope)
+			} catch (e: Exception) {
+				logger.error(e) { "The LLM run preflight could not run" }
+				verdict = PreflightVerdict.Failed("LLM preflight failed: ${e.message ?: e.javaClass.simpleName}")
+			} finally {
+				val result = verdict
+				toEdt { complete(request, result, onRefused, start) }
+			}
 		}
 	}
 
@@ -130,6 +133,8 @@ internal class RunPreflightGate(
 
 	companion object {
 		private val logger = KotlinLogging.logger {}
+
+		private const val CHECK_ENDED_WITH_ERROR = "LLM preflight failed: the check ended with an error; see the log"
 
 		/** The name of the thread that runs a preflight. */
 		const val WORKER_THREAD_NAME: String = "llm-run-preflight"
