@@ -74,7 +74,10 @@ If the superpowers plugin is installed, this skill works together with `superpow
    - `agent-architect`: any plan with dispatcher, prompt, tool, Koog or Ollama work.
    - `railway-civil-engineer`: any plan that touches dispatcher behaviour, interlocking rules, XML
      layouts or pass criteria.
-   A small code-change plan needs no role review. Fold the blockers into the plan. Show the owner the
+   - `cyber-security-leader`: any plan that changes a place in its row of `pr-review`, step 2. Call it as "look at a
+     plan".
+   A small code-change plan needs no role review, unless it changes a place in the cyber-security-leader's row of
+   `pr-review`, step 2; then it still gets that security review. Fold the blockers into the plan. Show the owner the
    findings that need a ruling and ask them as forks (step 3).
 
 8. **The plan names its branch, its issue and its verification.** After approval the plan covers a push

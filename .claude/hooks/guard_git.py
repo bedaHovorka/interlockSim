@@ -10,6 +10,11 @@ Blocked:
   - a push in one command line with a step that moves the branch (the pass is checked before the line runs)
   - a push to develop or main, a plain --force, a +refspec, a delete of a remote branch
   - merge and close by any route (gh pr merge, gh pr close, gh issue close, gh stack merge, gh api)
+  - gh api on a repository security advisory, except GET and the creation of a draft (POST on
+    repos/<owner>/<repo>/security-advisories with literal words and --input <file>, a payload that the guard
+    can read). In such a call each variable is in double quotes, there is one word that is no option, and
+    each option is one that gh api has
+  - gh api with a variable, a substitution or a brace in front of `api`, or with a brace expansion after it
   - a PR that is not a draft (gh pr create without --draft, gh pr ready, --open of gh stack submit and link)
   - gh stack link with a branch name (it pushes it), with a number that a local branch uses or that the
     same line will create as a branch, and with any row when the directory of the line cannot be read
@@ -17,8 +22,9 @@ Blocked:
     bytes (when the line creates the file itself first, the text of the line counts), and a relative
     payload after a `cd` that the guard cannot follow
   - pkill or killall on Gradle by pattern
-  - a call on stdin that the guard cannot read, when its text holds a word such as push or merge
-  - a heredoc without an end line whose text holds such a word
+  - a call on stdin that the guard cannot read, when its text holds a word such as push or merge, or the
+    words gh and api
+  - a heredoc without an end line whose text holds one of these
 
 In a text of an inner shell that the guard cannot read (`sh -c`, `eval`, `env -S`) and that holds no such
 word, a word such as commit or checkout (or a pair such as `stack add`) counts as a step that ran; the
@@ -35,8 +41,14 @@ It does not see:
   - a command behind `find -exec`, `su -c`, `ssh`, `wsl`, `flock`, `script -c`, `coproc`, `Start-Process`,
     `Invoke-Expression`, `if` or `for` of cmd, doas, taskset or git-bash, or more than three shells deep
   - a program name from a variable, a brace or glob pattern, `$"..."`, a `^` escape or a short name (GIT~1)
+  - a gh command word (such as `api`, `pr` or `merge`) that comes from a variable, a command substitution, a
+    brace expansion, a glob or a `$'...'` string
+  - a brace expansion in the arguments of gh api that an unquoted `$((...))`, `<(...)` or `${x:- }` cuts before its
+    first comma or behind an earlier `}`, such as `{$((1)),-XPUT,...}` or `{A:b},-XPUT$((0))}`
   - arguments that xargs adds, or an option with a value at the end of a bundle (`sudo -Eu x`)
   - a gh api payload that comes through a pipe or `<` from another file, or is copied from one
+  - an advisory path that comes from a variable or a substitution, when the line does not spell out
+    `security-advisories` and no folder of the path starts with `security-` and holds the variable
   - the folder a `cd` inside `iex` moves to, and a command behind a title of `start` plus one more word
   - the lines behind a shift outside the recognised arithmetic forms (`${y:1<<n}`, `unset a[1<<n]` and
     similar forms): it is read as a heredoc, and they pass when a later line equals the delimiter
@@ -48,6 +60,7 @@ On Windows a rooted Git Bash path such as /tmp/x is read against the current dri
 another folder if C:\\tmp\\x exists.
 """
 
+import functools
 import itertools
 import json
 import os
@@ -56,6 +69,7 @@ import shlex
 import stat
 import subprocess
 import sys
+import urllib.parse
 
 PROTECTED = {"develop", "main", "master"}
 SHELLS = {"sh", "bash", "zsh", "dash"}
@@ -118,12 +132,32 @@ GH_OPTIONS_WITH_VALUE = {
 }
 GH_API_OPTIONS_WITH_VALUE = {
     "-H", "--header", "-q", "--jq", "-t", "--template", "--cache", "--hostname", "-p", "--preview",
+    # gh reads it in front of `api`: its value must not pass for the endpoint.
+    "-R", "--repo",
+    "-X", "--method", "-f", "--raw-field", "-F", "--field", "--input",
+}
+# The options of gh api without a value. An advisory call with any other option is blocked.
+GH_API_SWITCHES = {
+    "-i", "--include", "--paginate", "--silent", "--slurp", "--verbose", "--allow-escape-sequences", "--help",
 }
 GRAPHQL_OWNER_ONLY = re.compile(
     r"\b(mergePullRequest|closePullRequest|closeIssue|enablePullRequestAutoMerge|enqueuePullRequest"
     r"|markPullRequestReadyForReview|deleteRef)\s*\(|\bstate\s*:\s*CLOSED\b"
 )
 OWNER_ONLY = "This action belongs to the owner. Tell the owner that it is ready; do not try another route."
+# The paths of a payload that is read from stdin.
+STDIN_PATHS = ("-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0")
+ADVISORIES = "security-advisories"
+ADVISORY_RULE = (
+    "only the owner publishes or closes a repository security advisory. A session may read advisories (GET) and "
+    "create a draft. The one way to create it: POST to repos/<owner>/<repo>/security-advisories with "
+    "--input <file>, every word written out, and a JSON object in the file that an earlier command wrote and that "
+    "does not set state to published or closed. Fields (-f, -F) alone are not accepted. " + OWNER_ONLY
+)
+UNREADABLE_ENDPOINT = (
+    "the guard cannot read the endpoint of this gh api call, because it is a `$'...'` string. Write it as a plain "
+    "string."
+)
 UNKNOWN_DIRECTORY = (
     "a variable in `cd` or `git -C`, `cd -`, a folder that is not there, or a `cd` in an `eval` text that "
     "the guard cannot read"
@@ -133,11 +167,107 @@ UNKNOWN_DIRECTORY = (
 SUBSTITUTION = "$GUARD_SUBSTITUTION_"
 PLACEHOLDER = re.compile(r"\$GUARD_SUBSTITUTION_\d+")
 COUNTER = iter(range(10 ** 9))
-RISKY_WORDS = re.compile(r"\b(push|merge|close|ready|create|new|sync|submit|link|pkill|killall|closed|DELETE)\b")
+RISKY_WORDS = re.compile(
+    r"\b(push|merge|close|ready|create|new|sync|submit|link|pkill|killall|closed|DELETE|security-advisories)\b"
+)
+
+
+# A `gh api` call can spell its path so that no risky word is in it, such as with %2D for "-". Where the
+# guard cannot read a text, both words together are enough to block it. guard-git.sh has the same rule.
+GH_API_WORDS = (re.compile(r"\bgh\b", re.IGNORECASE), re.compile(r"\bapi\b"))
+QUOTING = re.compile(r"[\\'\"]")
+# The placeholder of a `$'...'` string. It has a `$`, so it counts as a variable.
+ANSI_STRING = "$GUARD_STRING"
+# scan() writes these in place of a `$`, a `{` or a `}` that no quotes protect; PARAMETER is the `{` of a
+# `${`. A mark is as long as its character, because shlex gets slow on long words.
+DOLLAR, OPENING, CLOSING, PARAMETER = "\x01", "\x02", "\x03", "\x04"
+MARKS = DOLLAR + OPENING + CLOSING + PARAMETER
+MARK = str.maketrans("${}", DOLLAR + OPENING + CLOSING)
+UNMARK = str.maketrans(MARKS, "${}{")
+# A mark in the command itself becomes another control character: it stays a part of its word, as in Bash.
+NO_MARKS = str.maketrans(MARKS, "\x06" * len(MARKS))
+QUOTE_ADVISORY = (
+    "a session may read advisories, but here a variable or a substitution must stand in double quotes, such as "
+    '"repos/<owner>/<repo>/security-advisories/$ID".'
+)
 
 
 class Block(Exception):
     """The command must not run."""
+
+
+class Word(str):
+    """A word of a command line that remembers what Bash can still make of it."""
+
+    splits = False  # a variable or a substitution can give several words, or none
+    braces = False
+
+
+def has_array_expansion(word):
+    """`$@` and `${...@...` give several words even inside double quotes."""
+    # Not a regular expression: `\$\{[^}]*@` starts over at each `${`, which takes quadratic time.
+    return "$@" in word or any("@" in part.partition("${")[2] for part in word.split("}"))
+
+
+def brace_expands(token):
+    """True when Bash can make several words of a brace of this marked token. It reads the token once.
+
+    As in Bash, `${...}` is never expanded, and a `}` that comes before any comma does not end the
+    outermost brace: `{a},b}` gives `a}` and `b`.
+    """
+    commas = []  # for each open brace: has it a comma of its own
+    parameter = 0  # the open braces of a `${...}`
+    sequence = None  # None outside the innermost brace, else: has it a `..`
+    previous = ""
+    for char in token:
+        if char in (OPENING, PARAMETER):
+            if parameter or char == PARAMETER:
+                parameter += 1
+            else:
+                commas.append(False)
+                sequence = False
+        elif char == CLOSING:
+            if parameter:
+                parameter -= 1
+            elif commas:
+                if commas[-1] or sequence:
+                    return True
+                sequence = None
+                if len(commas) > 1:
+                    commas.pop()
+        elif commas and not parameter:
+            if char == ",":
+                commas[-1] = True
+            elif char == previous == "." and sequence is not None:
+                sequence = True
+        previous = char
+    return False
+
+
+def cut_inside_brace(token):
+    """True when a brace or `${` is still open where the token ends, and a `,` or `..` follows a brace.
+    shlex also cuts a word where Bash does not, as in `{a,$((1))}`, so brace_expands() misses the end."""
+    depth = 0
+    for char in token:
+        if char in (OPENING, PARAMETER):
+            depth += 1
+        elif char == CLOSING and depth:
+            depth -= 1
+    tail = token.partition(OPENING)[2]
+    return depth > 0 and ("," in tail or ".." in tail)
+
+
+def read_word(token):
+    word = Word(token.translate(UNMARK))
+    word.splits = DOLLAR in token or has_array_expansion(word)
+    word.braces = brace_expands(token) or cut_inside_brace(token)
+    return word
+
+
+def is_risky(text):
+    """True when a text that the guard cannot read must not run."""
+    plain = QUOTING.sub("", text)
+    return bool(RISKY_WORDS.search(text)) or all(word.search(plain) for word in GH_API_WORDS)
 
 
 def native_path(path, platform=sys.platform):
@@ -269,7 +399,7 @@ def skip_heredocs(command, index, tags):
                 body.append(line)
         bodies.append("\n".join(body))
         # A misread operator or end line would drop real commands as heredoc text.
-        if not ended and RISKY_WORDS.search(bodies[-1]):
+        if not ended and is_risky(bodies[-1]):
             raise Block(
                 f"the heredoc `<<{tag}` has no end line, so the guard cannot tell which of the following lines "
                 "Bash runs. Close it with a line that holds only the delimiter."
@@ -344,8 +474,11 @@ def scan(command):
     Return (code, heredoc bodies, substitutions). Comments and heredoc bodies are data, and their quotes
     would break the tokenizer. The code inside `$(...)` and backticks is returned apart, as a dict from
     a numbered placeholder to the code, and the placeholder takes its place. The scan follows quotes:
-    inside single quotes nothing is special. A `$'...'` string becomes one plain word.
+    inside single quotes nothing is special. A `$'...'` string becomes one unreadable word. What Bash can
+    still expand into other words is marked: DOLLAR, OPENING and CLOSING stand for an unquoted `$`, `{`
+    and `}`, and PARAMETER for the `{` of an unquoted `${`.
     """
+    command = command.translate(NO_MARKS)
     out = []
     bodies = []
     inner = {}
@@ -369,7 +502,7 @@ def scan(command):
                 text = command[index + 2:end]
             name = SUBSTITUTION + str(next(COUNTER))
             inner[name] = text
-            out.append(name)
+            out.append(name if quote else name.translate(MARK))
             index = end + 1
             word_start = False
             continue
@@ -389,7 +522,7 @@ def scan(command):
                 index += 2 if command[index] == "\\" else 1
             text = command[start:index]
             # Kept only when it names git or gh: any other such string stays a word that nothing can resolve.
-            out.append(text if re.fullmatch(r"(git|gh)(\.exe)?", text, re.IGNORECASE) else "GUARD_STRING")
+            out.append(text if re.fullmatch(r"(git|gh)(\.exe)?", text, re.IGNORECASE) else ANSI_STRING)
             index += 1
             word_start = False
             continue
@@ -427,7 +560,8 @@ def scan(command):
             pending = []
             word_start = True
             continue
-        out.append(char)
+        parameter = char == "{" and out and out[-1] == DOLLAR
+        out.append(PARAMETER if parameter else char.translate(MARK))
         word_start = char in " \t;&|()"
         index += 1
     return "".join(out), bodies, inner
@@ -446,7 +580,7 @@ def events(code):
         token = tokens[index]
         index += 1
         if not PUNCTUATION.match(token):
-            words.append(token)
+            words.append(read_word(token))
             continue
         redirects = "<" in token or ">" in token
         if redirects and "(" not in token and ")" not in token:
@@ -742,6 +876,11 @@ def check_stack_link(rows, line):
         )
 
 
+def named_twice(path, line):
+    """True when the line mentions the file name again, so it may write the file before gh reads it."""
+    return line.raw.count(os.path.basename(path)) > 1
+
+
 def read_payload(value, line):
     """The content behind `@file`, `@-`, `@/dev/stdin` of a gh api field, or the value itself.
 
@@ -754,7 +893,7 @@ def read_payload(value, line):
     if not value.startswith("@"):
         return value
     path = os.path.expandvars(os.path.expanduser(value[1:]))
-    if path in ("-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"):
+    if path in STDIN_PATHS:
         return "\n".join(line.bodies) or line.raw
     path = native_path(path)
     if line.cwd is None and not os.path.isabs(path):
@@ -762,7 +901,7 @@ def read_payload(value, line):
             f"the guard cannot follow the directory of this payload file ({UNKNOWN_DIRECTORY}). "
             "Write the directory and the path out."
         )
-    written = line.raw.count(os.path.basename(path)) > 1
+    written = named_twice(path, line)
     try:
         if not stat.S_ISREG(os.stat(os.path.join(line.cwd or "", path)).st_mode):
             raise Block(
@@ -785,18 +924,146 @@ def read_payload(value, line):
     return content + "\n" + line.raw if written else content
 
 
+def has_variable(word):
+    """True when the shell fills in a part of the word: a variable or a substitution."""
+    return "$" in word or "`" in word
+
+
+def has_braces(word):
+    return getattr(word, "braces", False)
+
+
+def word_splits(word):
+    return getattr(word, "splits", False)
+
+
+def is_unresolved(word):
+    """True when the guard cannot know which words Bash makes of this one."""
+    return has_variable(word) or has_braces(word)
+
+
+def split_api_options(words):
+    """One word for each option and for each value: `-isXPOST` is `-i -s -X POST`, `--input=f` is
+    `--input f`."""
+    split = []
+    rest = iter(words)
+    for word in rest:
+        if word.startswith("--"):
+            name, equals, value = word.partition("=")
+            if name in GH_API_OPTIONS_WITH_VALUE:
+                split += [name, value if equals else next(rest, "")]
+            else:
+                split.append(word)
+        elif word.startswith("-") and len(word) > 1:
+            for position, letter in enumerate(word[1:], start=1):
+                if letter == "=":  # the value of a yes/no option, as in -i=false
+                    break
+                if f"-{letter}" in GH_API_OPTIONS_WITH_VALUE:
+                    attached = word[position + 1:]
+                    split += [f"-{letter}", attached.removeprefix("=") if attached else next(rest, "")]
+                    break
+                split.append(f"-{letter}")
+        else:
+            split.append(word)
+    return split
+
+
+def path_segments(endpoint):
+    """The folders of an endpoint or a full URL, without the query, in the most readable spelling."""
+    path = urllib.parse.unquote(urllib.parse.urlsplit(endpoint).path)
+    return [part for part in path.lower().split("/") if part]
+
+
+def publishes(payload):
+    """True unless the payload is a JSON object that neither publishes nor closes an advisory."""
+    try:
+        data = json.loads(payload)
+    except ValueError:
+        return True
+    return not isinstance(data, dict) or str(data.get("state")).lower() in ("published", "closed")
+
+
+# Cached: each `gh api` call of a line asks, and a search of the whole line each time takes quadratic time.
+@functools.lru_cache(maxsize=1)
+def mentions_advisories(raw):
+    return ADVISORIES in raw
+
+
+def may_name_advisories(positionals, line):
+    """True when a path of the call is, or a variable may make it, a security advisory path."""
+    if any(ADVISORIES in path_segments(word) or ANSI_STRING in word for word in positionals):
+        return True
+    endpoint = positionals[0] if positionals else ""
+    return has_variable(endpoint) and (
+        # The variable can hold the path, or the rest of a half-written folder name.
+        mentions_advisories(line.raw)
+        or any(part.startswith("security-") and has_variable(part) for part in path_segments(endpoint))
+    )
+
+
+def quoting_helps(words):
+    """True when double quotes make one word of each word that can split."""
+    splitting = [word for word in words if word_splits(word)]
+    return bool(splitting) and not any(map(has_array_expansion, splitting))
+
+
+def check_advisory(args, method, positionals, fields, input_paths, inputs, words, unknown_option, line):
+    """A session reads advisories and creates drafts; everything else is blocked. `words` are the words of
+    the call as Bash got them, `unknown_option` is True for an option that gh api does not have."""
+    unreadable = ANSI_STRING in positionals[0] and not any(ADVISORIES in path_segments(w) for w in positionals)
+    rule = UNREADABLE_ENDPOINT if unreadable else ADVISORY_RULE
+    # gh takes one positional word, so a second one means that the guard misread the call.
+    if unknown_option or any(map(word_splits, words)) or len(positionals) > 1:
+        read = method == "GET" and not unknown_option and len(positionals) == 1
+        raise Block(QUOTE_ADVISORY if read and quoting_helps(words) else rule)
+    if method == "GET":
+        return
+    segments = path_segments(positionals[0])
+    creates = (
+        method == "POST"
+        and len(segments) == 4
+        and segments[0] == "repos"
+        and segments[3] == ADVISORIES
+        # GitHub can read a query parameter as a part of the body.
+        and "?" not in positionals[0]
+    )
+    readable = (
+        input_paths
+        and not any(map(has_variable, args))
+        and not any(path in STDIN_PATHS for path in input_paths)
+    )
+    sets_state = any(
+        key == "state" and value.strip().strip('"').lower() in ("published", "closed")
+        for key, _, value in (field.partition("=") for field in fields)
+    )
+    if not creates or not readable or sets_state:
+        raise Block(rule)
+    if any(named_twice(path, line) for path in input_paths):
+        raise Block(
+            "the payload file is named more than once in this command, so the guard cannot tell what gh will "
+            "send. Run the POST on its own line, in a command of its own."
+        )
+    if any(map(publishes, inputs)):
+        raise Block(ADVISORY_RULE)
+
+
 def check_gh_api(args, line):
     method = None
-    endpoint = ""
+    positionals = []
     fields = []
+    input_paths = []
     inputs = []
-    # Split the attached forms: --field=key=value, --raw-field=key=value, -fkey=value, -Fkey=value.
-    split = []
-    for arg in args[args.index("api") + 1:]:
-        long_form = re.match(r"^(--field|--raw-field|--input|--method)=(.*)$", arg, re.DOTALL)
-        short_form = re.match(r"^(-[fF])(.+=.*)$", arg, re.DOTALL)
-        split += list((long_form or short_form).groups()) if long_form or short_form else [arg]
-    args = ["api", *split]
+    unknown_option = False
+    start = args.index("api")
+    if any(map(is_unresolved, args[:start])):
+        raise Block(
+            "a variable, a substitution or a brace in front of `api` can hold any option, so the guard cannot "
+            "check this call. Write the options out after `api`."
+        )
+    if any(map(has_braces, args)):
+        raise Block("Bash makes several words of a brace in this gh api call. Write them out, or quote the word.")
+    words = args[:start] + args[start + 1:]
+    args = ["api", *split_api_options(words)]
     index = 1
     while index < len(args):
         arg = args[index]
@@ -811,16 +1078,21 @@ def check_gh_api(args, line):
             fields.append(f"{key}={read_payload(content, line)}")
         elif arg == "--input":
             # `--input -` reads stdin: a heredoc, or a pipe or here-string that only the raw text shows.
+            input_paths.append(value)
             inputs.append(read_payload("@" + value, line))
         elif arg in GH_API_OPTIONS_WITH_VALUE:
             pass
         else:
             index -= 1
-            if arg.startswith("-X") and len(arg) > 2:
-                method = arg[2:].upper()
-            elif not arg.startswith("-") and not endpoint:
-                endpoint = arg
+            if not arg.startswith("-"):
+                positionals.append(arg)
+            elif arg.partition("=")[0] not in GH_API_SWITCHES:
+                unknown_option = True
     method = method or ("POST" if fields or inputs else "GET")
+    endpoint = positionals[0] if positionals else ""
+    if may_name_advisories(positionals, line):
+        check_advisory(args, method, positionals, fields, input_paths, inputs, words, unknown_option, line)
+        return
     path = endpoint.split("?", 1)[0]
     if "graphql" in path:
         queries = [field.partition("=")[2] for field in fields if field.startswith("query=")] + inputs
@@ -852,6 +1124,18 @@ def switched_on(flags, name):
     return bool(values) and values[-1].partition("=")[2] not in ("false", "False", "FALSE", "f", "F", "0")
 
 
+def is_api_call(args):
+    """`gh api`, also with options in front of `api`: gh accepts `gh -X PATCH api <path>`."""
+    if "api" not in args:
+        return False
+    before = args[:args.index("api")]
+    # Each word in front is an option or the value of one. A variable can be an option too.
+    return all(
+        word.startswith("-") or previous.startswith("-") or is_unresolved(word) or is_unresolved(previous)
+        for previous, word in zip(["", *before], before)
+    )
+
+
 def check_gh(args, line):
     words = []
     flags = []
@@ -875,7 +1159,8 @@ def check_gh(args, line):
                 flags.append("--draft" if letter == "d" else f"-{letter}")
         else:
             words.append(arg)
-    if "--help" in flags or "-h" in flags:
+    # Not for gh api: it has no -h, and the letters of an attached field such as -fhtml=1 look like one.
+    if ("--help" in flags or "-h" in flags) and not is_api_call(args):
         return
     action = tuple(words[:2])
     line.tip_moved = line.tip_moved or action in GH_MOVES_TIP
@@ -899,7 +1184,7 @@ def check_gh(args, line):
     if action == ("stack", "link"):
         line.stack_link = True
         check_stack_link(words[2:], line)
-    if action[:1] == ("api",):
+    if is_api_call(args):
         check_gh_api(args, line)
 
 
@@ -986,7 +1271,7 @@ def check_command(command, line, depth=0):
 
 def refuse_if_risky(text, error):
     """For a text that the guard cannot read, inside a line that it can: the rest of the line is checked."""
-    if RISKY_WORDS.search(text):
+    if is_risky(text):
         raise Block(
             f"the guard could not read a part of this command ({error}). Run the git or gh step as a simple "
             "command of its own."
@@ -1246,7 +1531,7 @@ def main():
         return 2
     except Exception as error:  # noqa: BLE001 - a broken guard must not let a risky command through
         # Without a command, look at the call as it came. A JSON line break would else glue to the next word.
-        if RISKY_WORDS.search(re.sub(r"\\[nrt]", " ", raw) if command is None else command):
+        if is_risky(re.sub(r"\\[nrt]", " ", raw) if command is None else command):
             print(
                 f"Blocked by .claude/hooks/guard-git.sh: the guard could not read this command ({error}). "
                 "Run the git or gh step as a simple command of its own.",

@@ -101,6 +101,8 @@ The approval covers pushes to the branches of this stack. Then work alone.
    that is there already gets its own issue and goes into the first line of the report.
 5. Report: the trunk sha, one line per PR (fixes, threads, CI, Sonar numbers), the `heavyTest` result, new issues, what is
    open and why. Merge order is bottom to top, and the owner does it.
+   Security: the secrecy rule of the skill `penetration-test` holds for this report and for the notes. A veto of the
+   `cyber-security-leader` names the lowest row that must not merge; all rows above it wait too.
 
 ## Commands
 
