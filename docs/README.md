@@ -16,6 +16,7 @@ Directories covered as a single history entry (their files are not listed one by
 - [SP1_5_OLLAMA_EXECUTOR_SETUP.md](SP1_5_OLLAMA_EXECUTOR_SETUP.md) - configuring the local Ollama executor for the Goal 10 dispatcher.
 - [CZECH_RAILWAY_TERMINOLOGY.md](CZECH_RAILWAY_TERMINOLOGY.md) - Czech-to-English railway term reference and translation guide.
 - [RAILWAY_KNOWLEDGE.md](RAILWAY_KNOWLEDGE.md) - numbered railway facts (K1, K2, ...) with source and validity or a mark, for the agents `railway-civil-engineer`, `station-dispatcher` and `station-dispatcher-customer`; with a study of similar apps.
+- [OPENSTREETMAP_STATIONS.md](OPENSTREETMAP_STATIONS.md) - how to read a real station from OpenStreetMap with `scripts/osm_station.py`, its limits and licence, official second sources, and the comparison of the Praha hl.n. network with the real station (#1945).
 - [TRAIN_PUBLIC_API_USAGE.md](TRAIN_PUBLIC_API_USAGE.md) - how to use the public `Train` API from animation and observers.
 - [TRAIN_PUBLIC_API_QUICK_REF.md](TRAIN_PUBLIC_API_QUICK_REF.md) - quick reference of the property-style `Train` accessors.
 - [PATH_DISCOVERY_MIGRATION_GUIDE.md](PATH_DISCOVERY_MIGRATION_GUIDE.md) - migrating from the deprecated mixed-concern path APIs to the path discovery services.
