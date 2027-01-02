@@ -50,6 +50,22 @@ class XmlContextReader {
 		private const val MIN_INOUT_ELEMENTS = 1
 		private const val MAX_NAME_LENGTH = 50
 		private val NAME_PATTERN = Regex("[a-zA-Z0-9_-]+")
+
+		/** The smallest grid side. A grid side below this has no cells to place. */
+		private const val MIN_GRID_DIMENSION = 1
+
+		/**
+		 * The largest grid, as width times height (Issue #2001). A layout above this is rejected.
+		 * The grid build cost grows with the square of a row length (in Array2DMap, tracked by Issue
+		 * #2020), so a measured run set this where the worst case (one row this long) still builds in
+		 * about two seconds. The largest real layout is 10,000 cells. Raise this once #2020 is fixed.
+		 */
+		private const val MAX_GRID_CELLS = 100_000L
+
+		private const val ENTITY_DECLARATION = "<!ENTITY"
+		private const val DOCTYPE_DECLARATION = "<!DOCTYPE"
+		private const val EXTERNAL_ID_SYSTEM = "SYSTEM"
+		private const val EXTERNAL_ID_PUBLIC = "PUBLIC"
 	}
 
 	/**
@@ -83,6 +99,7 @@ class XmlContextReader {
 		xmlContent: String,
 		skipStructuralValidation: Boolean = false
 	): DefaultEditingContext {
+		rejectUnsafeDoctype(xmlContent)
 		val reader = xmlStreaming.newReader(xmlContent)
 		var editingContext: DefaultEditingContext? = null
 		var netElementDepth = 0
@@ -153,6 +170,7 @@ class XmlContextReader {
 				}
 				val cols = requireInt(attrs, X)
 				val rows = requireInt(attrs, Y)
+				requireGridWithinLimit(cols, rows)
 				val ctx = DefaultEditingContext(cols, rows)
 				attrs["currentMaxSpeed"]?.let { ctx.currentMaxSpeed = requireDouble(attrs, "currentMaxSpeed") }
 				attrs["currentTrackLength"]?.let { ctx.currentTrackLength = requireDouble(attrs, "currentTrackLength") }
@@ -298,6 +316,66 @@ class XmlContextReader {
 
 		val result = ctx.hardJoin(segmentFrom, segmentTo, from, to, trackBlock)
 		check(result) { "Track block was not inserted between $from and $to" }
+	}
+
+	// --- Input safety ---
+
+	/**
+	 * Reject a layout whose grid is empty or far too large (Issue #2001).
+	 *
+	 * A side below [MIN_GRID_DIMENSION] has no cells, and a grid above [MAX_GRID_CELLS] cells
+	 * takes too long to read and too much memory to build. The product is computed as [Long] so a
+	 * large width times a large height cannot overflow and pass the check.
+	 */
+	private fun requireGridWithinLimit(
+		cols: Int,
+		rows: Int
+	) {
+		if (cols < MIN_GRID_DIMENSION || rows < MIN_GRID_DIMENSION) {
+			error("Grid width and height must each be at least $MIN_GRID_DIMENSION (got ${cols}x$rows)")
+		}
+		val cells = cols.toLong() * rows.toLong()
+		if (cells > MAX_GRID_CELLS) {
+			error("Grid too large: ${cols}x$rows = $cells cells, the limit is $MAX_GRID_CELLS")
+		}
+	}
+
+	/**
+	 * Reject a layout that declares an XML entity or names an external DTD (Issue #2001).
+	 *
+	 * A normal layout needs neither. An entity declaration can expand without bound (a so-called
+	 * entity bomb) or read an outside resource, and an external DTD can read an outside resource. A
+	 * plain `<!DOCTYPE net>` with no external part and no entities stays allowed, because the writer
+	 * and the old Java version emit it.
+	 *
+	 * The check is a coarse text scan, on purpose. It rejects the token even inside a comment or a
+	 * CDATA section. A machine-written layout never puts these tokens there, and the JVM schema
+	 * validator blocks the same outside read in parallel, so a coarse scan is safe and simple. The
+	 * scan looks at every `<!DOCTYPE`, not only the first, so a comment that holds one cannot hide a
+	 * later external one.
+	 *
+	 * A caller that validates against the schema first must call this before the validation, else the
+	 * user sees the validator's message and not this one.
+	 */
+	internal fun rejectUnsafeDoctype(xmlContent: String) {
+		if (xmlContent.contains(ENTITY_DECLARATION)) {
+			error("Entity declarations are not allowed in a layout file")
+		}
+		var searchFrom = 0
+		while (true) {
+			val doctypeStart = xmlContent.indexOf(DOCTYPE_DECLARATION, searchFrom)
+			if (doctypeStart < 0) {
+				break
+			}
+			val closing = xmlContent.indexOf('>', doctypeStart)
+			val declarationEnd = if (closing >= 0) closing else xmlContent.length
+			val declaration = xmlContent.substring(doctypeStart, declarationEnd)
+			if (declaration.contains(EXTERNAL_ID_SYSTEM) || declaration.contains(EXTERNAL_ID_PUBLIC)) {
+				error("An external DTD is not allowed in a layout file")
+			}
+			// Continue after this span: a token inside it was checked with it. This keeps the scan linear.
+			searchFrom = declarationEnd
+		}
 	}
 
 	// --- Attribute helpers ---

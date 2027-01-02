@@ -9,10 +9,13 @@
  */
 package cz.vutbr.fit.interlockSim
 
+import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.isFailure
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
+import assertk.assertions.messageContains
+import cz.vutbr.fit.interlockSim.context.ContextCreationException
 import cz.vutbr.fit.interlockSim.context.JvmEditingContextFactory
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import org.junit.jupiter.api.DisplayName
@@ -164,22 +167,16 @@ class InvalidNetworkTest : KoinTestBase() {
 		 * Rationale: Grid must have positive dimensions
 		 */
 		@Test
-		fun createContext_zeroGridSize_mayThrowException() {
+		fun createContext_zeroGridSize_isRejected() {
 			val networkXML = """<?xml version="1.0"?>
 				<!DOCTYPE net>
 				<net X="0" Y="0">
 				</net>"""
 			val stream = ByteArrayInputStream(networkXML.toByteArray())
 
-			// May throw exception or may accept (depends on implementation)
-			try {
-				editingContextFactory.createContext(stream).use { context ->
-					assertThat(context).isNotNull()
-				}
-			} catch (e: Exception) {
-				// Also acceptable
-				assertThat(e).isInstanceOf(Exception::class)
-			}
+			assertFailure { editingContextFactory.createContext(stream) }
+				.isInstanceOf(ContextCreationException::class)
+				.messageContains("at least")
 		}
 
 		/**
@@ -187,21 +184,16 @@ class InvalidNetworkTest : KoinTestBase() {
 		 * Rationale: Grid dimensions must be positive
 		 */
 		@Test
-		fun createContext_negativeGridSize_mayThrowException() {
+		fun createContext_negativeGridSize_isRejected() {
 			val networkXML = """<?xml version="1.0"?>
 				<!DOCTYPE net>
 				<net X="-10" Y="100">
 				</net>"""
 			val stream = ByteArrayInputStream(networkXML.toByteArray())
 
-			try {
-				editingContextFactory.createContext(stream).use { context ->
-					assertThat(context).isNotNull()
-				}
-			} catch (e: Exception) {
-				// Expected: negative dimensions are invalid
-				assertThat(e).isInstanceOf(Exception::class)
-			}
+			assertFailure { editingContextFactory.createContext(stream) }
+				.isInstanceOf(ContextCreationException::class)
+				.messageContains("at least")
 		}
 
 		/**
@@ -664,10 +656,10 @@ class InvalidNetworkTest : KoinTestBase() {
 	inner class BoundaryCaseTests {
 		/**
 		 * Test: Very large grid size
-		 * Rationale: System must handle extreme dimensions
+		 * Rationale: A grid above the cell limit is refused, not built (Issue #2021)
 		 */
 		@Test
-		fun createContext_veryLargeGrid_succeeds() {
+		fun createContext_veryLargeGrid_isRejected() {
 			val largeGridXML = """<?xml version="1.0"?>
 				<!DOCTYPE net>
 				<net X="9999" Y="9999">
@@ -676,9 +668,9 @@ class InvalidNetworkTest : KoinTestBase() {
 				</net>"""
 			val stream = ByteArrayInputStream(largeGridXML.toByteArray())
 
-			editingContextFactory.createContext(stream).use { context ->
-				assertThat(context).isNotNull()
-			}
+			assertFailure { editingContextFactory.createContext(stream) }
+				.isInstanceOf(ContextCreationException::class)
+				.messageContains("Grid too large")
 		}
 
 		/**
@@ -773,7 +765,7 @@ class InvalidNetworkTest : KoinTestBase() {
 				StringBuilder(
 					"""<?xml version="1.0"?>
 				<!DOCTYPE net>
-				<net X="1000" Y="1000">
+				<net X="316" Y="316">
 				"""
 				)
 			for (i in 0 until 100) {
