@@ -25,6 +25,11 @@ CALLER_DISPLAY = os.environ.get("DISPLAY", "").split(".")[0]
 REAL_TOOLS = ("Xvfb", "openbox", "xdotool", "import", "magick")
 SYSTEM_TOOLS = ("bash", "uname", "sed", "dirname", "mkdir", "rm", "mv", "tail", "sleep", "setsid", "flock",
                 "timeout", "readlink", "tr", "cp")
+# A guard against a hang, not a measure of speed: a start that takes 0.65 s on an idle machine took
+# over 10 s with its CPU shared with 24 busy loops. It is also longer than the 40 s that the limits of
+# the script allow up to the start of the program (10 s each for the record and the readiness of Xvfb
+# and of openbox), so that a stuck start ends with the message of the script.
+HANG_SECONDS = 60
 
 LOOP = "while :; do sleep 0.05; done\n"
 FAKE_XVFB = """
@@ -320,6 +325,43 @@ class FakeProgramsTest(ScriptTest):
         self.assert_exit(0, self.start(**env))
         return recorded_pids(self.session)
 
+    def start_in_background(self, **env):
+        """A `start` that goes on while the test does, and the file with all that it prints."""
+        command = [shutil.which("bash"), str(SCRIPT), "start", str(self.session), "--jar", str(self.jar),
+                   "--", "edit"]
+        output = self.tmp / "start.output"
+        with output.open("wb") as sink:
+            script = subprocess.Popen(command, env={**self.env, **env}, cwd=self.tmp, stdout=sink,
+                                      stderr=subprocess.STDOUT)
+        return script, output
+
+    def wait_for_script(self, script, output, ready):
+        """Wait for `ready` while the script runs, and fail with what the script has to say."""
+        deadline = time.monotonic() + HANG_SECONDS
+        while True:
+            # Asked before `ready`: what the script did just before its end still counts.
+            ended = script.poll() is not None
+            if ready():
+                return
+            if ended or time.monotonic() >= deadline:
+                break
+            time.sleep(0.01)
+        state = "ended too early" if ended else f"still ran after {HANG_SECONDS} s and got TERM"
+        if not ended:
+            script.terminate()
+            try:
+                script.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                script.kill()
+                script.wait()
+        self.fail(f"the script {state}, exit code {script.returncode}:\n{output.read_text(encoding='utf-8')}")
+
+    def wait_until_ended(self, name, pid):
+        deadline = time.monotonic() + 5
+        while is_running(pid):
+            self.assertLess(time.monotonic(), deadline, f"{name} (pid {pid}) still runs 5 s after its signal")
+            time.sleep(0.01)
+
     def calls(self):
         return self.log.read_text(encoding="utf-8").splitlines() if self.log.exists() else []
 
@@ -437,10 +479,7 @@ class FakeProgramsTest(ScriptTest):
     def test_a_stale_session_takes_no_input_and_can_be_stopped(self):
         pids = self.started()
         os.kill(pids["xvfb"], signal.SIGTERM)
-        deadline = time.monotonic() + 5
-        while is_running(pids["xvfb"]):
-            self.assertLess(time.monotonic(), deadline)
-            time.sleep(0.01)
+        self.wait_until_ended("xvfb", pids["xvfb"])
         self.assert_exit(2, self.gui("click", self.session, 1, 1), "has ended")
         self.assert_exit(1, self.start(), "live session")
         self.assert_exit(0, self.gui("stop", self.session))
@@ -542,10 +581,7 @@ class FakeProgramsTest(ScriptTest):
     def test_stop_leaves_a_server_that_took_the_number_over(self):
         pids = self.started()
         os.kill(pids["xvfb"], signal.SIGTERM)
-        deadline = time.monotonic() + 5
-        while is_running(pids["xvfb"]):
-            self.assertLess(time.monotonic(), deadline)
-            time.sleep(0.01)
+        self.wait_until_ended("xvfb", pids["xvfb"])
         path = self.serve(self.numbers[0])
         inode = path.stat().st_ino
         self.assert_exit(0, self.gui("stop", self.session))
@@ -573,19 +609,19 @@ class FakeProgramsTest(ScriptTest):
 [[ "$*" != *app.proc* ]] || {{ : >"$FAKE_LOG.delayed"; sleep 1; }}
 exec {real} "$@"
 """)
-        command = [shutil.which("bash"), str(SCRIPT), "start", str(self.session), "--jar", str(self.jar),
-                   "--", "edit"]
-        with subprocess.Popen(command, env=self.env, cwd=self.tmp, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL) as script:
-            deadline = time.monotonic() + 10
-            while not Path(f"{self.log}.delayed").exists():
-                self.assertLess(time.monotonic(), deadline)
-                time.sleep(0.01)
+        script, output = self.start_in_background()
+        with script:
+            self.wait_for_script(script, output, Path(f"{self.log}.delayed").exists)
             self.numbers.append(int((self.session / "display").read_text(encoding="utf-8")))
             script.terminate()
-            self.assertEqual(1, script.wait(timeout=20))
+            self.assertEqual(1, script.wait(timeout=20), output.read_text(encoding="utf-8"))
         self.assertEqual([], self.started_here())
         self.assertEqual({}, recorded_pids(self.session))
+
+    def test_a_wait_for_a_script_that_has_ended_shows_why(self):
+        script, output = self.start_in_background(XVFB_FAILS="1")
+        with script, self.assertRaisesRegex(AssertionError, r"ended too early, exit code 1:(.|\n)*boom from Xvfb"):
+            self.wait_for_script(script, output, Path(f"{self.log}.delayed").exists)
 
     def test_stop_needs_no_record_of_the_xvfb(self):
         self.session.mkdir()
@@ -631,10 +667,7 @@ exec {real} "$@"
     def test_a_program_that_has_ended_takes_no_input_and_gives_no_picture(self):
         pids = self.started()
         os.kill(pids["app"], signal.SIGKILL)
-        deadline = time.monotonic() + 5
-        while is_running(pids["app"]):
-            self.assertLess(time.monotonic(), deadline)
-            time.sleep(0.01)
+        self.wait_until_ended("app", pids["app"])
         before = len(self.calls())
         picture = self.tmp / "black.png"
         for args in (("shot", picture), ("click", 1, 1), ("key", "Return"), ("type", "a"), ("drag", 1, 1, 2, 2)):
@@ -647,10 +680,13 @@ exec {real} "$@"
     def test_the_program_runs_in_the_session_and_a_relative_jar_is_found(self):
         self.assert_exit(0, self.gui("start", self.session, "--jar", "app.jar", "--", "edit"))
         self.numbers.append(int((self.session / "display").read_text(encoding="utf-8")))
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + HANG_SECONDS
         folder = Path(f"{self.log}.folder")
+        program = recorded_pids(self.session)["app"]
         while not (folder.exists() and folder.read_text(encoding="utf-8")):
-            self.assertLess(time.monotonic(), deadline)
+            log = (self.session / "app.log").read_text(encoding="utf-8")
+            self.assertTrue(is_running(program), f"the program ended too early:\n{log}")
+            self.assertLess(time.monotonic(), deadline, f"the program still runs and wrote no folder:\n{log}")
             time.sleep(0.01)
         self.assertEqual(f"{self.session}/work\n", folder.read_text(encoding="utf-8"))
         self.assertIn(f"-jar {self.jar} edit", Path(f"{self.log}.java").read_text(encoding="utf-8"))
@@ -734,17 +770,12 @@ exec {real} "$@"
     def test_a_claim_without_a_lock_is_retried(self):
         # A server can hold a display over a socket with no lock file at all. The script must let the
         # claim stand and search on, while a plain crash, with no claim, still ends the start.
-        command = [shutil.which("bash"), str(SCRIPT), "start", str(self.session), "--jar", str(self.jar),
-                   "--", "edit"]
-        with subprocess.Popen(command, env={**self.env, "LOCKLESS_TIMES": "1"}, cwd=self.tmp,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as script:
-            deadline = time.monotonic() + 10
-            while not self.tried_numbers():
-                self.assertLess(time.monotonic(), deadline)
-                time.sleep(0.01)
+        script, output = self.start_in_background(LOCKLESS_TIMES="1")
+        with script:
+            self.wait_for_script(script, output, self.tried_numbers)
             claimed = self.serve(self.tried_numbers()[0])
             inode = claimed.stat().st_ino
-            self.assertEqual(0, script.wait(timeout=30), (claimed, script.stderr.read()))
+            self.assertEqual(0, script.wait(timeout=30), (claimed, output.read_text(encoding="utf-8")))
         tried = self.tried_numbers()
         self.numbers.append(int((self.session / "display").read_text(encoding="utf-8")))
         # The first display was claimed by the server of this test. The search went on to another

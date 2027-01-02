@@ -173,6 +173,7 @@ class Main {
 	 * @return [RunOutcome.ENGINE_STALLED] for a run the engine-liveness trigger ended, [RunOutcome.TERMINATED_EARLY]
 	 *   for a run that recorded a failure, threw a [SimulationException] (Issue #1988), or returned without reaching
 	 *   an end time, [RunOutcome.NOT_STARTED] for a failure before the run, logged here, else [RunOutcome.COMPLETED].
+	 *   `main` exits with the code of every outcome but [RunOutcome.COMPLETED] (Issue #2015: also `NOT_STARTED`).
 	 */
 	fun loadSim(
 		args: Array<String>,
@@ -1053,6 +1054,16 @@ private fun silenceKoogInternalErrorLogging() {
  * @param args
  */
 fun main(args: Array<String>) {
+	runMain(args, PROCESS_EXIT)
+}
+
+/**
+ * [main] with the process exit injected: a test records the code instead of ending its JVM (Issue #2015).
+ */
+internal fun runMain(
+	args: Array<String>,
+	exit: (Int) -> Unit
+) {
 	silenceKoogInternalErrorLogging()
 
 	// Initialize Koin dependency injection framework with interlockSim module
@@ -1081,11 +1092,14 @@ fun main(args: Array<String>) {
 		"sim" -> {
 			// An engine stall is ended by the run watchdog's exit action inside loadSim, which halts the process there;
 			// this call maps the failing outcomes a returned loadSim still holds (Issue #1988).
-			exitOnFailedRun(main.loadSim(args, PROCESS_EXIT), PROCESS_EXIT)
+			val outcome = main.loadSim(args, exit)
+			// Issue #2015 (owner ruling): also a `sim` that never started (a setup error) exits non-zero. Only here:
+			// `example` keeps exit code 0 for its usage errors.
+			if (outcome == RunOutcome.NOT_STARTED) exit(outcome.exitCode) else exitOnFailedRun(outcome, exit)
 		}
 
 		"simgui" -> {
-			main.loadSimWithGui(args, PROCESS_EXIT)
+			main.loadSimWithGui(args, exit)
 		}
 
 		// Issue #847 round 3 (PR #891 defect C): a headless example that stopped short of its
@@ -1106,35 +1120,35 @@ fun main(args: Array<String>) {
 		// Headless `example` mode only. The GUI modes exit with 2 when no window could open (Issue #1963).
 		// Note this makes `./gradlew :desktop-ui:runExample` (a JavaExec task) fail on such a run.
 		"example" -> {
-			val outcome = main.runExample(args, PROCESS_EXIT)
+			val outcome = main.runExample(args, exit)
 			// Issue #1072: one-shot headless process — close the shared Ollama/Koog executor
 			// after the run so daemon workers do not outlive main. GUI mode leaves it open
 			// until the window closes (see WindowLifecycle.requestClose).
 			DispatcherRunLifecycle.closeSharedOllamaExecutor()
 			// Issue #1485: a run the engine-liveness trigger of the run watchdog ended exits 3 the same way; Issue #1626:
 			// a failed LLM run preflight exits 5.
-			exitOnFailedRun(outcome, PROCESS_EXIT)
+			exitOnFailedRun(outcome, exit)
 		}
 
 		"exampleGui" -> {
-			main.runExampleGui(args, PROCESS_EXIT)
+			main.runExampleGui(args, exit)
 		}
 
 		// Issue #847 (SP2c.24): unattended parameter sweep. Non-zero exit means the sweep could
 		// not be performed at all — never that its runs failed, which is a measurement result.
 		"aiSweep" -> {
-			main.runAiSweep(args).takeIf { it != 0 }?.let { exitProcess(it) }
+			main.runAiSweep(args).takeIf { it != 0 }?.let { exit(it) }
 		}
 
 		// Issue #1482: replay the command stream of a recorded LLM run; 0 byte-equal, 1 different, 2 refused,
 		// 3 stalled (also from the guard's [PROCESS_EXIT] on a kernel that never returns, Issue #1576 review),
 		// 4 failed (Issue #1576).
 		"replay" -> {
-			exitProcess(main.runReplay(args, PROCESS_EXIT))
+			exit(main.runReplay(args, exit))
 		}
 
 		"edit" -> {
-			main.loadGui(args, PROCESS_EXIT)
+			main.loadGui(args, exit)
 		}
 
 		else -> {

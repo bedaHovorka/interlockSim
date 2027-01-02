@@ -85,15 +85,23 @@ internal class RunPreflightGate(
 		}
 		val request = ++generation
 		isPending = true
-		worker {
-			val verdict =
-				try {
-					check(context.scope)
-				} catch (e: Exception) {
-					logger.error(e) { "The LLM run preflight could not run" }
-					PreflightVerdict.Failed("LLM preflight failed: ${e.message ?: e.javaClass.simpleName}")
-				}
-			toEdt { complete(request, verdict, onRefused, start) }
+		var handedOver = false
+		try {
+			worker {
+				val verdict =
+					try {
+						check(context.scope)
+					} catch (e: Throwable) {
+						// Issue #2015: also an Error, or the window would wait for a verdict that never comes.
+						logger.error(e) { "The LLM run preflight could not run" }
+						PreflightVerdict.Failed("LLM preflight failed: ${e.message ?: e.javaClass.simpleName}")
+					}
+				toEdt { complete(request, verdict, onRefused, start) }
+			}
+			handedOver = true
+		} finally {
+			// Issue #2015: no worker, no verdict.
+			if (!handedOver) isPending = false
 		}
 	}
 

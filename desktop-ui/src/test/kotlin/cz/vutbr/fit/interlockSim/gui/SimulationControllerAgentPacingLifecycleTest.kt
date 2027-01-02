@@ -14,9 +14,12 @@
 
 package cz.vutbr.fit.interlockSim.gui
 
+import assertk.assertFailure
 import assertk.assertThat
+import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isGreaterThan
+import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotSameInstanceAs
 import assertk.assertions.isNull
 import assertk.assertions.isSameInstanceAs
@@ -27,9 +30,12 @@ import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
 import cz.vutbr.fit.interlockSim.dispatcher.DelegatingSimulationController
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
+import cz.vutbr.fit.interlockSim.sim.SpeedControllable
 import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_MILLIS
 import cz.vutbr.fit.interlockSim.testutil.IntegrationKoinTestBase
 import cz.vutbr.fit.interlockSim.testutil.longRunningShuntingLoop
+import io.mockk.every
+import io.mockk.spyk
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -132,6 +138,31 @@ class SimulationControllerAgentPacingLifecycleTest : IntegrationKoinTestBase() {
 			} finally {
 				controller.stopAndAwaitStopped()
 			}
+		}
+	}
+
+	@Test
+	@DisplayName("a start that fails before the run thread detaches the pacing delegate and the speed control (#2015)")
+	fun failedStartDetachesPacingAndSpeedControl() {
+		val real = buildContext()
+		real.use { built ->
+			val context = spyk(built)
+			var attached: CoreSimulationController? = null
+			every { context.prepareRunEnd() } answers {
+				attached = pacingDelegateOf(built)
+				throw AssertionError("no run end")
+			}
+			val loop = checkNotNull(context.mainProcess as? SpeedControllable) { "a speed controllable run" }
+			val controller = SimulationController()
+
+			assertFailure { controller.start(context) }.isInstanceOf(AssertionError::class)
+			val speedAtFailure = loop.speedMultiplier
+			controller.setSpeed(speedAtFailure * 2)
+
+			assertThat(attached, name = "delegate during the start").isNotSameInstanceAs(NoOpSimulationController)
+			assertThat(pacingDelegateOf(built), name = "delegate after").isSameInstanceAs(NoOpSimulationController)
+			assertThat(loop.speedMultiplier, name = "speed of the run that never started").isEqualTo(speedAtFailure)
+			assertThat(controller.runner).isNull()
 		}
 	}
 
