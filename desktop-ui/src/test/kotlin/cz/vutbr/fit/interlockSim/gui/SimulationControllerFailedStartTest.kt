@@ -13,6 +13,7 @@ import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isInstanceOf
+import assertk.assertions.isNotNull
 import assertk.assertions.isNull
 import assertk.assertions.isSameInstanceAs
 import assertk.assertions.isTrue
@@ -111,6 +112,8 @@ class SimulationControllerFailedStartTest {
 		assertThat(stopped.await(HANG_GUARD_SECONDS, TimeUnit.SECONDS), name = "STOPPED published").isTrue()
 		awaitTrueWithin("the monitor did not clear the runner", HANG_GUARD_MILLIS) { controller.runner == null }
 		assertThat(controller.lastRunEnd?.stoppedByUser, name = "stopped by the user").isEqualTo(false)
+		val recorded = checkNotNull(controller.lastRunEnd?.failure) { "no recorded failure" }
+		assertThat(recorded.cause).isNotNull().isInstanceOf(AssertionError::class)
 		assertLaterStartRuns(controller)
 	}
 

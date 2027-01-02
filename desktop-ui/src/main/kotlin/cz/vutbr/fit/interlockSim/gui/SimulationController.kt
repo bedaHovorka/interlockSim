@@ -16,6 +16,7 @@ import cz.vutbr.fit.interlockSim.context.HostRunEnd
 import cz.vutbr.fit.interlockSim.context.NoOpSimulationController
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.dispatcher.DelegatingSimulationController
+import cz.vutbr.fit.interlockSim.exceptions.SimulationException
 import cz.vutbr.fit.interlockSim.sim.ShuntingLoop
 import cz.vutbr.fit.interlockSim.sim.SpeedControllable
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -204,7 +205,12 @@ internal class SimulationController(
 			announced = true
 		} catch (t: Throwable) {
 			// Issue #2015: recorded before stop(), which would make the run's end a user stop (first writer wins).
-			newRunner.runEnd.record(HostRunEnd.ended(RunFailureEnd.failureOf(t)))
+			newRunner.runEnd.record(
+				HostRunEnd.ended(
+					// A fault of the host, not of the run: without a failure the run would read as a natural end.
+					RunFailureEnd.failureOf(t) ?: SimulationException("The run start failed after the run began", t, null)
+				)
+			)
 			throw t
 		} finally {
 			// Issue #2015: the simulation thread already runs, so the run is stopped and the monitor publishes its
