@@ -37,8 +37,9 @@ NODE_KINDS = "switch|railway_crossing|signal|station|halt|stop|buffer_stop|derai
 USER_AGENT = "osm-query"
 MAX_SIDE = 0.2  # degrees: more than any station needs, and the public server is shared
 NOT_JSON = "not a readable Overpass reply: it is not JSON"
-# Metro, light rail and tram stations carry the same railway=station or halt as those of the railway.
-URBAN_MODES = ("subway", "light_rail", "tram")
+# Metro, light rail, tram, funicular and monorail stations carry the same railway=station or halt as
+# those of the railway.
+OTHER_MODES = ("subway", "light_rail", "tram", "funicular", "monorail")
 
 
 class NoResult(Exception):
@@ -409,8 +410,8 @@ def regular_station(tags):
     """A station or halt of the regular railway. One that trains serve too stays."""
     if tags.get("railway") not in ("station", "halt"):
         return False
-    urban = tags.get("station") in URBAN_MODES or any(tags.get(mode) == "yes" for mode in URBAN_MODES)
-    return tags.get("train") == "yes" or not urban
+    other = tags.get("station") in OTHER_MODES or any(tags.get(mode) == "yes" for mode in OTHER_MODES)
+    return tags.get("train") == "yes" or not other
 
 
 def report(date, nodes, ways, source):

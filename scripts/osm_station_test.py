@@ -25,6 +25,7 @@ POINTS = {
     1: (0, 0), 2: (10, 0), 3: (20, 0), 4: (30, 0), 5: (20, 10), 6: (30, 10),  # two tracks and a crossover
     11: (50, 0), 12: (60, 10), 13: (50, 10), 14: (60, 0),  # two ways that intersect without a node
     21: (70, 0), 22: (75, 5), 23: (80, 10), 24: (70, 10), 25: (80, 0),  # a common node with 4 legs
+    15: (90, 0), 16: (90, 10), 17: (100, 0), 18: (100, 10),  # more stations
 }
 
 
@@ -121,7 +122,7 @@ class Listing(Case):
         self.assertIn(f"© OpenStreetMap contributors, ODbL. Data date: {DATE}", out)
         self.assertIn(f"Station: {STATION}", out)
 
-    def test_stations_of_metro_light_rail_and_tram_are_not_named(self):
+    def test_stations_of_other_modes_are_not_named(self):
         content = station()
         content["elements"] += [
             node(4, railway="station", station="subway", name="Metro kind"),
@@ -129,6 +130,10 @@ class Listing(Case):
             node(6, railway="halt", station="light_rail", name="Light rail kind"),
             node(11, railway="halt", light_rail="yes", name="Light rail mode"),
             node(12, railway="station", tram="yes", name="Tram mode"),
+            node(15, railway="station", station="funicular", name="Funicular kind"),
+            node(16, railway="halt", funicular="yes", name="Funicular mode"),
+            node(17, railway="station", station="monorail", name="Monorail kind"),
+            node(18, railway="halt", monorail="yes", name="Monorail mode"),
             node(13, railway="station", train="yes", subway="yes", name="Přestup"),
             node(14, railway="halt", train="yes", name="Zastávka"),
         ]

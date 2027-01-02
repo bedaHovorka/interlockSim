@@ -63,10 +63,12 @@ call.
 | Derailer | Node `railway=derail` |
 | Platform | `railway=platform` or `public_transport=platform`. *Not tested*; the script does not ask for it |
 
-The script lists the names of stations and halts (of the railway only: not of metro, light rail or tram), the
-switches, the tracks and the crossings. The query also asks for
-signals, stops, buffer stops and derailers: they are in the saved reply, but not in the list: search the saved JSON
-file for their tags. The script also gives no count of line tracks: follow the ways that leave the station box.
+The script lists the names of stations and halts, the switches, the tracks and the crossings. It names stations of
+the regular railway only: it leaves out a station or halt that is tagged as metro, light rail, tram, funicular or
+monorail and has no `train=yes`. So a railway station with such a tag and without `train=yes` is missing too, and no
+line says so: look for it in the saved JSON file. The query also asks for signals, stops, buffer stops and derailers:
+they are in the saved reply, but not in the list: search the saved JSON file for their tags. The script also gives no
+count of line tracks: follow the ways that leave the station box.
 
 ### 3. Topology
 
@@ -88,7 +90,9 @@ file for their tags. The script also gives no count of line tracks: follow the w
   with one `railway:track_ref` into one line, so track 1 of two stations looks like one track. If a smaller box cannot
   separate the stations, split the saved reply by connected tracks: keep the ways that hang together with one known switch.
 - **Trams.** `railway=switch` is also a tram switch. The script leaves out a switch or a diamond crossing that lies on
-  no `railway=rail` way of the reply, so also one on a closed or removed track, and prints how many.
+  no `railway=rail` way of the reply, so also one on a closed or removed track, and prints how many. A node tagged
+  `railway=railway_crossing` on a rail way is listed also with 2 legs: the other track is then not in the reply, for
+  example a tram track.
 - **Not every `railway:track_ref` is a station track.** At Praha hl.n. the short pieces between switches have a value too,
   with a capital letter at the end, and so have the tracks of the open line.
 - **`service=siding` is not our siding.** At Praha hl.n. OSM gives it to most through platform tracks, which SŽ lists
@@ -133,7 +137,7 @@ Praha hl.n.: of the 97 switches in the list of the script, 87 belong to Praha hl
 | | Our network | OSM | Second source | State |
 |---|---|---|---|---|
 | Named station tracks | 9 | All 44 names of SŽ are present | SŽ: 44 (36 main tracks, 8 sidings) | Confirmed |
-| Through lines beside each other, throat to throat | 9 (8 platform tracks and a bypass) | 15 | SŽ: the track names pair into 15 lines (our reading of the names). Wikipedia: 17 through tracks | 15 supported by SŽ; the difference to 17 is open |
+| Through lines beside each other, throat to throat | 9 (8 platform tracks and a bypass) | 15 | SŽ: 30 of the track names pair into 15 lines (our reading of the names; 3a is left over). Wikipedia: 17 through tracks | 15 supported by SŽ; the difference to 17 is open |
 | Dead-end tracks | 0 | 13 with a buffer stop | SŽ has the same 13 tracks, 8 as sidings and 5 as main tracks, but does not say that they end. Wikipedia: 5 | 5 dead-end main tracks supported |
 | Line tracks, north | 4, and a bypass | 2 (the other two start outside the box) | SŽ: 4 (2 to Libeň, 2 to Vítkov) | Confirmed by SŽ |
 | Line tracks, south | 5, and a bypass | 6 | SŽ: 6 (2 to Vyšehrad and Smíchov, 4 to Vršovice) | Confirmed |
@@ -149,12 +153,14 @@ Praha hl.n.: of the 97 switches in the list of the script, 87 belong to Praha hl
 None of these is a fault: the README and the network file state the simplification. They matter when a scenario or a result
 is called "real".
 
-1. **Most real through lines are two tracks one behind the other.** SŽ lists two named tracks for each of the 15 lines. In
-   OSM, 14 of them have a pair of intermediate main signals (*cestová návěstidla*) near the middle, one for each
-   direction. The line of tracks 34a and 34 has no such pair: there a switch to a dead-end track lies between the two. No
-   second source confirms the signals. Two short trains can stand in one line, one behind the other. Our station track is
-   one block for one train. This is the largest difference for a dispatcher: the real station holds more trains than its
-   number of through lines says.
+1. **Most real through lines are two tracks one behind the other.** By our reading of the SŽ names, each of the 15 lines
+   has two named main tracks. These 30 and the 5 dead-end main tracks leave one of the 36 main tracks: 3a. In OSM it
+   lies between two switches at the south end of the station, so it is not counted as a line. In OSM, 14 of the 15 lines
+   have a pair of intermediate main signals (*cestová návěstidla*) near the middle, one for each direction. The line of
+   tracks 34a and 34 has no such pair: there a switch to a dead-end track lies between the two. No second source confirms
+   the signals. Two short trains can stand in one line, one behind the other. Our station track is one block for one train.
+   This is the largest difference for a dispatcher: the real station holds more trains than its number of through lines
+   says.
 2. **Nothing ends in our station.** Five real main tracks end at a buffer (ends from OSM). Our trains always run through, see
    "Turnarounds" in [PRAHA_PEAK_TIMETABLE.md](PRAHA_PEAK_TIMETABLE.md).
 3. **The line to Vršovice has four tracks, ours has three** (`S-Vrs-1` to `S-Vrs-3`). North and the line to Smíchov have the
