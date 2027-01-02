@@ -36,8 +36,9 @@ the stack trace is at debug level), and the process ends with exit code 2
 
 **Exit code of a failed `sim` run (Issue #1988):** `sim` exits 1 when its run ended with a recorded failure (also an
 `errorStop`), threw a `SimulationException`, or returned without reaching an end time, and 3 for an engine stall (the
-run watchdog's exit action ends the process; `exitOnFailedRun` maps the other failing outcomes). A layout that does
-not load still exits 0, and the `runSim` and `runSimFromXml` tasks fail on a failed run like `runExample` does.
+run watchdog's exit action ends the process; `exitOnFailedRun` maps the other failing outcomes). A `sim` that never
+started (a layout that does not load, no file) exits 2 (#2015), unlike `example`, whose usage errors exit 0. The
+`runSim` and `runSimFromXml` tasks fail on a failed run like `runExample` does.
 `sim` starts no dispatcher, so a layout where no route gets extended stalls and exits 1: the shipped `vyhybna.xml`
 is such a layout, where the exit 1 comes from a train's standstill `errorStop`, not from the safeguard.
 

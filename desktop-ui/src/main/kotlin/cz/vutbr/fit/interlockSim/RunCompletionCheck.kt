@@ -40,8 +40,9 @@ enum class RunOutcome(
 	 * No simulation ran: bad arguments, an unknown example name, or an exception during setup.
 	 *
 	 * Kept distinct from [TERMINATED_EARLY] because it is not a deadlock and must not be counted as
-	 * one — and because `main` deliberately does **not** exit on it, preserving the pre-existing
-	 * behaviour of every usage-error path (diagnosis logged, process exits 0).
+	 * one. In `sim` mode `main` exits with this code (Issue #2015, owner ruling). In `example` mode it
+	 * deliberately does **not** exit on it, preserving the pre-existing behaviour of its usage-error paths
+	 * (diagnosis logged, process exits 0).
 	 */
 	NOT_STARTED(2),
 

@@ -15,7 +15,9 @@ package cz.vutbr.fit.interlockSim
 
 import assertk.assertThat
 import assertk.assertions.contains
+import assertk.assertions.containsExactly
 import assertk.assertions.doesNotContain
+import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isSameInstanceAs
 import assertk.assertions.isTrue
@@ -147,6 +149,13 @@ class MainArgumentParsingTest {
 		return file
 	}
 
+	/** Runs `main` with a recording exit: a `sim` run that did not start must not end the test JVM (Issue #2015). */
+	private fun exitCodesOf(args: Array<String>): List<Int> {
+		val codes = mutableListOf<Int>()
+		runMain(args) { codes += it }
+		return codes
+	}
+
 	@Nested
 	@DisplayName("Mode Selection")
 	inner class ModeSelectionTests {
@@ -160,7 +169,7 @@ class MainArgumentParsingTest {
 			// If 'sim' is first arg, it should call loadSim()
 			// We verify this by checking that System.err is NOT updated with the usage message
 			// (which would be printed for unknown modes)
-			main(args)
+			val codes = exitCodesOf(args)
 			val afterErr = getCapturedError()
 
 			// If sim mode was selected, either:
@@ -168,6 +177,7 @@ class MainArgumentParsingTest {
 			// 2. Error about file, but NOT about usage/mode
 			val usageNotPrinted = !afterErr.contains("usage:")
 			assertThat(usageNotPrinted).isTrue()
+			assertThat(codes, name = "exit codes").containsExactly(SETUP_ERROR_CODE)
 		}
 
 		@Test
@@ -287,7 +297,7 @@ class MainArgumentParsingTest {
 			val args = arrayOf("sim")
 
 			// Act
-			main(args)
+			val codes = exitCodesOf(args)
 
 			// Assert
 			// Sim mode without file should print "You dont specify valid file" or similar
@@ -297,6 +307,7 @@ class MainArgumentParsingTest {
 					output.contains("error") ||
 					output.trim().isEmpty() // Or might succeed with empty context
 			assertThat(isValidResponse).isTrue()
+			assertThat(codes, name = "exit codes").containsExactly(SETUP_ERROR_CODE)
 		}
 
 		// NOTE: edit-mode good-start/disposal coverage lives in MainGuiStartFailureTest (loadGui with a good file and
@@ -378,7 +389,7 @@ class MainArgumentParsingTest {
 			val args = arrayOf("sim", "extra", "arguments", "here")
 
 			// Act
-			main(args)
+			val codes = exitCodesOf(args)
 
 			// Assert
 			val output = getCapturedError()
@@ -389,6 +400,7 @@ class MainArgumentParsingTest {
 					output.contains("error") ||
 					!output.contains("usage:")
 			assertThat(isGracefulHandling).isTrue()
+			assertThat(codes, name = "exit codes").containsExactly(SETUP_ERROR_CODE)
 		}
 
 		@Test
@@ -400,13 +412,14 @@ class MainArgumentParsingTest {
 			val args = arrayOf("sim", fileWithSpaces.absolutePath)
 
 			// Act
-			main(args)
+			val codes = exitCodesOf(args)
 
 			// Assert
 			val output = getCapturedError()
 			// Should attempt to load the file, not complain about argument parsing
 			val fileProcessed = output.isEmpty() || !output.contains("usage:")
 			assertThat(fileProcessed).isTrue()
+			assertThat(codes, name = "exit codes").containsExactly(SETUP_ERROR_CODE)
 		}
 
 		@Test
@@ -415,7 +428,7 @@ class MainArgumentParsingTest {
 			val args = arrayOf("sim", "/nonexistent/path/to/file.xml")
 
 			// Act
-			main(args)
+			val codes = exitCodesOf(args)
 
 			// Assert
 			val output = getCapturedError()
@@ -427,6 +440,7 @@ class MainArgumentParsingTest {
 					output.contains("not found") ||
 					output.trim().isNotEmpty()
 			assertThat(hasFileError).isTrue()
+			assertThat(codes, name = "exit codes").containsExactly(SETUP_ERROR_CODE)
 		}
 
 		@Test
@@ -482,7 +496,7 @@ class MainArgumentParsingTest {
 			val args = arrayOf("sim", xmlFile.absolutePath)
 
 			// Act
-			main(args)
+			val codes = exitCodesOf(args)
 
 			// Assert
 			val output = getCapturedError()
@@ -492,6 +506,7 @@ class MainArgumentParsingTest {
 			// Should NOT show usage message
 			val usageNotShown = !output.contains("usage:")
 			assertThat(usageNotShown).isTrue()
+			assertThat(codes, name = "exit codes").containsExactly(SETUP_ERROR_CODE)
 		}
 
 		// NOTE: edit-mode good-start/disposal coverage lives in MainGuiStartFailureTest (loadGui with a good file and
@@ -503,12 +518,13 @@ class MainArgumentParsingTest {
 			val args = arrayOf("example", "nonexistentExample")
 
 			// Act
-			main(args)
+			val codes = exitCodesOf(args)
 
 			// Assert
 			val output = getCapturedError()
 			// Should print that example doesn't exist and show list
 			assertThat(output).contains("Unknown example")
+			assertThat(codes, name = "exit codes").isEmpty()
 		}
 
 		@Test
@@ -658,5 +674,10 @@ class MainArgumentParsingTest {
 			assertThat(PROGRAM_FULL_NAME).doesNotContain("bachelor")
 			assertThat(PROGRAM_LLM_FULL_NAME).doesNotContain("bachelor")
 		}
+	}
+
+	private companion object {
+		/** The exit code of a `sim` run that did not start. */
+		val SETUP_ERROR_CODE = RunOutcome.NOT_STARTED.exitCode
 	}
 }

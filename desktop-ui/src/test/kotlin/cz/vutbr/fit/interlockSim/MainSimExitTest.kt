@@ -43,7 +43,7 @@ class MainSimExitTest : KoinTestBase() {
 	}
 
 	@Test
-	fun `a completed run and a run that never started do not exit`() {
+	fun `exitOnFailedRun leaves a completed run and a run that never started alone`() {
 		val codes = mutableListOf<Int>()
 
 		exitOnFailedRun(RunOutcome.COMPLETED) { codes += it }
