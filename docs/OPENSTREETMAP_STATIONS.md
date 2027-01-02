@@ -115,8 +115,8 @@ Done on 2027-01-01 by the `railway-civil-engineer`. © OpenStreetMap contributor
 `prahaHlavniNadrazi` examples. It says itself that it is not the real station plan.
 
 **How the OSM numbers were made.** One call with the box 50.0780 14.4310 50.0880 14.4430. The box also holds
-Praha Masarykovo nádraží, metro stops and trams: of the 122 `railway=switch` nodes in the reply, 87 belong to
-Praha hl.n., 10 to Masarykovo nádraží, and 25 lie on no `railway=rail` way of the reply (the script leaves them out).
+Praha Masarykovo nádraží. This comparison counts only the regular railway: of the 97 `railway=switch` nodes on a
+`railway=rail` way, 87 belong to Praha hl.n. and 10 to Masarykovo nádraží.
 The two stations are so close that no box separates
 them, so the numbers below count only the tracks that hang together with the switches of Praha hl.n.
 
