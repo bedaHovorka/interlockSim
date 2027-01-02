@@ -18,6 +18,7 @@ import assertk.assertions.isNotNull
 import assertk.assertions.isNull
 import assertk.assertions.isSameInstanceAs
 import cz.ksimulantenbande.kdisco.Process
+import cz.vutbr.fit.interlockSim.exceptions.EngineRetryBoundException
 import cz.vutbr.fit.interlockSim.exceptions.ProcessFailedException
 import cz.vutbr.fit.interlockSim.exceptions.SimulationException
 import cz.vutbr.fit.interlockSim.exceptions.WatchdogStopCause
@@ -47,14 +48,15 @@ class HostRunEndContextTest : CommonKoinTestBase() {
 		}
 	}
 
-	/** A non-main process that stops the run with an error at [at] (Issue #1724). */
+	/** A non-main process that stops the run with [error] at [at] (Issue #1724). */
 	private class ErrorStopAt(
 		private val context: DefaultSimulationContext,
-		private val at: Double
+		private val at: Double,
+		private val error: Throwable = IllegalStateException("error stop injected by the test")
 	) : Process() {
 		override suspend fun actions() {
 			hold(at)
-			context.errorStop(IllegalStateException("error stop injected by the test"))
+			context.errorStop(error)
 		}
 	}
 
@@ -79,6 +81,16 @@ class HostRunEndContextTest : CommonKoinTestBase() {
 
 	private fun contextWith(vararg others: Process): DefaultSimulationContext =
 		buildMinimalSimulation().tracked().also { it.setMainProcess(Scenario(it, others.toList())) }
+
+	/** The failure that a run records when a process of it calls `errorStop([error])`. */
+	private fun recordedFailureOfErrorStop(error: Throwable): SimulationException? {
+		val context = buildMinimalSimulation().tracked()
+		context.setMainProcess(Scenario(context, listOf(ErrorStopAt(context, ERROR_STOP_AT, error))))
+
+		context.run()
+
+		return context.runEnd.value?.failure
+	}
 
 	@Test
 	fun `a run that ends on its own records no user stop and no failure`() {
@@ -172,6 +184,40 @@ class HostRunEndContextTest : CommonKoinTestBase() {
 		assertThat(failure?.message).isEqualTo("error stop injected by the test")
 		assertThat(failure?.cause).isNotNull().isInstanceOf(IllegalStateException::class)
 		assertThat(context.runEnd.value?.stoppedByUser).isEqualTo(false)
+	}
+
+	@Test
+	fun `an errorStop with a process failure records that failure itself`() {
+		val failure = ProcessFailedException(IllegalStateException("fault"), "T1")
+
+		assertThat(recordedFailureOfErrorStop(failure)).isSameInstanceAs(failure)
+	}
+
+	@Test
+	fun `an errorStop with an engine retry bound records that failure itself`() {
+		val failure = EngineRetryBoundException(IllegalStateException("retry bound"))
+
+		assertThat(recordedFailureOfErrorStop(failure)).isSameInstanceAs(failure)
+	}
+
+	@Test
+	fun `an errorStop with a watchdog stop records that failure itself`() {
+		val failure = WatchdogStopException.of(WatchdogStopCause.DISPATCHER_IDLE, ERROR_STOP_AT)
+
+		assertThat(recordedFailureOfErrorStop(failure)).isSameInstanceAs(failure)
+	}
+
+	@Test
+	fun `an errorStop with an error that only suppresses a run failure keeps the error`() {
+		val error =
+			IllegalStateException("own message").apply {
+				addSuppressed(ProcessFailedException(IllegalStateException("fault"), "T1"))
+			}
+
+		val recorded = recordedFailureOfErrorStop(error)
+
+		assertThat(recorded?.message).isEqualTo("own message")
+		assertThat(recorded?.cause).isSameInstanceAs(error)
 	}
 
 	@Test

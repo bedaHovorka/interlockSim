@@ -412,7 +412,8 @@ internal fun finishReturnedRun(
 		persistence?.let { persistAndReport(it, ctx) }
 		return exitCodeWithoutFailure(ctx.lastRunEndTime, endTime)
 	}
-	// An errorStop records the message of its error, or an empty one, and the error itself as the cause.
+	// What the run recorded through errorStopFailure (Issue #1988): the run failure itself when the error is one,
+	// else a wrapper SimulationException around the error.
 	val reason =
 		failure.message?.ifEmpty { null } ?: (failure.cause ?: failure)::class.simpleName.orEmpty().ifEmpty { "unknown" }
 	eprintln("Error: the run ended early: $reason")
@@ -504,7 +505,8 @@ private fun persistThrownRun(
 
 /**
  * Persists the run of [env] with its recorded [failure]: with its own end cause when it has one ([persistFailedRun]),
- * else as a run that ended early (an `errorStop` records a plain [SimulationException]; Issue #1776).
+ * else as a run that ended early (the recorded failure is a plain [SimulationException] only when the `errorStop`
+ * error is no run failure; Issues #1776, #1988).
  *
  * @return what [persistFailedRun] or [persistAndReport] (`endedEarly`) did; `null` when the file could not be
  *   written.

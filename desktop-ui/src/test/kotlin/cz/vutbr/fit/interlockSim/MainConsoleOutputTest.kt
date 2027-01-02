@@ -85,7 +85,8 @@ class MainConsoleOutputTest : KoinTestBase() {
 		simulationLogger.addAppender(appender)
 		val previousRunsRoot = System.setProperty(DispatcherRunConfig.PROP_RUNS_ROOT, runsRoot.toString())
 		try {
-			get<Main>().loadSim(arrayOf("sim", LAYOUT))
+			// No dispatcher extends a route in sim mode, so a train stalls and the run fails (Issue #1988).
+			assertThat(get<Main>().loadSim(arrayOf("sim", LAYOUT))).isEqualTo(RunOutcome.TERMINATED_EARLY)
 		} finally {
 			simulationLogger.detachAppender(appender)
 			simulationLogger.level = level

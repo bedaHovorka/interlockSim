@@ -21,6 +21,7 @@ import assertk.assertions.isNotNull
 import assertk.assertions.isNull
 import assertk.assertions.matches
 import cz.vutbr.fit.interlockSim.context.DefaultSimulationContext
+import cz.vutbr.fit.interlockSim.context.EditingContext
 import cz.vutbr.fit.interlockSim.context.RunHarnessSettings
 import cz.vutbr.fit.interlockSim.context.SimulationContext
 import cz.vutbr.fit.interlockSim.context.SimulationContextFactory
@@ -50,7 +51,9 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
+import org.koin.core.context.loadKoinModules
 import org.koin.core.module.Module
+import org.koin.dsl.module
 import org.koin.test.get
 import java.nio.file.Files
 import java.nio.file.Path
@@ -152,7 +155,7 @@ class RunFatalRecordTest : KoinTestBase() {
 		val context = multiTrainLoop(END_TIME).inRunsRoot(root)
 		context.setMainProcess(FaultStartingMainProcess(FaultInjectionProcessFixture(failAt = FAIL_AT, name = "T-fault")))
 
-		// The failure still reaches loadSim, which logs it and returns NOT_STARTED as before (exit code unchanged).
+		// The failure still reaches loadSim, which logs it and returns TERMINATED_EARLY (Issue #1988).
 		assertFailure { get<Main>().runSimulationContext(context, null, SIM_RUN_NAME) }
 			.isInstanceOf(ProcessFailedException::class)
 
@@ -162,6 +165,21 @@ class RunFatalRecordTest : KoinTestBase() {
 		assertThat(snapshot.commandSource?.kind, name = "command source").isEqualTo(CommandSourceKind.NONE)
 		assertThat(snapshot.capturedFatalSimExceptionCount, name = "FATAL count").isNotNull().isGreaterThanOrEqualTo(1L)
 		assertThat(snapshot.capturedFatalSimExceptionFirstMessage, name = "first FATAL").isNotNull().contains("[FATAL]:")
+	}
+
+	@Test
+	fun `loadSim returns TERMINATED_EARLY when the run throws a simulation failure`(
+		@TempDir root: Path
+	) {
+		val failing = multiTrainLoop(END_TIME).inRunsRoot(root)
+		failing.setMainProcess(FaultStartingMainProcess(FaultInjectionProcessFixture(failAt = FAIL_AT, name = "T-fault")))
+		val factory = mockk<SimulationContextFactory>()
+		every { factory.createContext(any<EditingContext>()) } returns failing
+		loadKoinModules(module { single<SimulationContextFactory> { factory } })
+
+		val outcome = get<Main>().loadSim(arrayOf("sim", LAYOUT))
+
+		assertThat(outcome, name = "outcome").isEqualTo(RunOutcome.TERMINATED_EARLY)
 	}
 
 	@Test
@@ -286,13 +304,38 @@ class RunFatalRecordTest : KoinTestBase() {
 		val context = multiTrainLoop(END_TIME).inRunsRoot(root)
 		context.setMainProcess(ErrorStoppingMainProcess(context, FAIL_AT))
 
-		get<Main>().runSimulationContext(context, null, SIM_RUN_NAME)
+		val outcome = get<Main>().runSimulationContext(context, null, SIM_RUN_NAME)
 
+		assertThat(outcome, name = "outcome").isEqualTo(RunOutcome.TERMINATED_EARLY)
 		val snapshot = readSingle(root)
 		assertThat(snapshot.endCause, name = "end cause").isEqualTo(RunEndCause.TERMINATED_EARLY)
 		// Ruling D2: errorStop logs its error through the logger, so the capture sees the stop's FATAL.
 		assertThat(snapshot.capturedFatalSimExceptionCount, name = "FATAL count").isNotNull().isGreaterThanOrEqualTo(1L)
 		assertThat(snapshot.capturedFatalSimExceptionFirstMessage, name = "first FATAL").isNotNull().contains("[FATAL]:")
+	}
+
+	/** Main process: it sleeps for ever after one step, so the run ends with no event left. */
+	private class DrainingMainProcess : LoopProcess() {
+		override suspend fun iteration() {
+			// Nothing to do: the run ends when this process sleeps.
+		}
+
+		override suspend fun interLoopSleep() {
+			passivate()
+		}
+	}
+
+	@Test
+	fun `a sim run that ran out of events before its end time is terminated early`(
+		@TempDir root: Path
+	) {
+		val context = multiTrainLoop(END_TIME).inRunsRoot(root)
+		context.setMainProcess(DrainingMainProcess())
+
+		val outcome = get<Main>().runSimulationContext(context, null, SIM_RUN_NAME)
+
+		assertThat(outcome, name = "outcome").isEqualTo(RunOutcome.TERMINATED_EARLY)
+		assertThat(readSingle(root).endCause, name = "end cause").isEqualTo(RunEndCause.TERMINATED_EARLY)
 	}
 
 	/**
@@ -459,6 +502,7 @@ class RunFatalRecordTest : KoinTestBase() {
 		const val FAIL_AT = 5.0
 		const val RUN_ID = "fatal-record-run"
 		const val SIM_RUN_NAME = "sim-vyhybna.xml"
+		const val LAYOUT = "src/main/resources/cz/vutbr/fit/interlockSim/resource/vyhybna.xml"
 		const val SPIN_MILLIS = 5L
 		const val SPINS_DURING_LATER_RUN = 3L
 		const val HUGE_GRACE_SECONDS = "1000000000"

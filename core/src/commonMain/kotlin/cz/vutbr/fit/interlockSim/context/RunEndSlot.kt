@@ -9,7 +9,16 @@
  */
 package cz.vutbr.fit.interlockSim.context
 
+import cz.vutbr.fit.interlockSim.exceptions.SimulationException
 import cz.vutbr.fit.interlockSim.exceptions.runFailureOf
+
+/**
+ * The failure that `errorStop` records as the run end for [error] (Issue #1988): [error] itself when it is a run
+ * failure ([runFailureOf]), else a [SimulationException] around it. A run failure that [error] only carries as
+ * suppressed does not count, so the error keeps its own message.
+ */
+internal fun errorStopFailure(error: Throwable): SimulationException =
+	runFailureOf(error)?.takeIf { it === error } ?: SimulationException(error.message.orEmpty(), error, null)
 
 /**
  * The [FirstRunEnd] of each run of one context (Issue #1586): a run records into the value [prepare] handed out

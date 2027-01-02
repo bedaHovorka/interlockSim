@@ -34,6 +34,13 @@ time, or an unknown example show a dialog and one message on the console (for `e
 the stack trace is at debug level), and the process ends with exit code 2
 (`GUI_START_FAILED_EXIT_CODE`). Without a display there is only the message. `sim` and `example` never open a dialog.
 
+**Exit code of a failed `sim` run (Issue #1988):** `sim` exits 1 when its run ended with a recorded failure (also an
+`errorStop`), threw a `SimulationException`, or returned without reaching an end time, and 3 for an engine stall (the
+run watchdog's exit action ends the process; `exitOnFailedRun` maps the other failing outcomes). A layout that does
+not load still exits 0, and the `runSim` and `runSimFromXml` tasks fail on a failed run like `runExample` does.
+`sim` starts no dispatcher, so a layout where no route gets extended stalls and exits 1: the shipped `vyhybna.xml`
+is such a layout, where the exit 1 comes from a train's standstill `errorStop`, not from the safeguard.
+
 **`replay <run.json>` (Issue #1482):** replays the command stream that a run of an LLM
 example (`shuntingLoopAI`, `cervenyUjezdAI`, `prahaHlavniNadraziAI`, `prahaHlavniNadraziPeakAI`,
 `prahaHlavniNadraziLevel16AI`, `prahaHlavniNadraziLevel16LateBunchedAI`) recorded in its

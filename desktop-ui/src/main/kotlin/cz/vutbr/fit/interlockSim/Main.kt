@@ -170,13 +170,16 @@ class Main {
 	 * @param exitAction Ends the process when the run watchdog's engine-liveness trigger ended the run (Issue #1485).
 	 *   `null` (the default, for in-process callers such as tests) never ends the process; only `main` passes
 	 *   [PROCESS_EXIT].
-	 * @return [RunOutcome.ENGINE_STALLED] for a run the engine-liveness trigger ended, [RunOutcome.NOT_STARTED] for a
-	 *   failure that is logged here, else [RunOutcome.COMPLETED].
+	 * @return [RunOutcome.ENGINE_STALLED] for a run the engine-liveness trigger ended, [RunOutcome.TERMINATED_EARLY]
+	 *   for a run that recorded a failure, threw a [SimulationException] (Issue #1988), or returned without reaching
+	 *   an end time, [RunOutcome.NOT_STARTED] for a failure before the run, logged here, else [RunOutcome.COMPLETED].
 	 */
 	fun loadSim(
 		args: Array<String>,
 		exitAction: ((Int) -> Unit)? = null
 	): RunOutcome {
+		// Issue #1988: a simulation failure after this point is a failed run, not a run that never started.
+		var runStarted = false
 		try {
 			// Get context and ensure it's a SimulationContext
 			val rawContext = createContext(args)
@@ -200,6 +203,7 @@ class Main {
 				// Only use context.use if it's a different instance from raw
 				// (to avoid double-close when rawContext is already a SimulationContext)
 				val runName = SimRunPersistence.runName(args.getOrNull(1))
+				runStarted = true
 				if (context === raw) {
 					runSimulationContext(context, exitAction, runName)
 				} else {
@@ -214,6 +218,7 @@ class Main {
 			// A run's failure was logged with its throwable inside the run (runSimulationContext): not twice.
 			logger.error { "Simulation failed: ${e.message}" }
 			logger.debug(e) { "Simulation failure" }
+			if (runStarted) return RunOutcome.TERMINATED_EARLY
 		}
 		return RunOutcome.NOT_STARTED
 	}
@@ -222,7 +227,8 @@ class Main {
 	 * The run of `sim` mode on [context]: every report type, and the run watchdog's engine-liveness trigger armed
 	 * with the [DispatcherRunConfig] settings (Issue #1485, ruling R8). A run that trigger ended calls [exitAction]
 	 * with [ENGINE_STALLED_EXIT_CODE], also when the cancelled run returned within the grace period, and is
-	 * [RunOutcome.ENGINE_STALLED]. Any other failure propagates.
+	 * [RunOutcome.ENGINE_STALLED]. Another failure that the run recorded without a throw (an `errorStop`), and a run
+	 * that did not reach an end time, are [RunOutcome.TERMINATED_EARLY] (Issue #1988); a thrown one propagates.
 	 *
 	 * Issue #1625 (owner ruling R39): the run's FATAL capture starts before the run, and the run JSON is written
 	 * after it -- for a natural end and for a failed run, before a failure propagates ([SimRunPersistence], filed
@@ -248,7 +254,8 @@ class Main {
 			RunFatalCapture.boundTo(RunFatalCapture.of(context.scope)) {
 				try {
 					runWithDispatcher(context.scope.dispatcherRuntimeOrNull(), joinBoundOf(context)) { context.run() }
-					RunOutcome.COMPLETED
+					// An errorStop ends the run by a graceful stop: the recorded end decides (Issues #1724, #1988).
+					recordedEndOf(context)?.let(::outcomeOfEarlyEnd) ?: outcomeOfReturnedRun(context)
 				} catch (e: EngineStalledException) {
 					// With its throwable: the stall is a FATAL the capture counts (Issue #1625 review).
 					logger.error(e) { "Simulation ended early: ${e.message} Exiting $ENGINE_STALLED_EXIT_CODE." }
@@ -546,6 +553,24 @@ class Main {
 			?.value
 			?.failure
 			?.let { RunFailureEnd.of(it) }
+
+	/**
+	 * The outcome of a `sim` run that returned with no recorded failure (Issue #1988): [RunOutcome.TERMINATED_EARLY]
+	 * when its run record says that no main loop reached an end time, as in the run JSON: it was stopped, or no event
+	 * was left. A safeguard: the default main process of `sim` mode (`Generator`) never runs out of events. A context
+	 * with no run record is [RunOutcome.COMPLETED].
+	 */
+	private fun outcomeOfReturnedRun(context: SimulationContext): RunOutcome {
+		val record = context.getMetricsServices().getRunRecordSource().runRecord()
+		if (record?.endTimeReached != false) {
+			return RunOutcome.COMPLETED
+		}
+		logger.error {
+			"The sim run ended early: it did not reach an end time. It was stopped, or no event was left, which " +
+				"normally means a deadlock in the network. Exiting ${RunOutcome.TERMINATED_EARLY.exitCode}."
+		}
+		return RunOutcome.TERMINATED_EARLY
+	}
 
 	/**
 	 * The engine-liveness watchdog's sink of a headless run (Issues #1485, #1586): the run thread spins and never
@@ -969,9 +994,17 @@ private const val CHILD_MAIN_CLASS = "cz.vutbr.fit.interlockSim.MainKt"
 /** Exit status when `aiSweep` was invoked incorrectly or its grid file could not be used. */
 private const val SWEEP_USAGE_EXIT_CODE = 2
 
-/** The `example` outcomes that end the process with their exit code (Issues #847, #1485, #1626). */
+/** The `sim` and `example` outcomes that end the process with their exit code (Issues #847, #1485, #1626, #1988). */
 private val EXITING_OUTCOMES =
 	setOf(RunOutcome.TERMINATED_EARLY, RunOutcome.ENGINE_STALLED, RunOutcome.PREFLIGHT_FAILED)
+
+/** Ends the process through [exit] when [outcome] is one of [EXITING_OUTCOMES]. */
+internal fun exitOnFailedRun(
+	outcome: RunOutcome,
+	exit: (Int) -> Unit
+) {
+	if (outcome in EXITING_OUTCOMES) exit(outcome.exitCode)
+}
 
 /**
  * The process exit: the GUI modes call it after a failed start (Issue #1963), and the headless modes install it as the
@@ -1046,7 +1079,9 @@ fun main(args: Array<String>) {
 	val main = getKoin().get<Main>()
 	when (parseMode(args)) {
 		"sim" -> {
-			main.loadSim(args, PROCESS_EXIT)
+			// An engine stall is ended by the run watchdog's exit action inside loadSim, which halts the process there;
+			// this call maps the failing outcomes a returned loadSim still holds (Issue #1988).
+			exitOnFailedRun(main.loadSim(args, PROCESS_EXIT), PROCESS_EXIT)
 		}
 
 		"simgui" -> {
@@ -1078,9 +1113,7 @@ fun main(args: Array<String>) {
 			DispatcherRunLifecycle.closeSharedOllamaExecutor()
 			// Issue #1485: a run the engine-liveness trigger of the run watchdog ended exits 3 the same way; Issue #1626:
 			// a failed LLM run preflight exits 5.
-			if (outcome in EXITING_OUTCOMES) {
-				exitProcess(outcome.exitCode)
-			}
+			exitOnFailedRun(outcome, PROCESS_EXIT)
 		}
 
 		"exampleGui" -> {
