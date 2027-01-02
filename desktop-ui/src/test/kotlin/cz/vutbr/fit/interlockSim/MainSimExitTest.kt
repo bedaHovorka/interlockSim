@@ -18,10 +18,9 @@ import cz.vutbr.fit.interlockSim.testutil.testModuleFull
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
-import org.junit.jupiter.api.io.TempDir
 import org.koin.core.module.Module
 import org.koin.test.get
-import java.nio.file.Path
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 /** The process exit code of a failed `sim` run (Issue #1988). */
@@ -54,10 +53,9 @@ class MainSimExitTest : KoinTestBase() {
 	}
 
 	@Test
-	fun `a layout that does not load is not started`(
-		@TempDir root: Path
-	) {
-		val outcome = get<Main>().loadSim(arrayOf("sim", root.resolve("missing.xml").toString()))
+	fun `a layout that does not load is not started`() {
+		val root = File("build/tmp/mainSimExitTest").apply { mkdirs() }
+		val outcome = get<Main>().loadSim(arrayOf("sim", root.resolve("missing.xml").path))
 
 		assertThat(outcome).isEqualTo(RunOutcome.NOT_STARTED)
 	}

@@ -171,9 +171,8 @@ class Main {
 	 *   `null` (the default, for in-process callers such as tests) never ends the process; only `main` passes
 	 *   [PROCESS_EXIT].
 	 * @return [RunOutcome.ENGINE_STALLED] for a run the engine-liveness trigger ended, [RunOutcome.TERMINATED_EARLY]
-	 *   for a run that recorded or threw another failure or did not reach an end time (Issue #1988),
-	 *   [RunOutcome.NOT_STARTED] for a failure before
-	 *   the run, logged here, else [RunOutcome.COMPLETED].
+	 *   for a run that recorded a failure, threw a [SimulationException] (Issue #1988), or returned without reaching
+	 *   an end time, [RunOutcome.NOT_STARTED] for a failure before the run, logged here, else [RunOutcome.COMPLETED].
 	 */
 	fun loadSim(
 		args: Array<String>,
@@ -1080,6 +1079,8 @@ fun main(args: Array<String>) {
 	val main = getKoin().get<Main>()
 	when (parseMode(args)) {
 		"sim" -> {
+			// An engine stall is ended by the run watchdog's exit action inside loadSim, which halts the process there;
+			// this call maps the failing outcomes a returned loadSim still holds (Issue #1988).
 			exitOnFailedRun(main.loadSim(args, PROCESS_EXIT), PROCESS_EXIT)
 		}
 
