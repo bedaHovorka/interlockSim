@@ -54,6 +54,15 @@ internal class Engine(
 		 * engine, which put the engine last. No other `Continuous` sets a priority.
 		 */
 		private const val CONTINUOUS_PRIORITY = 1.0
+
+		/** The default tolerance of kDisco's `waitUntilCrossing`. */
+		private const val DEFAULT_CROSSING_TOLERANCE = 1e-9
+
+		/**
+		 * A guard above this after a crossing wait means that the cause of the wake-up is gone. The root finder
+		 * itself leaves at most its tolerance (1e-9), and a discrete exit term jumps between -1 and 1.
+		 */
+		private const val WAKE_UP_SLACK = 1e-6
 	}
 
 	/**
@@ -94,16 +103,18 @@ internal class Engine(
 
 	/**
 	 * Speed permitted on the leg from the signal passed to the signal ahead: the lower of the path limit and the
-	 * aspect of the signal *passed*. Only a new leg sets it ([accelerateTo] with a `legSpeed`, [onWarning]); a resume
-	 * never does, because [resumeAtAspectCap] reads the signal *ahead*.
+	 * aspect of the signal *passed*. [runUpTowardsStop] uses one half of it. Only a new leg sets it ([accelerateTo]
+	 * with a `legSpeed`, [onWarning]). A resume or a later command on the same leg does not, because their speed
+	 * comes from the signal *ahead*.
 	 */
-	private var legSpeed: Double = Double.POSITIVE_INFINITY
+	private var legSpeed: Double? = null
 
 	/**
-	 * The speed of which [runUpTowardsStop] uses one half: [legSpeed], or the speed of a later command on the same leg
-	 * if that is lower. [targetSpeed] cannot serve, because each step of the approach loop overwrites it.
+	 * Whether the current command is a later one on its leg and was given without a STOP ahead. Nobody gives such a
+	 * leg a new command when the signal then goes to STOP, so the engine itself has to start the approach
+	 * (Issue #2011). Never set for a commanded stand: that leg brakes already.
 	 */
-	private var runUpBaseSpeed: Double = 0.0
+	private var approachOnStop = false
 
 	/**
 	 * Set by [privateAccelerateTo] for the command it has just issued; consumed by [actions]
@@ -193,8 +204,22 @@ internal class Engine(
 		test: AccelerationStopTest,
 		exitTerm: () -> Double
 	) {
-		waitUntilCrossing(tolerance = 0.0) { legMargin(test, exitTerm()) }
+		awaitCrossing(tolerance = 0.0) { legMargin(test, exitTerm()) }
 		clampStand()
+	}
+
+	/**
+	 * `waitUntilCrossing` that parks again when its guard is positive at the wake-up (Issue #2011). Two events at one
+	 * simulation time can clear the signal and return it to STOP before the engine gets its turn. Without the second
+	 * look the wait ended for an aspect that is gone: a braking train then went idle and coasted towards the STOP.
+	 */
+	private suspend fun awaitCrossing(
+		tolerance: Double = DEFAULT_CROSSING_TOLERANCE,
+		guard: () -> Double
+	) {
+		do {
+			waitUntilCrossing(tolerance = tolerance) { guard() }
+		} while (!terminate && guard() > WAKE_UP_SLACK)
 	}
 
 	/**
@@ -280,11 +305,12 @@ internal class Engine(
 			// too raced that path and broke the Issue #989 clearance-stop and mid-journey
 			// no-path tests. Reading the captured semaphore's own aspect sidesteps the waiver
 			// entirely: it is unaffected by the waived flag.
-			waitUntilCrossing { minOf(approachMargin(), exitWhen(restrictiveSignalCleared())) }
+			awaitCrossing { minOf(approachMargin(), exitWhen(restrictiveSignalCleared())) }
 		} else {
 			// Also ends when a restrictive aspect has left no braking room (Issue #1057): the leg
 			// was commanded while the signal allowed, so nothing else would ever brake it.
-			awaitLeg(cond.stopTest) { cruiseExitTerm() }
+			// A later command on the leg also ends when the signal goes to STOP under it (Issue #2011).
+			awaitLeg(cond.stopTest) { minOf(cruiseExitTerm(), exitWhen(stoppedUnderCommand())) }
 		}
 
 		// `!terminate` because [terminate] now really does end the wait above (it reactivates
@@ -297,10 +323,13 @@ internal class Engine(
 			accelerate &&
 			!isHalfSpeedLeg &&
 			targetSpeed > 0.0 &&
-			host.nextSemaphore() is DynamicRailSemaphore &&
-			watchForLateRestrictiveAspect()
+			host.nextSemaphore() is DynamicRailSemaphore
 		) {
-			runApproachLoop(runningOn = false)
+			if (stoppedUnderCommand()) {
+				runApproachLoop(runningOn = false, runUpFirst = true)
+			} else if (watchForLateRestrictiveAspect()) {
+				runApproachLoop(runningOn = false)
+			}
 		}
 		if (!terminate && accelerate && isHalfSpeedLeg) {
 			// From here to the end of the leg the aspect may change any number of times, and each
@@ -337,10 +366,15 @@ internal class Engine(
 	 * run-up, or the late-aspect watch ended because the braking room was gone. After that watch the same holds.
 	 *
 	 * @param runningOn whether the leg starts in the resumed state (the aspect already allows)
+	 * @param runUpFirst whether the first braking gets a new run-up too: the signal went to STOP under a later command
+	 *   on the leg, which is the same case as a STOP under a resumed run
 	 */
-	private suspend fun runApproachLoop(runningOn: Boolean) {
+	private suspend fun runApproachLoop(
+		runningOn: Boolean,
+		runUpFirst: Boolean = false
+	) {
 		var running = runningOn
-		var runUpFirst = false
+		var runUpNext = runUpFirst
 		while (true) {
 			val aspectChanged =
 				if (running) {
@@ -348,17 +382,20 @@ internal class Engine(
 					// `iteration` arm: an allowing aspect's cap is positive, so `targetSpeed > 0`
 					// holds on this path, the resumed leg implies a `DynamicRailSemaphore` ahead,
 					// and `brakingRoomGone()`/`brakingRoomMargin()` re-guard both anyway.
-					runUpFirst = resumeAtAspectCap()
-					runUpFirst || (!terminate && accelerate && watchForLateRestrictiveAspect())
+					runUpNext = resumeAtAspectCap()
+					runUpNext || (!terminate && accelerate && watchForLateRestrictiveAspect())
 				} else {
 					// The flags are read again after the run-up: a cancel or a terminate ends it too, and a
 					// terminated engine must not park in the braking wait.
-					(runUpFirst && runUpTowardsStop()) || (!terminate && accelerate && brakeToStopLine())
+					(runUpNext && runUpTowardsStop()) || (!terminate && accelerate && brakeToStopLine())
 				}
 			if (!aspectChanged) break
 			running = !running
 		}
 	}
+
+	/** Whether the signal ahead is at STOP now, under a command that was given while it was not ([approachOnStop]). */
+	private fun stoppedUnderCommand(): Boolean = approachOnStop && host.semaphoreToStopShortOf() != null
 
 	/**
 	 * Whether a restrictive aspect ahead has left no more braking room than the deceleration bound
@@ -388,7 +425,7 @@ internal class Engine(
 		if (!brakingRoomGone()) {
 			stop()
 			host.accelerationVariable.state = 0.0
-			waitUntilCrossing { if (accelerate) boundedBrakingRoomMargin() else -1.0 }
+			awaitCrossing { if (accelerate) boundedBrakingRoomMargin() else -1.0 }
 			if (terminate || !accelerate) return false
 			start()
 		}
@@ -524,16 +561,18 @@ internal class Engine(
 
 	/**
 	 * A new run-up towards a signal that returned to STOP under a resumed run (Issue #2011): phase 1 of [onWarning]
-	 * once more, by the same law, up to half of [runUpBaseSpeed].
+	 * once more, by the same law, up to half of [legSpeed].
 	 *
 	 * It ends at half speed, when the braking room is gone, when the signal clears, or on a cancel. A run that is
-	 * already at half speed, or has no room, ends it at once and is braked from where it is.
+	 * already at half speed, or has no room, ends it at once and is braked from where it is. Inside the clearance
+	 * there is no run-up at all: [brakingRoomMargin] is not armed there.
 	 *
 	 * @return `true` when the aspect cleared while this leg is still the engine's command -- the caller then resumes
 	 *   the run; `false` when the caller must brake, or the leg is over
 	 */
 	private suspend fun runUpTowardsStop(): Boolean {
-		targetSpeed = runUpBaseSpeed
+		if (clearanceStopLineDistance() <= 0.0) return false
+		targetSpeed = requireSimulationNotNull(legSpeed) { "A leg must have a speed before its signal returns to STOP" }
 		logger.trace { "Train ${host.trainNumber} engine: signal back at STOP, new run-up towards half of $targetSpeed" }
 		val runUp = AccelerationStopCondition(AccelerationStopTest.TO_HALF_SPEED)
 		currentCondition = runUp
@@ -585,7 +624,7 @@ internal class Engine(
 	 *
 	 * @param speed target speed in m/s (non-negative)
 	 * @param legSpeed for the first command of a leg, the speed permitted on it by the path and by the signal passed;
-	 *   `null` for a later command on the same leg
+	 *   `null` for a later command on the same leg, which keeps the speed of the leg
 	 */
 	fun accelerateTo(
 		speed: Double,
@@ -595,8 +634,8 @@ internal class Engine(
 			"Train ${host.trainNumber} engine: accelerate to speed $speed, current velocity ${host.getVelocity()}"
 		}
 		host.reportDebug("in on warning")
-		if (legSpeed != null) this.legSpeed = legSpeed
-		runUpBaseSpeed = legSpeed ?: minOf(speed, this.legSpeed)
+		this.legSpeed = legSpeed ?: this.legSpeed ?: speed
+		approachOnStop = legSpeed == null && speed > 0.0 && host.semaphoreToStopShortOf() == null
 		privateAccelerateTo(
 			speed,
 			if (speed > host.getVelocity()) {
@@ -621,7 +660,7 @@ internal class Engine(
 
 		requireSimulation(host.getVelocity() >= 0) { "Velocity must be non-negative in onWarning" }
 		legSpeed = normalSpeed
-		runUpBaseSpeed = normalSpeed
+		approachOnStop = false
 		privateAccelerateTo(normalSpeed, AccelerationStopTest.TO_HALF_SPEED)
 	}
 

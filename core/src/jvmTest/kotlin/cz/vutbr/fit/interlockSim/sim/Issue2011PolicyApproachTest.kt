@@ -45,20 +45,23 @@ class Issue2011PolicyApproachTest : KoinTestBase() {
 	private val policy = AlgorithmicTrainDecisionPolicy()
 
 	private fun run(
+		endTime: Long = END_TIME,
 		onReserved: (List<DynamicTrackBlock>) -> Unit = {},
+		onDecision: () -> Unit = {},
 		onSample: (Train, TrainKinematicSample) -> Unit = { _, _ -> }
 	): ClearanceStopRun {
 		var nextDecision = 0.0
 		return runClearanceStopScenario(
 			network.context.tracked(),
 			semaphores = listOf(network.semaphore),
-			endTime = END_TIME,
+			endTime = endTime,
 			samplePeriod = SAMPLE_PERIOD,
 			onReserved = onReserved
 		) { train, sample ->
 			if (sample.time >= nextDecision) {
 				nextDecision = sample.time + CONTROL_STEP_SECONDS
 				decideFor(train)
+				onDecision()
 			}
 			onSample(train, sample)
 		}
@@ -105,6 +108,55 @@ class Issue2011PolicyApproachTest : KoinTestBase() {
 		run.assertBrakedByTheEngine()
 	}
 
+	/**
+	 * STOP, [cleared], STOP at about 1 m/s with a policy command between the two changes, so that the command, and
+	 * not the engine's own resume, drives the train when the signal returns to STOP.
+	 */
+	private fun assertRunsUpToHalfOf(
+		passed: Signal,
+		cleared: Signal
+	) {
+		val entry = network.context.getInOuts().first { it.name == "A" }
+		var decisions = 0
+		var decisionsAtClear = -1
+		var stoppedAt: TrainKinematicSample? = null
+		val run =
+			run(
+				endTime = LONG_END_TIME,
+				onReserved = { entry.inSemaphore.signal = passed },
+				onDecision = { decisions++ }
+			) { _, sample ->
+				if (decisionsAtClear < 0 && sample.velocity >= SLOW_SPEED) {
+					network.semaphore.signal = cleared
+					decisionsAtClear = decisions
+				} else if (stoppedAt == null && decisionsAtClear in 0..<decisions) {
+					network.semaphore.signal = Signal.STOP
+					stoppedAt = sample
+				}
+			}
+
+		val stop = checkNotNull(stoppedAt) { "the signal never returned to STOP" }
+		val half = passed.allowedSpeed() / 2
+		assertThat(stop.velocity, name = "speed at the second STOP, below half speed").isLessThan(half)
+		val after = run.samples.filter { it.time >= stop.time }
+		assertThat(after.maxOf { it.velocity }, name = "top speed after the second STOP")
+			.isBetween(half - SPEED_TOLERANCE, half + SPEED_TOLERANCE)
+		assertThat(after.first { it.velocity == 0.0 }.time - stop.time, name = "seconds from the second STOP to the stand")
+			.isLessThanOrEqualTo(STAND_FACTOR * stop.distanceToSemaphore / passed.allowedSpeed())
+		assertStoodAtClearanceStopLine(run.train.totalDistance, APPROACH_METRES)
+		run.assertBrakedByTheEngine()
+	}
+
+	@Test
+	fun `after a policy command a second STOP keeps the train to half the speed of the slow signal passed`() {
+		assertRunsUpToHalfOf(passed = Signal.S40, cleared = Signal.FREE)
+	}
+
+	@Test
+	fun `after a policy command for a slow aspect ahead a second STOP still allows half the speed of the signal passed`() {
+		assertRunsUpToHalfOf(passed = Signal.S80, cleared = Signal.S30)
+	}
+
 	@Test
 	fun `a route released under the moving train keeps its section and brings it to the signal`() {
 		val reservations = network.context.getRoutingServices().getPathReservationService()
@@ -135,6 +187,8 @@ class Issue2011PolicyApproachTest : KoinTestBase() {
 		const val APPROACH_METRES = 1500.0
 		const val RELEASE_AT_METRES = 400.0
 		const val END_TIME = 400L
+		const val LONG_END_TIME = 800L
+		const val SLOW_SPEED = 0.5
 		const val SAMPLE_PERIOD = 0.05
 		const val CONTROL_STEP_SECONDS = 2.0
 		const val RUN_UP_SECONDS = 60.0

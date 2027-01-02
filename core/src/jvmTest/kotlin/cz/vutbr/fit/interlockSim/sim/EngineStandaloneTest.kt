@@ -18,6 +18,7 @@ import assertk.assertions.isLessThanOrEqualTo
 import assertk.assertions.isNotEmpty
 import assertk.assertions.isTrue
 import cz.ksimulantenbande.kdisco.Continuous
+import cz.ksimulantenbande.kdisco.Process
 import cz.ksimulantenbande.kdisco.SimulationEvent
 import cz.ksimulantenbande.kdisco.Variable
 import cz.ksimulantenbande.kdisco.dtMax
@@ -99,6 +100,9 @@ class EngineStandaloneTest : KoinTestBase() {
 
 		/** Distance to the signal at which the braking room is gone below half of the target speed. */
 		const val NO_ROOM_DISTANCE_M = 10.0
+
+		/** Distance to the signal at which every run-up is slow and still under way at 8 s. */
+		const val LONG_DISTANCE_M = 1000.0
 
 		/** Distance to the signal for the test of a later command. */
 		const val COMMAND_DISTANCE_M = 15.0
@@ -554,6 +558,111 @@ class EngineStandaloneTest : KoinTestBase() {
 		assertThat(cancelled.velocity.state, name = "velocity after the cancel")
 			.isEqualTo(cancelledRun.velocitiesAtActions.last())
 		assertThat(cancelledRun.enginePassivatedAtEnd, name = "engine idle after the cancel").isTrue()
+	}
+
+	@Test
+	@Timeout(value = 30, unit = TimeUnit.SECONDS)
+	@DisplayName("a resumed run inside the clearance gets no new run-up (Issue #2011)")
+	fun resumedRunInsideTheClearanceGetsNoNewRunUp() {
+		val host = FakeEngineHost()
+
+		val driver =
+			runWaitSite(host, command = { it.onWarning(TARGET_SPEED_MPS) }, facing = Signal.STOP) { semaphore ->
+				listOf(
+					TimedAction(EARLY_CLEAR_TIME) { semaphore.signal = Signal.FREE },
+					TimedAction(ACTION_TIME) {
+						host.distanceAtSpeed = { Train.SEMAPHORE_STOP_CLEARANCE_METERS / 2 }
+						semaphore.signal = Signal.STOP
+					}
+				) + sampledAt(1.2, 1.5, 2.0)
+			}
+
+		assertThat(driver.velocitiesAtActions.drop(2).max(), name = "velocity after the return")
+			.isLessThanOrEqualTo(driver.velocitiesAtActions[1] + CROSSING_TOLERANCE)
+	}
+
+	@Test
+	@Timeout(value = 30, unit = TimeUnit.SECONDS)
+	@DisplayName("a STOP does not end the braking of a commanded stand (Issue #2011)")
+	fun stopDoesNotEndACommandedStand() {
+		val host = FakeEngineHost()
+
+		val driver =
+			runWaitSite(host, command = { it.accelerateTo(TARGET_SPEED_MPS) }, facing = Signal.FREE) { semaphore ->
+				listOf(
+					TimedAction(LATE_ACTION_TIME) { it.accelerateTo(0.0) },
+					TimedAction(5.0) { semaphore.signal = Signal.STOP }
+				) + sampledAt(6.0, 7.0, 8.0)
+			}
+
+		val later = driver.velocitiesAtActions.drop(1)
+		later.zipWithNext().forEach { (a, b) -> assertThat(b, name = "velocity while braking").isLessThan(a) }
+	}
+
+	/**
+	 * Two changes of the signal at one simulation time, each in an event of its own: the engine's turn can come after
+	 * both, when the aspect that woke it is gone.
+	 */
+	private fun runWithTwoEventsAtOnce(
+		host: FakeEngineHost,
+		before: List<Pair<Double, Signal>>,
+		first: Signal,
+		second: Signal
+	): EngineDriverProcess =
+		runWaitSite(host, command = { it.onWarning(TARGET_SPEED_MPS) }, facing = Signal.STOP) { semaphore ->
+			val setters =
+				TimedAction(0.0) {
+					listOf(first, second).forEach { Process.activate(SignalSetter(semaphore, it, LATE_ACTION_TIME)) }
+				}
+			before.map { (time, aspect) -> TimedAction(time) { semaphore.signal = aspect } } + setters +
+				sampledAt(4.5, 5.0, 6.0, 7.0, 8.0)
+		}
+
+	private class SignalSetter(
+		private val semaphore: DynamicRailSemaphore,
+		private val aspect: Signal,
+		private val at: Double
+	) : Process() {
+		override suspend fun actions() {
+			hold(at - time())
+			semaphore.signal = aspect
+		}
+	}
+
+	@Test
+	@Timeout(value = 30, unit = TimeUnit.SECONDS)
+	@DisplayName("a clear and a STOP in two events at one time do not end the braking (Issue #2011)")
+	fun flickerInTwoEventsDoesNotEndTheBraking() {
+		val host = FakeEngineHost(distanceMeters = BRAKING_DISTANCE_M)
+
+		val driver = runWithTwoEventsAtOnce(host, emptyList(), Signal.FREE, Signal.STOP)
+
+		val later = driver.velocitiesAtActions.takeLast(5)
+		later.zipWithNext().forEach { (a, b) -> assertThat(b, name = "velocity while braking").isLessThan(a) }
+	}
+
+	@Test
+	@Timeout(value = 30, unit = TimeUnit.SECONDS)
+	@DisplayName("a clear and a STOP in two events at one time do not end the run-up (Issue #2011)")
+	fun flickerInTwoEventsDoesNotEndTheRunUp() {
+		val host = FakeEngineHost(distanceMeters = LONG_DISTANCE_M)
+
+		val driver = runWithTwoEventsAtOnce(host, emptyList(), Signal.FREE, Signal.STOP)
+
+		val later = driver.velocitiesAtActions.takeLast(5)
+		later.zipWithNext().forEach { (a, b) -> assertThat(b, name = "velocity during the run-up").isGreaterThan(a) }
+	}
+
+	@Test
+	@Timeout(value = 30, unit = TimeUnit.SECONDS)
+	@DisplayName("a STOP and a clear in two events at one time do not end the resumed run (Issue #2011)")
+	fun flickerInTwoEventsDoesNotEndTheResumedRun() {
+		val host = FakeEngineHost(distanceMeters = LONG_DISTANCE_M)
+
+		val driver = runWithTwoEventsAtOnce(host, listOf(ACTION_TIME to Signal.FREE), Signal.STOP, Signal.FREE)
+
+		val later = driver.velocitiesAtActions.takeLast(5)
+		later.zipWithNext().forEach { (a, b) -> assertThat(b, name = "velocity of the resumed run").isGreaterThan(a) }
 	}
 
 	/** Actions that only record the velocity at [times]. */

@@ -34,8 +34,11 @@ import cz.vutbr.fit.interlockSim.ports.TrainPerceptionReading
  *
  * - **No authority** — `signalAheadAspect == null` (no reserved path): target `0.0` → brake to a stand.
  * - **STOP ahead** (red immediate signal): [AccelerationTarget.NO_COMMAND]. The train may run up to the
- *   signal, and the engine drives that approach itself: it ramps up, keeps the braking room and stands
- *   before the signal ([Train] `Engine.onWarning` and its late-aspect watch). A target of `0.0` here
+ *   signal, and the engine drives that approach itself. There are two ways into it. When the signal was at
+ *   STOP as the train passed the last one, `Engine.onWarning` runs up to half speed, keeps the braking room
+ *   and stands before the signal. When the signal goes to STOP after a target speed of this policy (an
+ *   `Engine.accelerateTo` leg), the engine ends that leg and drives the same approach from there; if the train
+ *   already had its speed, it keeps it until the braking room is used up. A target of `0.0` here
  *   replaced that approach at the next control step and spread the braking over the whole distance, so a
  *   train that had just started crawled at 0.3 m/s through a long block (Issue #2011).
  * - **Volno ahead** — immediate allowing and next allowing (or absent, i.e. within one
