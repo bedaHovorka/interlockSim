@@ -5,6 +5,7 @@ Each case feeds one Bash tool call to the guard in a throwaway git repository an
 2 = blocked, 0 = allowed.
 """
 
+import io
 import json
 import os
 import posixpath
@@ -86,6 +87,14 @@ class GuardTest(unittest.TestCase):
         cls.query = posixpath.join(cls.repo, "close.graphql")
         with open(cls.query, "w", encoding="utf-8") as handle:
             handle.write("mutation { closeIssue(input: {issueId: \"x\"}) { issue { id } } }\n")
+        payloads = {
+            "draft.json": '{"summary": "s", "description": "d"}',
+            "published.json": '{"summary": "s", "state": "published"}',
+            "closed.json": '{"summary": "s", "state": "clos\\u0065d"}',
+            "text.json": "not JSON",
+        }
+        for name, text in payloads.items():
+            Path(cls.repo, name).write_text(text, encoding="utf-8")
         tools = Path(cls.tmp.name, "tools")
         tools.mkdir()
         cls.view = tools / "view.json"
@@ -188,6 +197,254 @@ class GuardTest(unittest.TestCase):
         self.assert_allowed("git commit -m 'explain git push --force and gh pr close'")
         self.assert_allowed("cat > note.txt <<'EOF'\ngit push origin develop\nit's done\nEOF")
         self.assert_allowed("git log --oneline -5 && git status")
+
+    def test_reading_and_drafting_an_advisory_is_allowed(self):
+        collection = "repos/o/r/security-advisories"
+        for path in (
+            collection,
+            f"/{collection}",
+            f"{collection}?state=draft",
+            f"{collection}/GHSA-x",
+            f"/{collection}/GHSA-x?per_page=1",
+            "'repos/{owner}/{repo}/security-advisories'",
+            f"https://api.github.com/{collection}/GHSA-x",
+            "orgs/o/security-advisories",
+        ):
+            self.assert_allowed(f"gh api {path}")
+            self.assert_allowed(f"gh api -X GET {path}")
+        self.assert_allowed(f'gh api "{collection}/$ID" --jq .state')
+        for path in (
+            collection,
+            f"/{collection}",
+            "'repos/{owner}/{repo}/security-advisories'",
+            f"https://api.github.com/{collection}",
+        ):
+            self.assert_allowed(f"gh api {path} --input draft.json")
+            self.assert_allowed(f"gh api -X POST {path} --input={self.repo}/draft.json")
+        self.assert_allowed(f"gh api -X=GET {collection}/GHSA-x")
+
+    def test_a_draft_advisory_needs_a_payload_file(self):
+        collection = "repos/o/r/security-advisories"
+        self.assert_blocked(f"gh api -X POST {collection} -f summary=a -f description=b")
+        self.assertIn("--input <file>", self.reason)
+        self.assert_blocked(f"gh api {collection} -F description=d")
+
+    def test_a_payload_file_named_twice_is_explained(self):
+        collection = "repos/o/r/security-advisories"
+        self.assert_blocked(f"gh api {collection} --input draft.json && cat draft.json")
+        self.assertIn("named more than once", self.reason)
+
+    def test_a_half_written_advisory_path_with_a_variable_is_blocked(self):
+        for word in ("$X", "${X}", "$(echo advisories)"):
+            self.assert_blocked(f'X=advisories; gh api -X PATCH "repos/o/r/security-{word}/GHSA-x"')
+        self.assert_allowed('gh api "repos/o/r/security-$X/GHSA-x"')
+        self.assert_allowed('gh api -X POST "repos/o/security-tools/issues/$N/comments" -f body=b')
+
+    def test_a_repository_option_does_not_hide_the_endpoint(self):
+        for option in ("-R o/r", "--repo o/r"):
+            self.assert_blocked(f"gh {option} api repos/o/r/pulls/1/merge -X PUT")
+            self.assert_blocked(f"gh {option} api repos/o/r/git/refs/heads/develop -X DELETE")
+            self.assert_blocked(f"gh api {option} repos/o/r/pulls/1/merge -X PUT")
+
+    def test_an_advisory_is_published_and_closed_by_the_owner_only(self):
+        collection = "repos/o/r/security-advisories"
+        one = f"{collection}/GHSA-x"
+        for path in (
+            one,
+            f"/{one}",
+            f"{one}?a=1",
+            "'repos/{owner}/{repo}/security-advisories/GHSA-x'",
+            f"https://api.github.com/{one}",
+            "repos/o/r/Security%2DAdvisories/GHSA-x",
+            "repos/o/graphql/security-advisories/GHSA-x",
+        ):
+            for method in ("PATCH", "PUT", "DELETE"):
+                self.assert_blocked(f"gh api -X {method} {path} -f summary=s")
+            self.assertIn("only the owner publishes or closes", self.reason)
+        for command in (
+            f"gh api -XPATCH {one} -f state=published",
+            f"gh api --method=PATCH {one} --input draft.json",
+            f"gh api -iX PATCH {one} -f state=published",
+            f"gh api -iXPATCH {one}",
+            f"gh api -X PATCH {collection} --input draft.json",
+            # POST anywhere but on the collection of one repository
+            f"gh api -X POST {one}/cve",
+            f"gh api {one}/forks --input draft.json",
+            f"gh api {collection}/reports --input draft.json",
+            "gh api orgs/o/security-advisories --input draft.json",
+            f"gh api '{collection}?state=published' --input draft.json",
+            # a payload that publishes or closes
+            f"gh api {collection} --input published.json",
+            f"gh api {collection} --input closed.json",
+            f"gh api {collection} --input draft.json --input published.json",
+            f"gh api {collection} --input draft.json -f state=published",
+            f"gh api {collection} -f summary=s -f state=published",
+            f"gh api {collection} -F state=closed",
+            f"gh api {collection} --field=state=Published",
+            f"gh api {collection} -fstate=published",
+            f"gh api {collection} -f=state=published",
+            # a payload that the guard cannot read
+            f"gh api -X POST {collection}",
+            f"gh api {collection} --input -",
+            f"gh api {collection} --input - <<'EOF'\n{{\"summary\": \"s\"}}\nEOF",
+            f"cat draft.json | gh api {collection} --input -",
+            f"gh api {collection} --input /dev/stdin <<<'{{}}'",
+            f"gh api {collection} --input gone.json",
+            f"gh api {collection} --input text.json",
+            f'gh api {collection} --input "$PAYLOAD"',
+            f"gh api {collection} --input $(ls draft.json)",
+            f"gh api {collection} --input <(cat draft.json)",
+            f"cp published.json draft.json && gh api {collection} --input draft.json",
+            f'gh api {collection} -f "$FIELD"',
+            f'gh api {collection} -f state="$STATE"',
+            f"gh api {collection} --input draft.json $FLAGS",
+            'gh api "repos/o/$REPO/security-advisories" --input draft.json',
+            # a method or an endpoint that the guard cannot read
+            f'gh api -X "$M" {one}',
+            f"gh api -X $(echo PATCH) {one}",
+            f"gh api {one} $FLAGS",
+            f"gh api $FLAGS {one}",
+            f'EP={one}; gh api -X PATCH "$EP" -f state=published',
+            'A=security-advisories; gh api -X PATCH "repos/o/r/$A/GHSA-x" -f state=published',
+            f"bash -c 'gh api -X PATCH {one} -f state=published'",
+            f"sh -c 'gh api -X PATCH {one} \"'",
+        ):
+            self.assert_blocked(command)
+
+    def test_a_bundle_or_an_equals_sign_does_not_hide_the_method(self):
+        self.assert_blocked("gh api -iX PUT repos/o/r/pulls/1/merge")
+        self.assert_blocked("gh api -X=DELETE repos/o/r/git/refs/heads/x")
+
+    def test_an_attached_field_with_an_h_is_not_read_as_help(self):
+        self.assert_blocked("gh api -X PATCH repos/o/r/security-advisories/GHSA-x -fhtml=1")
+        self.assert_blocked("gh api -X PUT repos/o/r/pulls/1/merge -fhtml=1")
+        self.assert_allowed("gh api --help")
+
+    def test_options_in_front_of_api_are_read(self):
+        advisory = "repos/o/r/security-advisories/GHSA-x"
+        for options in ("-X PATCH", "-XPATCH", "--method=PATCH", "-f state=published", "-R o/r -X DELETE"):
+            self.assert_blocked(f"gh {options} api {advisory}")
+        self.assert_blocked("gh -X PUT api repos/o/r/pulls/1/merge")
+        self.assert_allowed(f"gh -X GET api {advisory}")
+        self.assert_allowed("gh pr view api")
+        self.assert_allowed("gh pr comment 1 --body api")
+
+    def test_an_ansi_c_string_is_an_unreadable_word(self):
+        one = "repos/o/r/security-advisories/GHSA-x"
+        for endpoint in (f"$'{one}'", "repos/o/r/$'security-advisories'/GHSA-x", r"$'repos/o/r/security\x2dadvisories/x'"):
+            self.assert_blocked(f"gh api -X PATCH {endpoint} -f state=published")
+        self.assert_blocked(f"gh api {one} $'-XPATCH'")
+        self.assert_allowed(f"gh api $'{one}'")
+
+    def test_an_unreadable_ansi_c_endpoint_is_explained(self):
+        self.assert_blocked("gh api -X PATCH $'repos/o/r/issues/1' -f title=t")
+        self.assertIn("cannot read the endpoint", self.reason)
+        self.assertIn("plain string", self.reason)
+        self.assert_blocked("gh api -X PATCH repos/o/r/security-advisories/GHSA-x $'-i'")
+        self.assertIn("only the owner publishes or closes", self.reason)
+
+    def test_a_get_or_a_draft_with_words_that_bash_can_change_is_blocked(self):
+        collection = "repos/o/r/security-advisories"
+        one = f"{collection}/GHSA-x"
+        for command in (
+            f"EP='{one} -X PATCH -f state=published'; gh api $EP",
+            f"gh api {collection}/$ID",
+            f"H='a -X PATCH'; gh api {one} -H $H",
+            f"gh api {one} --jq=$Q",
+            f"gh api {one} --jq $(echo . -XPATCH)",
+            f'gh api {one} "-$F"',
+            f'A=({one} -XPATCH); gh api "${{A[@]}}" # {collection}',
+            f"gh api {one} {{-X,PATCH}} -f{{state=published,a=b}}",
+            f"gh api {one} -{{XPATCH,i}}",
+            f"gh api {{-XPATCH,{one}}}",
+            "gh api -X PATCH repos/o/r/security-{advisories,x}/GHSA-x -f state=published",
+            "gh api -X PUT repos/o/r/pulls/1/{merge,x}",
+            f"gh api {one} second-word",
+            f"gh api {one} --unknown-option",
+        ):
+            self.assert_blocked(command)
+        for command in (
+            f"gh api '{one}'",
+            f'gh api "{collection}/$ID" -i --paginate --silent -q "$Q" -H "$H"',
+            f"gh api {one} --jq '{{a: .a, b: .b}}'",
+            "gh api repos/{owner}/{repo}/security-advisories",
+            "gh api repos/o/r/pulls/$N/comments",
+        ):
+            self.assert_allowed(command)
+
+    def test_a_bundle_of_short_options_does_not_hide_the_method(self):
+        one = "repos/o/r/security-advisories/GHSA-x"
+        for option in ("-sXPOST", "-isX POST", "-siX POST", "-isXPOST", "-siX=POST"):
+            self.assert_blocked(f"gh api {option} {one}/cve")
+        for option in ("-sXPUT", "-siX PUT"):
+            self.assert_blocked(f"gh api {option} repos/o/r/pulls/1/merge")
+        self.assert_blocked(f"gh api -ifstate=published {one}")
+        self.assert_allowed(f"gh api -iXGET {one}")
+        self.assert_allowed(f"gh api -i=false {one}")  # "false" is not a bundle with -f
+
+    def test_the_equals_and_bundle_spellings_that_gh_accepts_are_read(self):
+        issue = "repos/o/r/issues/1"
+        one = "repos/o/r/security-advisories/GHSA-x"
+        ref = "repos/o/r/git/refs/heads/x"
+        for command in (
+            f"gh api -f=state=closed {issue}",
+            f"gh api -F=state=closed {issue}",
+            f"gh api -if state=closed {issue}",
+            f"gh api -if=state=closed {issue}",
+            f"gh api -X=DELETE {ref}",
+            f"gh api -iX=DELETE {ref}",
+            f"gh api -f=state=published {one}",
+            f"gh api -if state=published {one}",
+            f"gh api -X=DELETE {one}",
+        ):
+            self.assert_blocked(command)
+        for command in (f"gh api -X=GET {one}", f"gh api -X GET -if per_page=1 {issue}", f"gh api {one} -iX=GET"):
+            self.assert_allowed(command)
+
+    def test_variable_words_in_front_of_api_are_blocked(self):
+        one = "repos/o/r/security-advisories/GHSA-x"
+        for command in (
+            f"FLAGS='-X PATCH'; gh $FLAGS api {one} -f state=published",
+            f"FLAGS='-X PATCH'; gh $FLAGS api {one}",
+            f"gh $X PATCH api {one}",
+            f'gh "$FLAG" api {one}',
+            f"gh $(echo -XPATCH) api {one}",
+            f"gh {{-X,PATCH}} api {one}",
+            "gh $FLAGS api repos/o/r/pulls/1/merge",
+        ):
+            self.assert_blocked(command)
+        self.assert_allowed("gh pr comment $N --body api")
+
+    def test_a_crash_of_the_guard_blocks_every_gh_api_call(self):
+        def code_of_crash(command):
+            call = json.dumps({"tool_input": {"command": command}}).encode()
+            with (
+                mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(call), encoding="utf-8")),
+                mock.patch.object(sys, "stderr", io.TextIOWrapper(io.BytesIO(), encoding="utf-8")),
+                mock.patch.object(guard_git, "check_command", side_effect=RuntimeError("boom")),
+            ):
+                return guard_git.main()
+
+        for command in (
+            "gh api -X PATCH repos/o/r/security%2Dadvisories/GHSA-x -f state=published",
+            "GH.EXE -X PUT a''pi repos/o/r/x",
+        ):
+            self.assertEqual(2, code_of_crash(command), command)
+        self.assertEqual(0, code_of_crash("git log"))
+
+    def test_the_wrapper_blocks_gh_api_when_python_does_not_answer(self):
+        broken = self.path_with_python("exit 1")
+        for command in (
+            "gh api -X PATCH repos/o/r/security%2Dadvisories/GHSA-x -f state=published",
+            "GH.EXE $FLAGS api repos/o/r/x",
+            'g"h" a\\pi repos/o/r/x',
+            "gh\napi repos/o/r/x",
+        ):
+            raw = json.dumps({"tool_input": {"command": command}}).encode()
+            self.assertEqual(2, self.code_of_wrapper(raw, broken), (command, self.reason))
+        for command in ("gh pr view 1", "cat docs/api.md", "echo high api"):
+            raw = json.dumps({"tool_input": {"command": command}}).encode()
+            self.assertEqual(0, self.code_of_wrapper(raw, broken), (command, self.reason))
 
     def test_pull_requests_stay_drafts(self):
         self.assert_blocked("gh pr create --title t --body b")
@@ -481,7 +738,7 @@ class GuardTest(unittest.TestCase):
         self.assert_blocked(f'bash -c "{commit}" && git push origin passed')
         self.assertIn("moves the branch", self.reason)
         # A `git-` word that moves no branch does not stop the stamped push.
-        self.assert_allowed(f'bash -c "git-log --oneline it\'s" && git push origin passed')
+        self.assert_allowed('bash -c "git-log --oneline it\'s" && git push origin passed')
 
     def test_a_cd_in_an_unreadable_eval_leaves_the_directory_unknown(self):
         text = "cd elsewhere; cat <<'A B'\nit's\nA B"
@@ -993,6 +1250,7 @@ class GuardTest(unittest.TestCase):
             b'{"tool_input": {"command": "x\\tmerge\\r"}}',
             b"x\x00push",
             b"first line\nclose",
+            b'{"tool_input": {"command": "gh api -X PATCH repos/o/r/security-advisories/GHSA-x"}}',
         )
         harmless = (b'{"tool_input": {"command": "git log"}}', b"pushed renewal", b"git_push", b"pu\x00sh", b"")
         for path in broken:

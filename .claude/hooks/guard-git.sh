@@ -5,7 +5,7 @@
 set -uo pipefail # not -e: the exit code of Python is read below
 
 # The same words as RISKY_WORDS in guard_git.py: the two lists belong together.
-RISKY_WORDS='push|merge|close|ready|create|new|sync|submit|link|pkill|killall|closed|DELETE'
+RISKY_WORDS='push|merge|close|ready|create|new|sync|submit|link|pkill|killall|closed|DELETE|security-advisories'
 
 # $(cat) would drop a NUL byte and glue the words around it. Each one becomes a space.
 input=""
@@ -22,7 +22,12 @@ esac
 
 # A JSON line break or tab would else glue to the next word.
 text=${input//\\[nrt]/ }
-if [[ $text =~ (^|[^[:alnum:]_])($RISKY_WORDS)($|[^[:alnum:]_]) ]]; then
+start='(^|[^[:alnum:]_])'
+end='($|[^[:alnum:]_])'
+# A `gh api` call can hide each risky word (%2D for "-"), so both words together are enough. As in
+# is_risky of guard_git.py, quotes and backslashes do not split them.
+plain=${text//[\"\'\\]/}
+if [[ $text =~ $start($RISKY_WORDS)$end ]] || [[ $plain =~ ${start}[Gg][Hh]${end} && $plain =~ ${start}api${end} ]]; then
     echo "Blocked by .claude/hooks/guard-git.sh: python3 failed with code $code, so the guard could not check" \
         "this call. Repair python3 first." >&2
     exit 2

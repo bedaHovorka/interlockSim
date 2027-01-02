@@ -88,6 +88,7 @@ applies, and step 5. "Order" below also means a single issue.
    | Machine state, start, resume and reading of live runs | `dispatcher-run` | `agent-architect` proposes, `traffic-simulation-expert` approves |
    | The customers: case, sheet, number of customers, use of the report | `customer-view` | `agent-architect` proposes, `traffic-simulation-expert` approves |
    | The election of issues: candidates, data sheet, grades, order | `issue-election` | `agent-architect` proposes, `traffic-simulation-expert` approves |
+   | Security tests, secrecy, advisories | `penetration-test` | `agent-architect` proposes, `cyber-security-leader` approves |
    | Gate, push, links, CI, Sonar | `pr-handover` | owner, through the pull request |
    | Late review findings, threads | `pr-review`, `stack-review` | owner, through the pull request |
    | Disabled, skipped or empty tests: finding, sorting, converting | `disabled-tests` | owner, through the pull request |

@@ -49,12 +49,14 @@ two exceptions.
    | Changed | Agent |
    |---|---|
    | `sim/`, `context/navigation/`, event timing, physics, path discovery and reservation, kDisco use, a changed golden value or event hash | `traffic-simulation-expert` |
-   | Other Kotlin code, build scripts, CI files, settings, skills | `kotlin-tech-lead` |
+   | Other Kotlin code, build scripts, CI files, Docker, settings, skills | `kotlin-tech-lead` |
    | Python and Bash scripts | `kotlin-tech-lead`; for `.claude/hooks/` and `scripts/gate.sh` then `traffic-simulation-expert` approves |
    | Layouts (XML), interlocking rules, dispatcher behaviour, `docs/RAILWAY_KNOWLEDGE.md`, `docs/CZECH_RAILWAY_TERMINOLOGY.md` | `railway-civil-engineer` |
    | Prompts, tools, Koog, Ollama | `agent-architect` |
    | `TEAM.md`, agent files, skills `agent-design`, `dispatcher-run`, `customer-view`, `issue-election`, `llm-bugfix` and `gui-acceptance` (without its script, its test, and the positions in its section "Where things are") | `agent-architect`, then `traffic-simulation-expert` approves |
+   | The skill `penetration-test` | `agent-architect`, then `cyber-security-leader` approves |
    | GUI, or a new or changed Python or Bash script | `qa-engineer` |
+   | CI files, Docker, `.claude/hooks/`, settings, dependencies, network code; what input a program accepts; what a session, an agent or a tool can do | `cyber-security-leader`, as "look at a pull request": no testers, and a further call only to check a fix of a hole. If it returns a test order, use the skill `penetration-test`. It comes on top of the row that owns the code |
    | Code that the Java version also had, null safety | `java-senior-dev` |
 
 3. **Read every open review thread.** An open thread is never too old to decide, also one that a push made
@@ -86,6 +88,9 @@ two exceptions.
      looked at the results, where its 9 tests
      stood. Then search for an existing issue, else file one with labels, milestone and parent. If the existing issue has an open PR, write a comment and do not edit it. A small thing is fixed
      here, not filed.
+   - Security: the secrecy rule of the skill `penetration-test` comes before steps 4, 6, 7 and 9 here. An open hole goes into
+     a draft advisory, not into an issue, a thread, a commit message or the report. Do not fix it in this PR, also if it is
+     small, unless this PR makes it worse.
    - Two agents disagree: the arbitration rule of `TEAM.md`. A question of scope goes to the owner.
 
 5. **Fix the Sonar findings of the PR,** also when the gate is `OK`.
@@ -127,6 +132,9 @@ two exceptions.
 9. **Report** in one PR comment and to the session or owner that asked: head sha, what was fixed, findings that
    were wrong and why, threads (answered, resolved, left for the owner), CI, Sonar numbers (issues, coverage,
    duplication), new issues, what is open. If something is not green, say it in the first line.
+   If the `cyber-security-leader` looked at the PR, add the fixed line of the skill `penetration-test`, and with an open veto
+   its first line. Tell the owner in your session what the leader found, also if it is nothing. An open veto
+   goes to the owner at once, and the review does not end before it is lifted or overruled.
    If the review added commits, update `~/Desktop/<PR number>.txt` (`pr-handover`, step 8) so that it matches the head.
 
 Do not merge, close or mark the PR ready.
