@@ -109,21 +109,21 @@ own words. Czech Wikipedia is the next choice, for counts only.
 
 ## First comparison: Praha hlavní nádraží
 
-Done on 2027-01-01 by the `railway-civil-engineer`. © OpenStreetMap contributors, ODbL; data date 2027-01-01T08:18:19Z.
+Done on 2027-01-01 by the `railway-civil-engineer`; all OSM numbers were counted again on 2027-01-02 from a new reply.
+© OpenStreetMap contributors, ODbL; data date 2027-01-02T02:48:51Z.
 
 **Our network:** `praha-hlavni-nadrazi-station.xml` (`BuiltinNetworks.PRAHA_HLAVNI_NADRAZI_STATION_XML`), the network of the
 `prahaHlavniNadrazi` examples. It says itself that it is not the real station plan.
 
-**How the OSM numbers were made.** One call with the box 50.0780 14.4310 50.0880 14.4430. The box also holds
-Praha Masarykovo nádraží. This comparison counts only the regular railway: of the 97 `railway=switch` nodes on a
-`railway=rail` way, 87 belong to Praha hl.n. and 10 to Masarykovo nádraží.
-The two stations are so close that no box separates
-them, so the numbers below count only the tracks that hang together with the switches of Praha hl.n.
+**How the OSM numbers were made.** One call with the box 50.0780 14.4310 50.0880 14.4430. Only the regular railway of
+Praha hl.n. is counted. The box also holds Praha Masarykovo nádraží, and the two stations are so close that no box
+separates them. So the numbers below count only the `railway=rail` ways that hang together with the switches of
+Praha hl.n.: of the 97 switches in the list of the script, 87 belong to Praha hl.n. and 10 to Masarykovo nádraží.
 
 **Second sources**
 
 - SŽ railML export, file of 2026-12-08, valid 2026-12-13 to 2027-12-11; and the SŽ list of stabling tracks, read
-  2027-01-01. They confirm tracks.
+  2027-01-02. They confirm tracks.
 - [Czech Wikipedia, *Praha hlavní nádraží*](https://cs.wikipedia.org/wiki/Praha_hlavn%C3%AD_n%C3%A1dra%C5%BE%C3%AD),
   version of 2026-11-22: counts only.
 - No official track plan was found in the open. The plan that Wikipedia cites (SŽ, October 2021) has no link there, and the
@@ -134,26 +134,26 @@ them, so the numbers below count only the tracks that hang together with the swi
 | Named station tracks | 9 | All 44 names of SŽ are present | SŽ: 44 (36 main tracks, 8 sidings) | Confirmed |
 | Through lines beside each other, throat to throat | 9 (8 platform tracks and a bypass) | 15 | SŽ: the track names pair into 15 lines (our reading of the names). Wikipedia: 17 through tracks | 15 supported by SŽ; the difference to 17 is open |
 | Dead-end tracks | 0 | 13 with a buffer stop | SŽ has the same 13 tracks, 8 as sidings and 5 as main tracks, but does not say that they end. Wikipedia: 5 | 5 dead-end main tracks supported |
-| Line tracks, north | 4, and a bypass | 2 (the box cuts the others) | SŽ: 4 (2 to Libeň, 2 to Vítkov) | Confirmed by SŽ |
+| Line tracks, north | 4, and a bypass | 2 (the other two start outside the box) | SŽ: 4 (2 to Libeň, 2 to Vítkov) | Confirmed by SŽ |
 | Line tracks, south | 5, and a bypass | 6 | SŽ: 6 (2 to Vyšehrad and Smíchov, 4 to Vršovice) | Confirmed |
-| Switches | 50, all simple | At least 87: 77 single and 10 double slips | None | **Not confirmed** |
+| Switches | 50, all simple | At least 87: 77 simple and 10 double slips; no single slip | None | **Not confirmed** |
 | Diamond crossings | 0 | 10 | None | **Not confirmed** |
 | Connections in the throats | Own design | Not compared | None | **Not confirmed** |
 | Platforms | Not modelled as objects | Not asked for | Wikipedia: 9 platforms, 16 edges | Counts only |
 
-"At least" for the switches: the north edge of the box cuts the throat before all four line tracks are reached.
+"At least" for the switches: the north-east corner of the box cuts the throat before all four line tracks are reached.
 
 ### What is different
 
 None of these is a fault: the README and the network file state the simplification. They matter when a scenario or a result
 is called "real".
 
-1. **Most real through lines are two tracks one behind the other.** 14 of the 15 lines have a pair of intermediate main
-signals
-   (*cestová návěstidla*) near the middle in OSM, and SŽ lists two named tracks for each. Two short trains can stand in
-  one line, one behind the other. Our
-   station track is one block for one train. This is the largest difference for a dispatcher: the real station holds more
-   trains than its number of through lines says.
+1. **Most real through lines are two tracks one behind the other.** SŽ lists two named tracks for each of the 15 lines. In
+   OSM, 14 of them have a pair of intermediate main signals (*cestová návěstidla*) near the middle, one for each
+   direction. The line of tracks 34a and 34 has no such pair: there a switch to a dead-end track lies between the two. No
+   second source confirms the signals. Two short trains can stand in one line, one behind the other. Our station track is
+   one block for one train. This is the largest difference for a dispatcher: the real station holds more trains than its
+   number of through lines says.
 2. **Nothing ends in our station.** Five real main tracks end at a buffer (ends from OSM). Our trains always run through, see
    "Turnarounds" in [PRAHA_PEAK_TIMETABLE.md](PRAHA_PEAK_TIMETABLE.md).
 3. **The line to Vršovice has four tracks, ours has three** (`S-Vrs-1` to `S-Vrs-3`). North and the line to Smíchov have the
