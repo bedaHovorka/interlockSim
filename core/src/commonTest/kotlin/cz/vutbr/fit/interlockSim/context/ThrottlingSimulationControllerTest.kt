@@ -16,7 +16,6 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isGreaterThanOrEqualTo
 import assertk.assertions.isInstanceOf
-import assertk.assertions.isLessThan
 import assertk.assertions.isNull
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
@@ -129,23 +128,19 @@ class ThrottlingSimulationControllerTest {
 
 	/**
 	 * Proves the sleep is inversely proportional to the speed multiplier: a faster multiplier
-	 * yields a shorter sleep. The 100 ms vs ~12.5 ms gap is large enough that the ordering
-	 * (`fast < slow`) is robust under jitter, since monotonic sleeps guarantee the slow one
-	 * (intended 100 ms) cannot finish earlier than the fast one (intended 12.5 ms).
+	 * requests a shorter sleep. The requested durations are recorded, not timed, because a real
+	 * sleep has no upper bound and a loaded machine can make the shorter one last longer.
 	 */
 	@Test
 	fun `throttle sleep is inversely proportional to speed multiplier`() {
-		val slow = ThrottlingSimulationController(initialSpeedMultiplier = 0.5) // 0.05s -> ~100 ms
-		val fast = ThrottlingSimulationController(initialSpeedMultiplier = 4.0) // 0.05s -> ~12.5 ms
-		val slowMark = TimeSource.Monotonic.markNow()
+		val slept = mutableListOf<Long>()
+		val slow = ThrottlingSimulationController(initialSpeedMultiplier = 0.5, sleeper = { slept += it })
+		val fast = ThrottlingSimulationController(initialSpeedMultiplier = 4.0, sleeper = { slept += it })
+
 		slow.throttle(0.05)
-		val slowMs = slowMark.elapsedNow().inWholeMilliseconds
-		val fastMark = TimeSource.Monotonic.markNow()
 		fast.throttle(0.05)
-		val fastMs = fastMark.elapsedNow().inWholeMilliseconds
-		assertThat(slowMs).isGreaterThanOrEqualTo(70L) // ~100 ms with jitter margin
-		assertThat(fastMs).isGreaterThanOrEqualTo(8L) // ~12.5 ms with jitter margin
-		assertThat(fastMs).isLessThan(slowMs) // faster multiplier => shorter sleep
+
+		assertThat(slept).isEqualTo(listOf(100L, 13L)) // 12.5 ms rounds up to 13 (roundToLong ties towards positive infinity)
 	}
 
 	@Test

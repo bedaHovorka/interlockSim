@@ -14,13 +14,13 @@ package cz.vutbr.fit.interlockSim.context
  * [SimulationController] pacing implementations.
  *
  * The throttle *computation* itself is intentionally NOT centralised here:
- * [SimulationRunner] (`:desktop-ui`) rounds with `java.lang.Math.round` (round-half-up,
- * JVM-only) and sleeps via `Thread.sleep`, while [ThrottlingSimulationController]
- * (`:core`/commonMain) rounds with `kotlin.math.roundToLong` (round-half-to-even)
- * and sleeps via the KMP `platformSleep` expect/actual. Those two rounding modes
- * differ at exact half-millisecond boundaries, so unifying the formula would
- * silently change one implementation's sleep durations. Each class keeps its own
- * `throttle()` body; only the bounds and the range validator are shared here.
+ * [SimulationRunner] (`:desktop-ui`) rounds with `java.lang.Math.round` and sleeps via
+ * `Thread.sleep`, JVM-only, while [ThrottlingSimulationController] (`:core`/commonMain)
+ * rounds with `kotlin.math.roundToLong` (ties rounded towards positive infinity, the same
+ * contract on every target) and sleeps via the KMP `platformSleep` expect/actual. The two
+ * formulas round alike; the reason they are not shared is that `java.lang.Math` and
+ * `Thread.sleep` do not exist in commonMain. Each class keeps its own `throttle()` body;
+ * only the bounds and the range validator are shared here.
  *
  * @since Issue #873 (SP2c.26 follow-up I2 — headless pacing controller)
  */
