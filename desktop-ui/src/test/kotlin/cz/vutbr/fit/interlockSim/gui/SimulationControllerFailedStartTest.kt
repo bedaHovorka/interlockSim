@@ -29,6 +29,7 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import cz.vutbr.fit.interlockSim.context.SimulationController as CoreSimulationController
 
 /** [SimulationController.start] when it throws (Issue #2015): nothing is left that would refuse a later start. */
@@ -114,6 +115,25 @@ class SimulationControllerFailedStartTest {
 		assertThat(controller.lastRunEnd?.stoppedByUser, name = "stopped by the user").isEqualTo(false)
 		val recorded = checkNotNull(controller.lastRunEnd?.failure) { "no recorded failure" }
 		assertThat(recorded.cause).isNotNull().isInstanceOf(AssertionError::class)
+		assertLaterStartRuns(controller)
+	}
+
+	fun `a speed callback that throws in the monitor still clears the runner, and a later Start works`() {
+		every { context.run(ofType<CoreSimulationController>()) } answers {
+			blockSim.await(HOLD_GUARD_SECONDS, TimeUnit.SECONDS)
+		}
+		val speedCalls = AtomicInteger(0)
+		val controller =
+			SimulationController(
+				onSpeedChanged = { _ ->
+					if (speedCalls.incrementAndGet() > 1) throw AssertionError("speed callback failed")
+				}
+			)
+
+		controller.start(context)
+		blockSim.countDown()
+
+		awaitTrueWithin("the monitor did not clear the runner", HANG_GUARD_MILLIS) { controller.runner == null }
 		assertLaterStartRuns(controller)
 	}
 

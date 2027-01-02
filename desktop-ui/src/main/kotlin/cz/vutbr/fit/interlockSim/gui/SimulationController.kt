@@ -322,13 +322,14 @@ internal class SimulationController(
 							lastRunJoinTimeoutSeconds = newRunner.dispatcherJoinTimeoutSeconds
 							speedControllable = null
 							detachAgentPacing()
-							onSpeedChanged(SimulationRunner.DEFAULT_SPEED)
 							try {
+								onSpeedChanged(SimulationRunner.DEFAULT_SPEED)
 								onStateChanged(SimulationStatus.STOPPED)
 								onCompleted()
 							} finally {
 								// Cleared last (Issue #1586): a start refused until here can never put a new run
-								// before this run's STOPPED.
+								// before this run's STOPPED. Also cleared when a reset callback throws (review of
+								// #2030): a stuck runner would refuse every later start.
 								runner = null
 							}
 						}
