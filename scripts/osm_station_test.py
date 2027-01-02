@@ -121,6 +121,19 @@ class Listing(Case):
         self.assertIn(f"© OpenStreetMap contributors, ODbL. Data date: {DATE}", out)
         self.assertIn(f"Station: {STATION}", out)
 
+    def test_stations_of_metro_light_rail_and_tram_are_not_named(self):
+        content = station()
+        content["elements"] += [
+            node(4, railway="station", station="subway", name="Metro kind"),
+            node(5, railway="station", subway="yes", name="Metro mode"),
+            node(6, railway="halt", station="light_rail", name="Light rail kind"),
+            node(11, railway="halt", light_rail="yes", name="Light rail mode"),
+            node(12, railway="station", tram="yes", name="Tram mode"),
+            node(13, railway="station", train="yes", subway="yes", name="Přestup"),
+            node(14, railway="halt", train="yes", name="Zastávka"),
+        ]
+        self.assertIn(f"Station: Přestup, Zastávka, {STATION}\n", self.listing(content))
+
     def test_czech_names_with_a_legacy_output_encoding(self):
         code, out, err = self.run_script("--read", self.saved(station()), PYTHONIOENCODING="cp1252")
         self.assertEqual((code, err), (0, ""))
