@@ -14,6 +14,7 @@ package cz.vutbr.fit.interlockSim.gui
 import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.contains
+import assertk.assertions.doesNotContain
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isInstanceOf
@@ -23,8 +24,14 @@ import assertk.assertions.isNull
 import assertk.assertions.isTrue
 import cz.vutbr.fit.interlockSim.PROGRAM_FULL_NAME
 import cz.vutbr.fit.interlockSim.context.SimulationContext
+import cz.vutbr.fit.interlockSim.context.SimulationContext.ReportType
+import cz.vutbr.fit.interlockSim.gui.animation.AnimationController
+import cz.vutbr.fit.interlockSim.gui.animation.EventTimelinePanel
 import cz.vutbr.fit.interlockSim.gui.conflict.ConflictResolutionPanel
+import cz.vutbr.fit.interlockSim.objects.core.ContextChangeEvent
+import cz.vutbr.fit.interlockSim.objects.core.ContextPropertyChangeListener
 import cz.vutbr.fit.interlockSim.objects.tracks.DynamicTrackBlock
+import cz.vutbr.fit.interlockSim.sim.SimulationEvent
 import cz.vutbr.fit.interlockSim.sim.conflict.ConflictDetectedEvent
 import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_MILLIS
 import cz.vutbr.fit.interlockSim.testutil.HANG_GUARD_SECONDS
@@ -35,11 +42,14 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import java.awt.Component
+import java.awt.Container
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.swing.JLabel
+import javax.swing.JTextArea
 import javax.swing.SwingUtilities
 
 /**
@@ -333,6 +343,79 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		frame.stopSimulationAndAwaitStopped()
 	}
 
+	// ── the Timeline after a restart (#2015) ──────────────────────────────────
+
+	@Test
+	@DisplayName("a newly shown simulation context starts with an empty Timeline (#2015)")
+	fun aNewContextStartsWithAnEmptyTimeline() {
+		runOnEDT {
+			frame.setContext(createMockShuntingContext())
+			timeline().addEvent(oldRow())
+
+			frame.setContext(createMockShuntingContext())
+
+			assertThat(timelineText(), name = "Timeline").doesNotContain(OLD_ROW)
+		}
+	}
+
+	@Test
+	@DisplayName("a run started again on the shown context starts with an empty Timeline (#2015)")
+	fun aRunStartedAgainStartsWithAnEmptyTimeline() {
+		val context = createMockShuntingContext()
+		runOnEDT {
+			frame.setContext(context)
+			frame.startSimulation("run")
+		}
+		frame.stopSimulationAndAwaitStopped()
+		runOnEDT {
+			timeline().addEvent(oldRow())
+
+			frame.startSimulation("run")
+
+			assertThat(timelineText(), name = "Timeline").doesNotContain(OLD_ROW)
+		}
+		frame.stopSimulationAndAwaitStopped()
+	}
+
+	@Test
+	@DisplayName("an event still queued for a replaced run does not reach the Timeline (#2015)")
+	fun aQueuedEventOfAReplacedRunIsDropped() {
+		val mockContext = createMockShuntingContext()
+		val listeners = CopyOnWriteArrayList<ContextPropertyChangeListener>()
+		val old =
+			object : SimulationContext by mockContext {
+				override fun addPropertyChangeListener(listener: ContextPropertyChangeListener) {
+					listeners += listener
+					mockContext.addPropertyChangeListener(listener)
+				}
+			}
+
+		runOnEDT {
+			frame.setContext(old)
+			val animation = listeners.filterIsInstance<AnimationController>().single()
+			// The run's thread reports while the EDT is busy: the row is queued behind this block.
+			val report = ContextChangeEvent(ReportType.entries.first().name, null, "1.0 Train $OLD_ROW")
+			Thread { animation.propertyChange(report) }.apply {
+				start()
+				join(HANG_GUARD_MILLIS)
+			}
+			frame.setContext(createMockShuntingContext())
+		}
+
+		runOnEDT { assertThat(timelineText(), name = "Timeline").doesNotContain(OLD_ROW) }
+		mockContext.close()
+	}
+
+	private fun oldRow() = SimulationEvent(1.0, ReportType.entries.first(), "Train", OLD_ROW)
+
+	private fun timeline(): EventTimelinePanel =
+		descendants(frame.bottomTabs).filterIsInstance<EventTimelinePanel>().single()
+
+	private fun timelineText(): String = descendants(timeline()).filterIsInstance<JTextArea>().single().text
+
+	private fun descendants(root: Container): List<Component> =
+		root.components.flatMap { listOf(it) + if (it is Container) descendants(it) else emptyList() }
+
 	// ── Goal 9 SP5 suggestions, without the SC3 + SC4 recording (Issue #1454) ──
 
 	/**
@@ -517,6 +600,9 @@ class FrameSimulationLifecycleTest : AbstractFrameTestBase() {
 		built.forEach { it.close() }
 	}
 }
+
+/** The message of a Timeline row that a restart must take away. */
+private const val OLD_ROW = "OLD-ROW"
 
 /** Bound on the wait for the monitor to clear a reported STOPPED; a guard, never a duration under test. */
 private const val RUNNER_CLEAR_BOUND_MILLIS = HANG_GUARD_MILLIS

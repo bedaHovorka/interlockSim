@@ -676,6 +676,7 @@ class Frame internal constructor(
 				if (eventTimelinePanel == null) {
 					eventTimelinePanel = EventTimelinePanel()
 				}
+				eventTimelinePanel?.clearEvents() // Issue #2015: not the rows of the run shown before
 
 				switchToSimulationMode()
 				clock.attach(context)
@@ -980,6 +981,8 @@ class Frame internal constructor(
 		// and has to stay on screen until the user starts the next run.
 		statusBar.setStarvedIndicator(false)
 		conflictResolutionPanel.clearResolutions()
+		// Issue #2015: a run started again on the shown context starts with an empty Timeline.
+		eventTimelinePanel?.clearEvents()
 
 		try {
 			// Issue #1421: a fresh clock source per run, so a second run on this context starts at zero.

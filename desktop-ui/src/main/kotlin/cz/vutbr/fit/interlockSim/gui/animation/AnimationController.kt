@@ -349,8 +349,9 @@ class AnimationController(
 		SwingUtilities.invokeLater {
 			captureAndUpdateState()
 
-			// Forward event to timeline panel if available
-			if (simulationEvent != null && eventPanel != null) {
+			// Forward event to timeline panel if available. Not once stopped (Issue #2015): an event still queued for a
+			// replaced run would land in the Timeline of the next one.
+			if (isRunning && simulationEvent != null && eventPanel != null) {
 				eventPanel.addEvent(simulationEvent)
 			}
 		}
