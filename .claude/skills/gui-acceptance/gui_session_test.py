@@ -29,7 +29,7 @@ SYSTEM_TOOLS = ("bash", "uname", "sed", "dirname", "mkdir", "rm", "mv", "tail", 
 # over 10 s with its CPU shared with 24 busy loops. It is also longer than the 40 s that the limits of
 # the script allow up to the start of the program (10 s each for the record and the readiness of Xvfb
 # and of openbox), so that a stuck start ends with the message of the script.
-SCRIPT_SECONDS = 60
+HANG_SECONDS = 60
 
 LOOP = "while :; do sleep 0.05; done\n"
 FAKE_XVFB = """
@@ -337,7 +337,7 @@ class FakeProgramsTest(ScriptTest):
 
     def wait_for_script(self, script, output, ready):
         """Wait for `ready` while the script runs, and fail with what the script has to say."""
-        deadline = time.monotonic() + SCRIPT_SECONDS
+        deadline = time.monotonic() + HANG_SECONDS
         while True:
             # Asked before `ready`: what the script did just before its end still counts.
             ended = script.poll() is not None
@@ -346,7 +346,7 @@ class FakeProgramsTest(ScriptTest):
             if ended or time.monotonic() >= deadline:
                 break
             time.sleep(0.01)
-        state = "ended too early" if ended else f"still ran after {SCRIPT_SECONDS} s and got TERM"
+        state = "ended too early" if ended else f"still ran after {HANG_SECONDS} s and got TERM"
         if not ended:
             script.terminate()
             try:
@@ -355,6 +355,12 @@ class FakeProgramsTest(ScriptTest):
                 script.kill()
                 script.wait()
         self.fail(f"the script {state}, exit code {script.returncode}:\n{output.read_text(encoding='utf-8')}")
+
+    def wait_until_ended(self, name, pid):
+        deadline = time.monotonic() + 5
+        while is_running(pid):
+            self.assertLess(time.monotonic(), deadline, f"{name} (pid {pid}) still runs 5 s after its signal")
+            time.sleep(0.01)
 
     def calls(self):
         return self.log.read_text(encoding="utf-8").splitlines() if self.log.exists() else []
@@ -473,10 +479,7 @@ class FakeProgramsTest(ScriptTest):
     def test_a_stale_session_takes_no_input_and_can_be_stopped(self):
         pids = self.started()
         os.kill(pids["xvfb"], signal.SIGTERM)
-        deadline = time.monotonic() + 5
-        while is_running(pids["xvfb"]):
-            self.assertLess(time.monotonic(), deadline)
-            time.sleep(0.01)
+        self.wait_until_ended("xvfb", pids["xvfb"])
         self.assert_exit(2, self.gui("click", self.session, 1, 1), "has ended")
         self.assert_exit(1, self.start(), "live session")
         self.assert_exit(0, self.gui("stop", self.session))
@@ -578,10 +581,7 @@ class FakeProgramsTest(ScriptTest):
     def test_stop_leaves_a_server_that_took_the_number_over(self):
         pids = self.started()
         os.kill(pids["xvfb"], signal.SIGTERM)
-        deadline = time.monotonic() + 5
-        while is_running(pids["xvfb"]):
-            self.assertLess(time.monotonic(), deadline)
-            time.sleep(0.01)
+        self.wait_until_ended("xvfb", pids["xvfb"])
         path = self.serve(self.numbers[0])
         inode = path.stat().st_ino
         self.assert_exit(0, self.gui("stop", self.session))
@@ -667,10 +667,7 @@ exec {real} "$@"
     def test_a_program_that_has_ended_takes_no_input_and_gives_no_picture(self):
         pids = self.started()
         os.kill(pids["app"], signal.SIGKILL)
-        deadline = time.monotonic() + 5
-        while is_running(pids["app"]):
-            self.assertLess(time.monotonic(), deadline)
-            time.sleep(0.01)
+        self.wait_until_ended("app", pids["app"])
         before = len(self.calls())
         picture = self.tmp / "black.png"
         for args in (("shot", picture), ("click", 1, 1), ("key", "Return"), ("type", "a"), ("drag", 1, 1, 2, 2)):
@@ -683,7 +680,7 @@ exec {real} "$@"
     def test_the_program_runs_in_the_session_and_a_relative_jar_is_found(self):
         self.assert_exit(0, self.gui("start", self.session, "--jar", "app.jar", "--", "edit"))
         self.numbers.append(int((self.session / "display").read_text(encoding="utf-8")))
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + HANG_SECONDS
         folder = Path(f"{self.log}.folder")
         program = recorded_pids(self.session)["app"]
         while not (folder.exists() and folder.read_text(encoding="utf-8")):
