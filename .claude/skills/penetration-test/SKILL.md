@@ -35,13 +35,17 @@ This is the only place for this rule. Other files point here.
    review needs no order of the owner. Skip step 2 only for that single suspected hole from a review, whose order the
    leader already gave in its pull-request look (call 1 of its file). An owner-ordered audit has no such order: it does
    step 2, where the leader's call 2 returns the threat list and the orders. Make
-   `~/.cache/<topic>/` for the reports.
+   `~/.cache/<topic>/` for the reports and the advisory payload, for you only: `mkdir -m 700`, or `chmod 700` if it
+   exists already, and `chmod 600` on each file in it.
 2. **Leader, call 2 of its file:** "threat list and test orders", with the scope, the worktree and what is known already.
    Read the orders. If one needs more than local work, or a new program, ask the owner.
-3. **Build once.** Build what the orders name, in a worktree that stands on the named commit. For a hole on `develop` that you
+3. **Build once.** Build what the orders name, in a worktree that stands on the named commit and is clean
+   (`git status --short` prints nothing). For a hole on `develop` that you
    found in a review, make a second worktree; leave the one of the pull request as it is. Ask the
    `inter-os-session-broker` for a slot first, if one runs. Add the worktree and the paths to each order, and for a
    retest the new commit. Change nothing else.
+   Keep the slot through steps 4 and 5, and send RESULT after the last attack and repeat.
+   For a later attack (step 6 or 8), ask for a new slot.
    No attack runs during a gate, a heavy test or a live run.
 4. **Testers.** One `penetration-tester` per order, at most 4. If it returns the order as incomplete, add a missing
    commit, worktree or path; any other gap goes back to the leader. Attacks on memory or time run one
@@ -77,8 +81,8 @@ else for it:
 2. Write the payload file with `summary`, `description`, `severity` and `vulnerabilities` (for the program:
    `[{"package": {"ecosystem": "other", "name": "interlockSim"}}]`). Use a full path, in a command of its own: the push guard reads the file, and it must
    exist when the next command starts.
-3. `gh api --method POST repos/{owner}/{repo}/security-advisories --input <full path>`. No slash at the start of the path, because Git Bash on
-   Windows rewrites it.
+3. `gh api --method POST repos/{owner}/{repo}/security-advisories --input <full path>`. The endpoint `repos/...` has no slash at its start, because
+   Git Bash on Windows rewrites it. The payload file keeps its full path.
 4. Check that the answer has `"state": "draft"`. If not, tell the owner at once.
 
 The push guard blocks the usual forms of every other write on this path. It is a safety net, not
