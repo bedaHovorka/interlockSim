@@ -140,7 +140,7 @@ class ThrottlingSimulationControllerTest {
 		slow.throttle(0.05)
 		fast.throttle(0.05)
 
-		assertThat(slept).isEqualTo(listOf(100L, 13L)) // 12.5 ms rounds to 13
+		assertThat(slept).isEqualTo(listOf(100L, 13L)) // 12.5 ms rounds up to 13 (roundToLong ties towards positive infinity)
 	}
 
 	@Test
