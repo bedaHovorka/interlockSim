@@ -57,7 +57,7 @@ enum class AccelerationTarget {
  * @property target The qualitative intent (accelerate / coast / brake / no command).
  * @property targetSpeedMps The permitted target speed in **m/s** (≥ 0) the agent should
  *   command. `0.0` means "come to a stand": the kernel drops whatever the engine was doing and
- *   brakes evenly over the distance to the signal ahead. `null` exactly for
+ *   brakes on the braking law over the distance to the signal ahead. `null` exactly for
  *   [AccelerationTarget.NO_COMMAND]: nothing is sent, and the engine goes on with its leg.
  * @property rationale Short human-readable entries explaining why this target was chosen,
  *   for logging and observability (#799): any site that logs it must use [toRationaleLogSuffix],

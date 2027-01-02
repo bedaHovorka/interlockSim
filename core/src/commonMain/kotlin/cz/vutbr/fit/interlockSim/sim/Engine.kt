@@ -105,8 +105,8 @@ internal class Engine(
 	/**
 	 * Speed permitted on the leg from the signal passed to the signal ahead: the lower of the path limit and the
 	 * aspect of the signal *passed*. [runUpTowardsStop] uses one half of it. Only a new leg sets it ([accelerateTo]
-	 * with a `legSpeed`, [onWarning]). A resume or a later command on the same leg does not, because their speed
-	 * comes from the signal *ahead*.
+	 * with a `legSpeed`, [onWarning]); on an engine with no previous leg, a stand command also sets it, to `0.0`.
+	 * A resume or a later command on the same leg does not, because their speed comes from the signal *ahead*.
 	 */
 	private var legSpeed: Double? = null
 
@@ -636,7 +636,8 @@ internal class Engine(
 	 *
 	 * @param speed target speed in m/s (non-negative)
 	 * @param legSpeed for the first command of a leg, the speed permitted on it by the path and by the signal passed;
-	 *   `null` for a later command on the same leg, which keeps the speed of the leg
+	 *   `null` for a later command on the same leg, which keeps the speed of the leg (on the engine's first command
+	 *   ever, the command's own speed seeds it)
 	 */
 	fun accelerateTo(
 		speed: Double,

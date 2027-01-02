@@ -266,8 +266,11 @@ shows was read on that page, and the Hradlo claims were checked against its repo
 
 ## Signals and the speed of a train
 
-- **K69** *documented* (D1 art. 112): a caution signal (*Výstraha*) permits the run and announces stop at the next main signal, at least
-  the braking distance away. It sets no lower speed. The simulator's half-speed approach to a signal at stop is an *assumption*.
+- **K69** *documented* (D1 art. 112): a caution signal (*Výstraha*) permits the run and announces stop at the next main signal, which is at
+  least one braking distance away (*zábrzdná vzdálenost*). It sets no lower speed. The simulator's half-speed approach to a signal at stop is an
+  *assumption*.
+
+## Ideas
 
 | Idea | Issue | Value for LLM experiments | Facts |
 |---|---|---|---|
