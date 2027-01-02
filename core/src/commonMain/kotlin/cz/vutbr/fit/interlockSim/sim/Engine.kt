@@ -93,6 +93,19 @@ internal class Engine(
 	private var terminate = false
 
 	/**
+	 * Speed permitted on the leg from the signal passed to the signal ahead: the lower of the path limit and the
+	 * aspect of the signal *passed*. Only a new leg sets it ([accelerateTo] with a `legSpeed`, [onWarning]); a resume
+	 * never does, because [resumeAtAspectCap] reads the signal *ahead*.
+	 */
+	private var legSpeed: Double = Double.POSITIVE_INFINITY
+
+	/**
+	 * The speed of which [runUpTowardsStop] uses one half: [legSpeed], or the speed of a later command on the same leg
+	 * if that is lower. [targetSpeed] cannot serve, because each step of the approach loop overwrites it.
+	 */
+	private var runUpBaseSpeed: Double = 0.0
+
+	/**
 	 * Set by [privateAccelerateTo] for the command it has just issued; consumed by [actions]
 	 * when that command's iteration starts.
 	 *
@@ -318,10 +331,16 @@ internal class Engine(
 	 * shape), and a restrictive flip that exhausts the braking room hands over to the braking
 	 * phase like any other aspect change in this loop.
 	 *
+	 * A resumed run whose signal returns to STOP before it reaches its cap can be slow and far from the signal. The
+	 * braking law alone would then hold it at a crawl over the whole distance left (Issue #2011), so such a run first
+	 * gets a new run-up ([runUpTowardsStop]). The first braking of the loop never does: phase 1 of [onWarning] was its
+	 * run-up, or the late-aspect watch ended because the braking room was gone. After that watch the same holds.
+	 *
 	 * @param runningOn whether the leg starts in the resumed state (the aspect already allows)
 	 */
 	private suspend fun runApproachLoop(runningOn: Boolean) {
 		var running = runningOn
+		var runUpFirst = false
 		while (true) {
 			val aspectChanged =
 				if (running) {
@@ -329,9 +348,12 @@ internal class Engine(
 					// `iteration` arm: an allowing aspect's cap is positive, so `targetSpeed > 0`
 					// holds on this path, the resumed leg implies a `DynamicRailSemaphore` ahead,
 					// and `brakingRoomGone()`/`brakingRoomMargin()` re-guard both anyway.
-					resumeAtAspectCap() || (!terminate && accelerate && watchForLateRestrictiveAspect())
+					runUpFirst = resumeAtAspectCap()
+					runUpFirst || (!terminate && accelerate && watchForLateRestrictiveAspect())
 				} else {
-					brakeToStopLine()
+					// The flags are read again after the run-up: a cancel or a terminate ends it too, and a
+					// terminated engine must not park in the braking wait.
+					(runUpFirst && runUpTowardsStop()) || (!terminate && accelerate && brakeToStopLine())
 				}
 			if (!aspectChanged) break
 			running = !running
@@ -501,6 +523,25 @@ internal class Engine(
 	}
 
 	/**
+	 * A new run-up towards a signal that returned to STOP under a resumed run (Issue #2011): phase 1 of [onWarning]
+	 * once more, by the same law, up to half of [runUpBaseSpeed].
+	 *
+	 * It ends at half speed, when the braking room is gone, when the signal clears, or on a cancel. A run that is
+	 * already at half speed, or has no room, ends it at once and is braked from where it is.
+	 *
+	 * @return `true` when the aspect cleared while this leg is still the engine's command -- the caller then resumes
+	 *   the run; `false` when the caller must brake, or the leg is over
+	 */
+	private suspend fun runUpTowardsStop(): Boolean {
+		targetSpeed = runUpBaseSpeed
+		logger.trace { "Train ${host.trainNumber} engine: signal back at STOP, new run-up towards half of $targetSpeed" }
+		val runUp = AccelerationStopCondition(AccelerationStopTest.TO_HALF_SPEED)
+		currentCondition = runUp
+		awaitLeg(runUp.stopTest) { minOf(boundedBrakingRoomMargin(), exitWhen(host.semaphoreToStopShortOf() == null)) }
+		return !terminate && accelerate && host.semaphoreToStopShortOf() == null
+	}
+
+	/**
 	 * Phase 2 of [onWarning]: brakes the train to a stand at the clearance stop line.
 	 *
 	 * The condition is published so [derivatives] sees a decelerating phase and applies the
@@ -543,12 +584,19 @@ internal class Engine(
 	 * current velocity.
 	 *
 	 * @param speed target speed in m/s (non-negative)
+	 * @param legSpeed for the first command of a leg, the speed permitted on it by the path and by the signal passed;
+	 *   `null` for a later command on the same leg
 	 */
-	fun accelerateTo(speed: Double) {
+	fun accelerateTo(
+		speed: Double,
+		legSpeed: Double? = null
+	) {
 		logger.debug {
 			"Train ${host.trainNumber} engine: accelerate to speed $speed, current velocity ${host.getVelocity()}"
 		}
 		host.reportDebug("in on warning")
+		if (legSpeed != null) this.legSpeed = legSpeed
+		runUpBaseSpeed = legSpeed ?: minOf(speed, this.legSpeed)
 		privateAccelerateTo(
 			speed,
 			if (speed > host.getVelocity()) {
@@ -572,6 +620,8 @@ internal class Engine(
 		host.reportDebug("in on warning $normalSpeed")
 
 		requireSimulation(host.getVelocity() >= 0) { "Velocity must be non-negative in onWarning" }
+		legSpeed = normalSpeed
+		runUpBaseSpeed = normalSpeed
 		privateAccelerateTo(normalSpeed, AccelerationStopTest.TO_HALF_SPEED)
 	}
 

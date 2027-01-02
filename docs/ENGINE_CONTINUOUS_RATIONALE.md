@@ -107,7 +107,7 @@ file.
 Every wait inside an engine leg is a kDisco `waitUntilCrossing`, not a
 `waitUntil` poll: the approach phase since #1014, and the `accelerateTo`
 arm, the resume at the aspect's cap and the brake to the stop line since
-#760. Each guard is non-positive exactly when the old poll's predicate held
+#760, and the new run-up after a signal returns to STOP since #2011. Each guard is non-positive exactly when the old poll's predicate held
 (`-1.0` while the leg is cancelled, the leg's speed margin, and either the
 braking-room margin or a discrete aspect term), so kDisco root-finds the
 exit inside the integration step instead of noticing it at the step's end.
