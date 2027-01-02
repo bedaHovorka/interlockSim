@@ -213,7 +213,7 @@ class AlgorithmicTrainDecisionPolicyTest {
 	// ── Invariants ─────────────────────────────────────────────────────
 
 	@Test
-	fun `decision has a non-negative target speed unless STOP is ahead, and always a rationale`() {
+	fun `decision has a non-negative target speed unless STOP is ahead and always a rationale`() {
 		val aspects = listOf(null, Signal.STOP, Signal.S30, Signal.S60, Signal.FREE)
 		val directives =
 			listOf(
