@@ -3,6 +3,7 @@ package cz.vutbr.fit.interlockSim.xml
 import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.isFalse
+import assertk.assertions.messageContains
 import cz.vutbr.fit.interlockSim.testutil.commonCoreTestModule
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
@@ -67,7 +68,10 @@ class XmlLayoutExternalAccessTest {
 	 * Start a loopback listener, build a layout that points at it, read the layout through all
 	 * three paths, and assert no connection reached the listener.
 	 */
-	private fun assertLayoutMakesNoConnection(buildLayout: (Int) -> String) {
+	private fun assertLayoutMakesNoConnection(
+		buildLayout: (Int) -> String,
+		strictMessage: String
+	) {
 		val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
 		server.soTimeout = ACCEPT_POLL_MS
 		val connected = AtomicBoolean(false)
@@ -96,8 +100,8 @@ class XmlLayoutExternalAccessTest {
 			file.writeText(layout)
 			val factory = XMLContextFactory()
 
-			// Strict entry point: validation blocks the outside read, so it fails to create a context.
-			assertFailure { factory.createContext(file) }
+			// Strict entry point: it fails to create a context and shows the reader's own message.
+			assertFailure { factory.createContext(file) }.messageContains(strictMessage)
 
 			// Lenient entry point (editor): it must not become parseable by reading the outside resource.
 			assertThat(factory.createContextLenient(file).isParseable).isFalse()
@@ -116,21 +120,23 @@ class XmlLayoutExternalAccessTest {
 
 	@Test
 	fun anExternalEntityInALayoutMakesNoConnection() {
-		assertLayoutMakesNoConnection(::externalEntityLayout)
+		assertLayoutMakesNoConnection(::externalEntityLayout, ENTITY_MESSAGE)
 	}
 
 	@Test
 	fun anExternalDtdInALayoutMakesNoConnection() {
-		assertLayoutMakesNoConnection(::externalDtdLayout)
+		assertLayoutMakesNoConnection(::externalDtdLayout, DTD_MESSAGE)
 	}
 
 	@Test
 	fun anExternalParameterEntityInALayoutMakesNoConnection() {
-		assertLayoutMakesNoConnection(::externalParameterEntityLayout)
+		assertLayoutMakesNoConnection(::externalParameterEntityLayout, ENTITY_MESSAGE)
 	}
 
 	private companion object {
 		const val ACCEPT_POLL_MS = 500
 		const val JOIN_GRACE_MS = 2000L
+		const val ENTITY_MESSAGE = "Entity declarations are not allowed"
+		const val DTD_MESSAGE = "An external DTD is not allowed"
 	}
 }

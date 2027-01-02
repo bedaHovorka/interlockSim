@@ -353,8 +353,11 @@ class XmlContextReader {
 	 * validator blocks the same outside read in parallel, so a coarse scan is safe and simple. The
 	 * scan looks at every `<!DOCTYPE`, not only the first, so a comment that holds one cannot hide a
 	 * later external one.
+	 *
+	 * A caller that validates against the schema first must call this before the validation, else the
+	 * user sees the validator's message and not this one.
 	 */
-	private fun rejectUnsafeDoctype(xmlContent: String) {
+	internal fun rejectUnsafeDoctype(xmlContent: String) {
 		if (xmlContent.contains(ENTITY_DECLARATION)) {
 			error("Entity declarations are not allowed in a layout file")
 		}

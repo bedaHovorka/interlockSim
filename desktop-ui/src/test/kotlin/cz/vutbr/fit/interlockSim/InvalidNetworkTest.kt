@@ -14,6 +14,7 @@ import assertk.assertThat
 import assertk.assertions.isFailure
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
+import assertk.assertions.messageContains
 import cz.vutbr.fit.interlockSim.context.ContextCreationException
 import cz.vutbr.fit.interlockSim.context.JvmEditingContextFactory
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
@@ -166,22 +167,16 @@ class InvalidNetworkTest : KoinTestBase() {
 		 * Rationale: Grid must have positive dimensions
 		 */
 		@Test
-		fun createContext_zeroGridSize_mayThrowException() {
+		fun createContext_zeroGridSize_isRejected() {
 			val networkXML = """<?xml version="1.0"?>
 				<!DOCTYPE net>
 				<net X="0" Y="0">
 				</net>"""
 			val stream = ByteArrayInputStream(networkXML.toByteArray())
 
-			// May throw exception or may accept (depends on implementation)
-			try {
-				editingContextFactory.createContext(stream).use { context ->
-					assertThat(context).isNotNull()
-				}
-			} catch (e: Exception) {
-				// Also acceptable
-				assertThat(e).isInstanceOf(Exception::class)
-			}
+			assertFailure { editingContextFactory.createContext(stream) }
+				.isInstanceOf(ContextCreationException::class)
+				.messageContains("at least")
 		}
 
 		/**
@@ -189,21 +184,16 @@ class InvalidNetworkTest : KoinTestBase() {
 		 * Rationale: Grid dimensions must be positive
 		 */
 		@Test
-		fun createContext_negativeGridSize_mayThrowException() {
+		fun createContext_negativeGridSize_isRejected() {
 			val networkXML = """<?xml version="1.0"?>
 				<!DOCTYPE net>
 				<net X="-10" Y="100">
 				</net>"""
 			val stream = ByteArrayInputStream(networkXML.toByteArray())
 
-			try {
-				editingContextFactory.createContext(stream).use { context ->
-					assertThat(context).isNotNull()
-				}
-			} catch (e: Exception) {
-				// Expected: negative dimensions are invalid
-				assertThat(e).isInstanceOf(Exception::class)
-			}
+			assertFailure { editingContextFactory.createContext(stream) }
+				.isInstanceOf(ContextCreationException::class)
+				.messageContains("at least")
 		}
 
 		/**
@@ -680,6 +670,7 @@ class InvalidNetworkTest : KoinTestBase() {
 
 			assertFailure { editingContextFactory.createContext(stream) }
 				.isInstanceOf(ContextCreationException::class)
+				.messageContains("Grid too large")
 		}
 
 		/**

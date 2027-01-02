@@ -17,6 +17,7 @@ import assertk.assertions.isFailure
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
 import assertk.assertions.message
+import assertk.assertions.messageContains
 import cz.vutbr.fit.interlockSim.context.ContextCreationException
 import cz.vutbr.fit.interlockSim.context.EditingContext
 import cz.vutbr.fit.interlockSim.context.JvmEditingContextFactory
@@ -628,6 +629,7 @@ class XMLPolishTest : KoinTestBase() {
 
 			assertFailure { editingContextFactory.createContext(stream) }
 				.isInstanceOf(ContextCreationException::class)
+				.messageContains("Grid too large")
 		}
 	}
 }

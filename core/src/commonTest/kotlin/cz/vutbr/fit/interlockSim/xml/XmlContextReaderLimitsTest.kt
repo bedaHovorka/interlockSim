@@ -38,7 +38,7 @@ class XmlContextReaderLimitsTest {
 
 	@Test
 	fun parseRejectsAGridAboveTheCellLimit() {
-		// 2000 x 2000 = 4,000,000 cells, above the 1,000,000 limit.
+		// 2000 x 2000 = 4,000,000 cells, above the 100,000 limit.
 		assertFailure { XmlContextReader().parse(net("2000", "2000")) }
 			.messageContains("Grid too large")
 	}
@@ -53,8 +53,11 @@ class XmlContextReaderLimitsTest {
 
 	@Test
 	fun parseRejectsAGridSideBelowOne() {
-		assertFailure { XmlContextReader().parse(net("0", "10")) }
-			.messageContains("at least")
+		// Each side alone, and two negative sides, whose product is positive.
+		for ((x, y) in listOf("0" to "10", "10" to "0", "-1" to "-1")) {
+			assertFailure { XmlContextReader().parse(net(x, y)) }
+				.messageContains("at least")
+		}
 	}
 
 	@Test

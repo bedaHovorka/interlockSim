@@ -112,9 +112,8 @@ class DefaultRailWayNetGrid(
 		cell: Cell
 	): Cell? {
 		if (cells[key] == cell) return cell
-		// Remove any earlier position of this same cell, found through the reverse table in
-		// constant time. The old code scanned every value (`cells.values.remove(cell)`), so the
-		// cost of building a grid grew with the square of the cell count (Issue #2001).
+		// Remove any earlier position of this same cell. The reverse table finds it in constant time;
+		// a scan of all values makes the grid build grow with the square of the cell count (Issue #2001).
 		val previousKeyOfCell: Point? = reverseTable[cell]
 		if (previousKeyOfCell != null) {
 			cells.remove(previousKeyOfCell)
@@ -141,12 +140,8 @@ class DefaultRailWayNetGrid(
 	 */
 
 	override fun containsKey(point: Point): Boolean {
-		// Constant-time check. The old code scanned the whole reverse table on every call
-		// (`reverseTable.containsValue(point)`), so the cost grew with the cell count (Issue #2001).
-		// The presence test is unchanged (`cells.containsKey`). The forward check stays: a cell at
-		// this point must map back to it. The reverse direction (a stale reverse entry for a point
-		// not in cells) cannot happen, because every removal path clears the reverse entry, so it is
-		// no longer scanned for.
+		// Constant-time check (Issue #2001): only the cell at this point must map back to it. A reverse
+		// entry for a point without a cell is not searched for, because that takes a scan of the table.
 		if (!cells.containsKey(point)) {
 			return false
 		}

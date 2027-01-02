@@ -92,6 +92,10 @@ class XMLContextFactory : JvmEditingContextFactory {
 		try {
 			val xmlContent = reader.readText()
 
+			val contextReader = XmlContextReader()
+			// Before the schema validation, which refuses the same content with a less clear message
+			contextReader.rejectUnsafeDoctype(xmlContent)
+
 			// Validate against XSD schema
 			val validationResult = xmlValidator.validate(xmlContent)
 			if (!validationResult.isValid) {
@@ -100,7 +104,7 @@ class XMLContextFactory : JvmEditingContextFactory {
 			}
 
 			// Parse XML into context
-			XmlContextReader().parse(xmlContent)
+			contextReader.parse(xmlContent)
 		} catch (e: Exception) {
 			if (e is ContextCreationException) throw e
 			val message = e.message ?: "Unknown XML parsing error"
