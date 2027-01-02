@@ -72,6 +72,17 @@ class LlmRunPreflightTest {
 	}
 
 	@Test
+	fun `an answer with an error does not tell the user to start Ollama`() {
+		val message =
+			messageOf(LlmRunPreflight.evaluate(reply(ModelAvailability.Failed(REASON)), null, ENDPOINT))
+
+		assertThat(message).contains("$ENDPOINT (OLLAMA_BASE_URL)")
+		assertThat(message).contains(REASON)
+		assertThat(message).contains("Check the Ollama log")
+		assertThat(message).doesNotContain("Start Ollama")
+	}
+
+	@Test
 	fun `a read that ran out of time does not say that Ollama is down`() {
 		val message =
 			messageOf(LlmRunPreflight.evaluate(reply(ModelAvailability.TimedOut(REASON)), null, ENDPOINT))
