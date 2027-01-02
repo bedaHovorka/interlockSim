@@ -128,11 +128,12 @@ It is for runs that exist. How to design a prompt, choose an option, set a bar o
      the repeat number only. **A new jar, commit, model build, profile value, end time or timeout needs a new
      `--out` folder**, or old and new runs mix in one report.
    - A run that ended as `TIMEOUT_ABORT` or `CRASH` is on disk too, so it is not run again. Run one again only for
-     a recorded infrastructure signal: Ollama not reachable, a bad power line as in step 5, not 100% GPU, a
-     Gradle or Docker build in the run's time window, a truncated generation in the Ollama server log. A timeout
-     alone is a failed run. Move its JSON and its log to a folder outside `--out`, keep them, and report the rerun.
-     Use the same jar. The set is void above 1 rerun (3 or 6 runs), 2 (10 runs) or 3 (20 runs), unless the plan is
-     stricter.
+     a recorded infrastructure signal: Ollama not reachable, no answer in time at the start check (a `CRASH`, reason
+     in the run log), a bad power line as in step 5, not 100% GPU, a Gradle or Docker build in the run's time window,
+     a truncated generation in the Ollama server log. A run timeout (`TIMEOUT_ABORT`) alone is a failed run. Only
+     before such a rerun, move the JSON and the log of the replaced run to a folder outside `--out`, keep them, and
+     report the rerun. Use the same jar. The set is void above 1 rerun (3 or 6 runs), 2 (10 runs) or 3 (20 runs),
+     unless the plan is stricter.
    - A run that you or a reboot stopped leaves no JSON, and resume starts it again: move its log away first and report
      it as a rerun. Never stop a run because its result looks bad.
    - `modelAcceptance` refuses to resume with another run file, commit, jar, profile or model. It does the
