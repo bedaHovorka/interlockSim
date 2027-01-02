@@ -118,6 +118,7 @@ class SimulationControllerFailedStartTest {
 		assertLaterStartRuns(controller)
 	}
 
+	@Test
 	fun `a speed callback that throws in the monitor still clears the runner, and a later Start works`() {
 		every { context.run(ofType<CoreSimulationController>()) } answers {
 			blockSim.await(HOLD_GUARD_SECONDS, TimeUnit.SECONDS)
@@ -126,7 +127,8 @@ class SimulationControllerFailedStartTest {
 		val controller =
 			SimulationController(
 				onSpeedChanged = { _ ->
-					if (speedCalls.incrementAndGet() > 1) throw AssertionError("speed callback failed")
+					// Only the first run's monitor reset throws: the announce of a later start must pass.
+					if (speedCalls.incrementAndGet() == 2) throw AssertionError("speed callback failed")
 				}
 			)
 
