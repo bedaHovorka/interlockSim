@@ -12,6 +12,7 @@ package cz.vutbr.fit.interlockSim.sim
 import cz.ksimulantenbande.kdisco.Continuous
 import cz.ksimulantenbande.kdisco.Process
 import cz.ksimulantenbande.kdisco.Variable
+import cz.ksimulantenbande.kdisco.dtMin
 import cz.vutbr.fit.interlockSim.domain.MAXIMAL_TRAIN_ACCELERATION
 import cz.vutbr.fit.interlockSim.domain.MINIMAL_TRAIN_DECELERATION
 import cz.vutbr.fit.interlockSim.domain.brakingDistanceFrom
@@ -112,7 +113,8 @@ internal class Engine(
 	/**
 	 * Whether the current command is a later one on its leg and was given without a STOP ahead. Nobody gives such a
 	 * leg a new command when the signal then goes to STOP, so the engine itself has to start the approach
-	 * (Issue #2011). Never set for a commanded stand: that leg brakes already.
+	 * (Issue #2011). Never set for a commanded stand: that leg brakes already. The front's own restart from the stop
+	 * line (`fireResume`) sets it too, but there [stoppedUnderCommand] does not let it end the leg.
 	 */
 	private var approachOnStop = false
 
@@ -276,10 +278,9 @@ internal class Engine(
 		// a distance the train closes continuously, so it is root-found like the speed. The three
 		// #760 waits go through [awaitLeg], which also says how a stand ends.
 		//
-		// No re-check follows any of these waits. The code after them reads only `terminate`,
-		// `accelerate` and discrete aspect state, and [watchForLateRestrictiveAspect]'s own
-		// re-test of [brakingRoomGone] re-parks on its crossing wait if a floating-point edge
-		// left the margin a hair above zero.
+		// Each wait looks at its guard again when it wakes up and parks again if the cause is gone
+		// ([awaitCrossing], Issue #2011). The code after the waits therefore reads only `terminate`,
+		// `accelerate` and discrete aspect state.
 		//
 		// Cancellation composes as it did for `waitUntil`. [cancelAccelerating] clears
 		// `accelerate` and activates; kDisco checks level crossings straight after that event, so
@@ -394,8 +395,19 @@ internal class Engine(
 		}
 	}
 
-	/** Whether the signal ahead is at STOP now, under a command that was given while it was not ([approachOnStop]). */
-	private fun stoppedUnderCommand(): Boolean = approachOnStop && host.semaphoreToStopShortOf() != null
+	/**
+	 * Whether the signal ahead is at STOP now, under a command that was given while it was not ([approachOnStop]).
+	 *
+	 * Never from the stop line on ([atStopLine]).
+	 */
+	private fun stoppedUnderCommand(): Boolean = approachOnStop && host.semaphoreToStopShortOf() != null && !atStopLine()
+
+	/**
+	 * Whether the front is at the clearance stop line or past it. It has left its hold there, and nothing commands the
+	 * engine again before the signal. A leg that runs must therefore not end or brake for a STOP: it has to bring the
+	 * train to the signal (Issue #2011). A train held at the line stands `dtMin` before it, hence the `2 * dtMin`.
+	 */
+	private fun atStopLine(): Boolean = clearanceStopLineDistance() <= 2 * dtMin
 
 	/**
 	 * Whether a restrictive aspect ahead has left no more braking room than the deceleration bound
@@ -442,14 +454,14 @@ internal class Engine(
 	 * when the train must start braking now to stand there (Issues #1014, #1057, #1056).
 	 *
 	 * [Double.POSITIVE_INFINITY] while it is not armed: no restrictive signal to stop short of, or a
-	 * non-positive remaining distance or velocity — those corners belong to the existing exits
+	 * train at the stop line ([atStopLine]) or without speed — those corners belong to the existing exits
 	 * ([derivatives]' `s <= 0` branch and the front's clearance gate).
 	 */
 	private fun brakingRoomMargin(): Double {
 		if (host.semaphoreToStopShortOf() == null) return Double.POSITIVE_INFINITY
 		val remaining = clearanceStopLineDistance()
 		val speed = host.getVelocity()
-		if (remaining <= 0 || speed <= 0) return Double.POSITIVE_INFINITY
+		if (atStopLine() || speed <= 0) return Double.POSITIVE_INFINITY
 		return remaining - brakingDistanceFrom(speed)
 	}
 
@@ -571,7 +583,7 @@ internal class Engine(
 	 *   the run; `false` when the caller must brake, or the leg is over
 	 */
 	private suspend fun runUpTowardsStop(): Boolean {
-		if (clearanceStopLineDistance() <= 0.0) return false
+		if (atStopLine()) return false
 		targetSpeed = requireSimulationNotNull(legSpeed) { "A leg must have a speed before its signal returns to STOP" }
 		logger.trace { "Train ${host.trainNumber} engine: signal back at STOP, new run-up towards half of $targetSpeed" }
 		val runUp = AccelerationStopCondition(AccelerationStopTest.TO_HALF_SPEED)

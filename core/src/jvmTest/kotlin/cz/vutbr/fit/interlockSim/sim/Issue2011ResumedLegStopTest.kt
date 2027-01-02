@@ -16,6 +16,7 @@ import assertk.assertions.isGreaterThan
 import assertk.assertions.isLessThan
 import assertk.assertions.isLessThanOrEqualTo
 import assertk.assertions.isNotNull
+import cz.ksimulantenbande.kdisco.Process
 import cz.vutbr.fit.interlockSim.domain.SERVICE_BRAKING_DECELERATION_MPS2
 import cz.vutbr.fit.interlockSim.domain.brakingDistanceFrom
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
@@ -191,6 +192,58 @@ class Issue2011ResumedLegStopTest : KoinTestBase() {
 		assertThat(flicker.samples).isEqualTo(undisturbed.samples)
 	}
 
+	/**
+	 * A train held at the stop line gets a clear, a STOP [stopAfter] seconds later, and a clear [HOLD_SECONDS] after
+	 * that. The train has left the place where the front holds it, so the engine must bring it to the signal, and it
+	 * must pass within a normal start time after the last clear.
+	 */
+	private fun assertPassesAfterAStopInTheLastMetre(stopAfter: Double) {
+		val network = TestTopologies.linearPathWithSemaphoreNetwork(SHORT_APPROACH_METRES)
+		val context = network.context.tracked()
+		var lastClear = Double.NaN
+		val flicker =
+			object : Process() {
+				override suspend fun actions() {
+					network.semaphore.signal = Signal.S40
+					hold(stopAfter)
+					network.semaphore.signal = Signal.STOP
+					hold(HOLD_SECONDS)
+					network.semaphore.signal = Signal.S40
+					lastClear = time()
+				}
+			}
+		var held = false
+		val run =
+			runClearanceStopScenario(
+				context,
+				semaphores = listOf(network.semaphore),
+				endTime = SHORT_END_TIME,
+				samplePeriod = SAMPLE_PERIOD
+			) { _, sample ->
+				if (!held && sample.velocity == 0.0 && sample.totalDistance > 0.0) {
+					held = true
+					Process.activate(flicker)
+				}
+			}
+
+		val (before, after) = run.samples.partition { lastClear.isNaN() || it.time <= lastClear }
+		assertThat(before.maxOf { it.totalDistance }, name = "farthest before the last clear")
+			.isBetween(SHORT_APPROACH_METRES - POSITION_TOLERANCE, SHORT_APPROACH_METRES + POSITION_TOLERANCE)
+		val passed = after.firstOrNull { it.totalDistance > SHORT_APPROACH_METRES + 1.0 }
+		assertThat(passed, name = "the train past the signal").isNotNull()
+		assertThat(checkNotNull(passed).time - lastClear, name = "seconds to pass the signal").isLessThan(START_SECONDS)
+	}
+
+	@Test
+	fun `a STOP directly after the restart from the stop line does not strand the train`() {
+		assertPassesAfterAStopInTheLastMetre(stopAfter = 1e-6)
+	}
+
+	@Test
+	fun `a STOP inside the last metre after the restart does not strand the train`() {
+		assertPassesAfterAStopInTheLastMetre(stopAfter = 0.01)
+	}
+
 	private fun roomLeft(sample: TrainKinematicSample): Double =
 		clearanceStopLine(APPROACH_METRES) - sample.totalDistance - brakingDistanceFrom(sample.velocity)
 
@@ -198,6 +251,11 @@ class Issue2011ResumedLegStopTest : KoinTestBase() {
 		const val APPROACH_METRES = 1500.0
 		const val END_TIME = 800L
 		const val SAMPLE_PERIOD = 0.05
+		const val SHORT_APPROACH_METRES = 100.0
+		const val SHORT_END_TIME = 120L
+		const val POSITION_TOLERANCE = 1e-2
+		const val HOLD_SECONDS = 20.0
+		const val START_SECONDS = 10.0
 		const val SLOW_SPEED = 1.0
 		const val FAST_SPEED = 15.0
 		const val RUN_UP_SECONDS = 60.0

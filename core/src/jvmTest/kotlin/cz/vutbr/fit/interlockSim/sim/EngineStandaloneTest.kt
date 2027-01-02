@@ -38,6 +38,8 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import org.koin.test.inject
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -530,34 +532,72 @@ class EngineStandaloneTest : KoinTestBase() {
 			.isLessThanOrEqualTo(maxOf(atReturn, legSpeed / 2) + CROSSING_TOLERANCE)
 	}
 
-	@Test
-	@Timeout(value = 30, unit = TimeUnit.SECONDS)
-	@DisplayName("terminate() and a cancel end the new run-up (Issue #2011)")
-	fun terminateAndCancelEndTheNewRunUp() {
-		val terminated = FakeEngineHost()
-		val terminatedRun =
-			runWithSignalBackAtStop(
-				terminated,
-				EARLY_CLEAR_TIME,
-				ACTION_TIME,
-				more = listOf(TimedAction(2.0) { it.terminate() })
+	/** How a run gets into [Engine]'s new run-up when the signal returns to STOP. */
+	enum class RunUpEntry {
+		/** The engine resumed the run itself. */
+		AFTER_RESUME,
+
+		/** A later command on the leg drove the run. */
+		AFTER_COMMAND
+	}
+
+	/** A run in its new run-up from [ACTION_TIME] on; [end] runs at 2 s. */
+	private fun runWithRunUpEndedBy(
+		entry: RunUpEntry,
+		host: FakeEngineHost,
+		end: (Engine) -> Unit
+	): EngineDriverProcess =
+		runWaitSite(host, command = { it.onWarning(TARGET_SPEED_MPS) }, facing = Signal.STOP) { semaphore ->
+			listOf(
+				TimedAction(EARLY_CLEAR_TIME) {
+					semaphore.signal = Signal.FREE
+					if (entry == RunUpEntry.AFTER_COMMAND) it.accelerateTo(TARGET_SPEED_MPS)
+				},
+				TimedAction(ACTION_TIME) { semaphore.signal = Signal.STOP },
+				TimedAction(2.0, end)
 			)
+		}
+
+	@ParameterizedTest
+	@EnumSource(RunUpEntry::class)
+	@Timeout(value = 30, unit = TimeUnit.SECONDS)
+	@DisplayName("terminate(), a cancel and a new command end the new run-up (Issue #2011)")
+	fun terminateCancelAndCommandEndTheNewRunUp(entry: RunUpEntry) {
+		val terminated = FakeEngineHost()
+		val terminatedRun = runWithRunUpEndedBy(entry, terminated) { it.terminate() }
 		assertThat(terminatedRun.velocitiesAtActions.last(), name = "velocity when terminated")
 			.isGreaterThan(terminatedRun.velocitiesAtActions[1])
 		assertFrozenByTerminate(terminatedRun, terminated)
 
 		val cancelled = FakeEngineHost()
-		val cancelledRun =
-			runWithSignalBackAtStop(
-				cancelled,
-				EARLY_CLEAR_TIME,
-				ACTION_TIME,
-				more = listOf(TimedAction(2.0) { it.cancelAccelerating() })
-			)
+		val cancelledRun = runWithRunUpEndedBy(entry, cancelled) { it.cancelAccelerating() }
 		assertThat(cancelledRun.finalAcceleration, name = "acceleration after the cancel").isEqualTo(0.0)
 		assertThat(cancelled.velocity.state, name = "velocity after the cancel")
 			.isEqualTo(cancelledRun.velocitiesAtActions.last())
 		assertThat(cancelledRun.enginePassivatedAtEnd, name = "engine idle after the cancel").isTrue()
+
+		val commanded = FakeEngineHost()
+		val commandedRun = runWithRunUpEndedBy(entry, commanded) { it.accelerateTo(0.0) }
+		assertThat(commanded.velocity.state, name = "velocity after a commanded stand")
+			.isLessThan(commandedRun.velocitiesAtActions.last())
+		assertThat(commandedRun.finalAcceleration, name = "acceleration after a commanded stand").isLessThan(0.0)
+	}
+
+	@Test
+	@Timeout(value = 30, unit = TimeUnit.SECONDS)
+	@DisplayName("a STOP inside the clearance does not end a commanded leg (Issue #2011)")
+	fun stopInsideTheClearanceDoesNotEndACommandedLeg() {
+		val host = FakeEngineHost(distanceMeters = Train.SEMAPHORE_STOP_CLEARANCE_METERS / 2)
+
+		val driver =
+			runWaitSite(host, command = { it.accelerateTo(TARGET_SPEED_MPS) }, facing = Signal.FREE) { semaphore ->
+				listOf(TimedAction(ACTION_TIME) { semaphore.signal = Signal.STOP }) + sampledAt(2.0, 3.0)
+			}
+
+		// Nothing else would move the train on: the front has already left its hold at the stop line.
+		driver.velocitiesAtActions.zipWithNext().forEach { (a, b) ->
+			assertThat(b, name = "velocity towards the signal").isGreaterThan(a)
+		}
 	}
 
 	@Test
