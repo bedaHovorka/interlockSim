@@ -26,7 +26,7 @@ EOF
 python3 scripts/broker_questions.py <topic> answer q-N <<'EOF'
 {"answer": "<answer>", "by": "<leader>", "leader_decision": true, "role": "<role asked>", "role_reply": "<reply>"}
 EOF
-    A leader decision. Refused for "asker window". It is not cached. While the owner has not seen it, only
+    A leader decision. Refused with "by": "owner" and for "asker window". It is not cached. While the owner has not seen it, only
     an answer with "by": "owner" replaces it, and the record keeps it as "overruled". No answer of an
     "asker window" question is cached.
 
@@ -308,6 +308,8 @@ def answer(args):
     given = [name for name in LEADER_FIELDS if name in fields]
     if len(given) != (len(LEADER_FIELDS) if leader else 0):
         refuse("a leader decision has leader_decision true, role and role_reply; another answer has none of them")
+    if leader and fields["by"] == "owner":
+        refuse('a leader decision is not "by": "owner"; an answer of the owner has no leader_decision')
     folder = topic_folder(args.topic)
     store = load(folder)
     entry = find(store, args.id)

@@ -247,7 +247,6 @@ class QuestionsTest(unittest.TestCase):
         for stdin in (
             {"answer": "b", "by": "builder"},
             {"answer": "b", "by": "Owner"},
-            {"answer": "b", "by": "owner", "leader_decision": True, "role": "r", "role_reply": "y"},
         ):
             with self.subTest(stdin):
                 self.assertIn("owner", self.refused(2, "answer", "q-1", stdin=stdin))
@@ -329,6 +328,13 @@ class QuestionsTest(unittest.TestCase):
         ):
             with self.subTest(extra):
                 self.refused(64, "answer", "q-1", stdin=base | extra)
+
+    def test_a_leader_decision_is_never_by_the_owner(self):
+        self.add()
+        decision = {"answer": "a", "by": "owner", "leader_decision": True, "role": "r", "role_reply": "y"}
+        self.refused(64, "answer", "q-1", stdin=decision)
+        self.leader_answer("q-1")
+        self.refused(64, "answer", "q-1", stdin=decision)
 
     def test_seen_of_another_answer_is_an_error(self):
         self.add()
