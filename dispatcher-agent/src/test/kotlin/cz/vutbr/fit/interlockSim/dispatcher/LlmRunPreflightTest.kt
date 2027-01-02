@@ -78,7 +78,7 @@ class LlmRunPreflightTest {
 
 		assertThat(message).contains("$ENDPOINT (OLLAMA_BASE_URL)")
 		assertThat(message).contains(REASON)
-		assertThat(message).contains("Check the Ollama log")
+		assertThat(message).contains("Check this error and that OLLAMA_BASE_URL names an Ollama")
 		assertThat(message).doesNotContain("Start Ollama")
 	}
 

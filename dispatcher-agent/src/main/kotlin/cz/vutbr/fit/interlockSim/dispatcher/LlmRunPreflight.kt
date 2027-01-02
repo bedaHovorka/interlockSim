@@ -103,7 +103,8 @@ object LlmRunPreflight {
 			is ModelAvailability.Failed -> {
 				failed(
 					"Ollama at $endpoint ($BASE_URL_VARIABLE) could not describe the model '$tag': " +
-						"${availability.reason}. Check the Ollama log for this error, then start the run again."
+						"${availability.reason}. Check this error and that $BASE_URL_VARIABLE names an Ollama, " +
+						"then start the run again."
 				)
 			}
 
