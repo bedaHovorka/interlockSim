@@ -12,6 +12,8 @@ package cz.vutbr.fit.interlockSim.dispatcher.executor
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
+import io.ktor.client.network.sockets.ConnectTimeoutException
+import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -29,6 +31,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
+import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import java.time.Duration
 
@@ -40,7 +43,7 @@ import java.time.Duration
 fun interface ModelfileHashSource {
 	/**
 	 * Returns the profile of [tag]. Never throws: a failed read returns the tag with both figures
-	 * `null` (not measured), and the run continues.
+	 * `null` (not measured).
 	 */
 	fun fetch(tag: String): ModelProfileRecord
 
@@ -84,6 +87,18 @@ class OllamaModelfileHashSource(
 		private val json = Json { ignoreUnknownKeys = true }
 
 		private const val HTTP_NOT_FOUND = 404
+
+		/**
+		 * Whether [failure] of the `/api/show` read means that a bound expired (Issue #1995): of the whole call, the
+		 * request, the connect or the socket. A [CancellationException] here is `withTimeout`'s own: `runBlocking`
+		 * is the outermost coroutine, so no parent cancellation can arrive through it. [ConnectTimeoutException] is a
+		 * subclass of `java.net.ConnectException`, which a refused connection throws, so only the subclass counts.
+		 */
+		internal fun isExpiredBound(failure: Throwable): Boolean =
+			failure is CancellationException ||
+				failure is HttpRequestTimeoutException ||
+				failure is ConnectTimeoutException ||
+				failure is SocketTimeoutException
 
 		/**
 		 * The capability names of an `/api/show` reply (Issue #1626): the strings of its `capabilities` array; empty
@@ -172,22 +187,31 @@ class OllamaModelfileHashSource(
 	override fun fetch(tag: String): ModelProfileRecord = show(tag).profile
 
 	/**
-	 * The one `/api/show` read of [tag] (Issue #1626): the profile and the model's availability. No HTTP reply (a
-	 * refused connection, the bound expired) is [ModelAvailability.Unreachable]; HTTP 404 is
-	 * [ModelAvailability.NotPulled]; another error status or an unreadable reply is [ModelAvailability.Failed].
+	 * The one `/api/show` read of [tag] (Issue #1626): the profile and the model's availability. A bound that
+	 * expired, of the whole call, the request, the connect or the socket, is [ModelAvailability.TimedOut] (Issue
+	 * #1995); any other missing HTTP reply (a refused connection, an unknown host) is
+	 * [ModelAvailability.Unreachable]; HTTP 404 is [ModelAvailability.NotPulled]; another error status or an
+	 * unreadable reply is [ModelAvailability.Failed].
 	 */
 	override fun show(tag: String): ModelShowReply =
 		try {
 			runBlocking { withTimeout(timeout.toMillis()) { request(tag) } }
-		} catch (e: CancellationException) {
-			// withTimeout's TimeoutCancellationException: the bound expired. runBlocking is the
-			// outermost coroutine here, so no parent cancellation can arrive through it.
-			val reason = "the call did not finish within ${timeout.toMillis()} ms"
-			ModelShowReply(unmeasured(tag, reason, e), ModelAvailability.Unreachable(reason))
 		} catch (e: Exception) {
-			val reason = e.message ?: e.javaClass.simpleName
-			ModelShowReply(unmeasured(tag, reason, e), ModelAvailability.Unreachable(reason))
+			if (isExpiredBound(e)) {
+				timedOut(tag, e)
+			} else {
+				val reason = e.message ?: e.javaClass.simpleName
+				ModelShowReply(unmeasured(tag, reason, e), ModelAvailability.Unreachable(reason))
+			}
 		}
+
+	private fun timedOut(
+		tag: String,
+		cause: Exception
+	): ModelShowReply {
+		val reason = "the call did not finish within ${timeout.toMillis()} ms"
+		return ModelShowReply(unmeasured(tag, reason, cause), ModelAvailability.TimedOut(reason))
+	}
 
 	private suspend fun request(tag: String): ModelShowReply {
 		val client =
@@ -247,7 +271,7 @@ class OllamaModelfileHashSource(
 	): ModelProfileRecord {
 		logger.warn {
 			"OllamaModelfileHashSource: could not read the Modelfile hash of '$tag' from $endpoint$SHOW_PATH " +
-				"($reason); the run record keeps it absent and the run continues" +
+				"($reason); the profile is recorded as not measured" +
 				(cause?.let { " [${it.javaClass.simpleName}]" } ?: "")
 		}
 		return ModelProfileRecord(tag = tag, modelfileSha256 = null, numPredict = null)

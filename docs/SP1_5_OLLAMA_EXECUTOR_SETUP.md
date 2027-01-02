@@ -188,7 +188,7 @@ What the dispatcher does with the cap:
   by key (`stableModelfileText`, Issue #1835). A run JSON written before #1835 hashes the raw text, so
   do not compare its hash with a newer one. Two runs on the same tag name but a rebuilt Modelfile
   therefore never look like one configuration. A failed
-  call records both figures `null` (not measured), logs one warning, and the run continues.
+  call records both figures `null` (not measured) and logs one warning; the preflight then refuses the run.
   A non-positive `num_predict` (`-1` is Ollama's "no cap") records `null` too: no cap is configured.
 - **A cut generation acts on nothing.** Koog drops Ollama's `done_reason`, so `OllamaReplyObserver`
   (a Ktor plugin on the dispatcher's own base HTTP client) reads it from every `/api/chat` reply. A
@@ -325,6 +325,16 @@ Expected output: Test `local Ollama has the configured tool-capable model pulled
 **Fix:**
 - Native: Run `ollama serve` in a terminal
 - Docker: Run `docker compose --profile ollama up -d --wait ollama` (`--wait` blocks until the healthcheck passes)
+
+### "Ollama at <endpoint> (OLLAMA_BASE_URL) did not answer in time"
+
+**Cause:** The run-start `/api/show` read ran past its bound. The machine can be overloaded, or the address in
+`OLLAMA_BASE_URL` can be wrong. The message does not say that Ollama is down.
+
+**Fix:**
+- Check that Ollama runs at this address: `curl <endpoint>/api/tags`
+- Check `OLLAMA_BASE_URL`, and reduce the load on the machine
+- Start the run again
 
 ### "Model 'qwen2.5:7b-instruct' not pulled"
 

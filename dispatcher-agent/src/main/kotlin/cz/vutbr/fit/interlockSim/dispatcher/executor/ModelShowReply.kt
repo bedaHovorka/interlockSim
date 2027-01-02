@@ -25,8 +25,16 @@ sealed interface ModelAvailability {
 	/** Ollama answered that it does not know the model (HTTP 404): the model is not pulled. */
 	data object NotPulled : ModelAvailability
 
-	/** No HTTP reply came: the connection failed or the read ran past its bound. [reason] is English. */
+	/** No HTTP reply came: the connection failed. [reason] is English. */
 	data class Unreachable(
+		val reason: String
+	) : ModelAvailability
+
+	/**
+	 * The read ran past its bound (Issue #1995): an overloaded machine or a wrong address; nothing says that Ollama
+	 * is down. [reason] is English.
+	 */
+	data class TimedOut(
 		val reason: String
 	) : ModelAvailability
 

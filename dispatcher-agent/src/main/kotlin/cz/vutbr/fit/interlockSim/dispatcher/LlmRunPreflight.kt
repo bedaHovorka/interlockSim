@@ -92,6 +92,14 @@ object LlmRunPreflight {
 				)
 			}
 
+			is ModelAvailability.TimedOut -> {
+				failed(
+					"Ollama at $endpoint ($BASE_URL_VARIABLE) did not answer in time: ${availability.reason}. " +
+						"The machine can be overloaded, or the address can be wrong. Check that Ollama runs at this " +
+						"address, then start the run again."
+				)
+			}
+
 			is ModelAvailability.Failed -> {
 				failed(
 					"Ollama at $endpoint ($BASE_URL_VARIABLE) could not describe the model '$tag': " +
