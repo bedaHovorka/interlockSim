@@ -270,17 +270,61 @@ class DefaultRailWayNetGridTest {
 		}
 
 		@Test
-		@DisplayName("containsKey on empty position validates no stale reverse entries")
-		fun containsKey_emptyPosition_validatesNoStaleReverseEntries() {
-			// Arrange - add and remove cell to ensure clean state
+		@DisplayName("containsKey returns false for a point after its cell is removed")
+		fun containsKey_emptyPositionAfterRemoval_returnsFalse() {
+			// Arrange - add and remove a cell to leave a clean empty position
 			val point = Point(5, 5)
 			val cell = InOut("A", false, SpatialType.HORIZONTAL)
 			grid.put(point, cell)
 			grid.remove(point)
 
-			// Act & Assert - should not throw assertion error
-			assertThatCode { grid.containsKey(point) }
-				.doesNotThrowAnyException()
+			// Act & Assert - the point is no longer present, and the check does not throw
+			assertThat(grid.containsKey(point)).isFalse()
+		}
+
+		@Test
+		@DisplayName("put moves the same cell to a new point and clears the old point")
+		fun put_movingSameCell_clearsOldPoint() {
+			// Arrange
+			val oldPoint = Point(5, 5)
+			val newPoint = Point(10, 10)
+			val cell = InOut("A", false, SpatialType.HORIZONTAL)
+			grid.put(oldPoint, cell)
+
+			// Act - put the SAME cell object at a different point
+			grid.put(newPoint, cell)
+
+			// Assert - the cell sits only at the new point, and the reverse table follows it
+			assertThat(grid.getCellAt(5, 5)).isNull()
+			assertThat(grid.getCellAt(10, 10)).isSameInstanceAs(cell)
+			assertThat(grid.getLocation(cell)).isEqualTo(newPoint)
+			assertThat(grid.containsKey(oldPoint)).isFalse()
+			assertThat(grid.containsKey(newPoint)).isTrue()
+		}
+
+		@Test
+		@DisplayName("put moves an already-placed cell onto a point held by a different cell")
+		fun put_movingCellOntoOccupiedPoint_clearsOldPointAndDisplacesOccupant() {
+			// Arrange - moved sits at its own point, occupant sits at the target point
+			val movedPoint = Point(5, 5)
+			val targetPoint = Point(10, 10)
+			val moved = InOut("A", false, SpatialType.HORIZONTAL)
+			val occupant = InOut("B", true, SpatialType.HORIZONTAL)
+			grid.put(movedPoint, moved)
+			grid.put(targetPoint, occupant)
+
+			// Act - put the already-placed "moved" cell onto the target point that "occupant" holds
+			val displaced = grid.put(targetPoint, moved)
+
+			// Assert - the displaced occupant is returned and leaves the reverse table
+			assertThat(displaced).isSameInstanceAs(occupant)
+			assertThat(grid.getLocation(occupant)).isNull()
+			// the old point of "moved" is cleared
+			assertThat(grid.getCellAt(5, 5)).isNull()
+			assertThat(grid.containsKey(movedPoint)).isFalse()
+			// "moved" now sits only at the target point
+			assertThat(grid.getCellAt(10, 10)).isSameInstanceAs(moved)
+			assertThat(grid.getLocation(moved)).isEqualTo(targetPoint)
 		}
 	}
 

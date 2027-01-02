@@ -27,17 +27,17 @@ class XMLContextFactoryEdgeCaseTest : XMLContextFactoryTestBase() {
 		val largeGridXML =
 			"<?xml version=\"1.0\"?>\n" +
 				"<!DOCTYPE net>\n" +
-				"<net X=\"500\" Y=\"500\">\n" +
+				"<net X=\"316\" Y=\"316\">\n" +
 				"  <InOut X=\"10\" Y=\"10\" SpatialType=\"HORIZONTAL\" orientation=\"true\" name=\"ENTRY\"/>\n" +
-				"  <InOut X=\"490\" Y=\"490\" SpatialType=\"HORIZONTAL\" orientation=\"false\" name=\"EXIT\"/>\n" +
+				"  <InOut X=\"300\" Y=\"300\" SpatialType=\"HORIZONTAL\" orientation=\"false\" name=\"EXIT\"/>\n" +
 				"</net>"
 		val stream = ByteArrayInputStream(largeGridXML.toByteArray())
 
 		editingContextFactory.createContext(stream).use { context ->
 			assertThat(context).isNotNull()
 			val grid = context.getRailWayNetGrid()
-			assertThat(grid.cols).isEqualTo(500)
-			assertThat(grid.rows).isEqualTo(500)
+			assertThat(grid.cols).isEqualTo(316)
+			assertThat(grid.rows).isEqualTo(316)
 		}
 	}
 

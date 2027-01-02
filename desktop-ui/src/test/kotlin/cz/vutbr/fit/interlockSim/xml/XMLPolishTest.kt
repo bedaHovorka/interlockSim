@@ -9,6 +9,7 @@
  */
 package cz.vutbr.fit.interlockSim.xml
 
+import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.hasSize
 import assertk.assertions.isEqualTo
@@ -601,7 +602,7 @@ class XMLPolishTest : KoinTestBase() {
 		fun `net with large dimensions succeeds`() {
 			val xml = """<?xml version="1.0"?>
 				<!DOCTYPE net>
-				<net X="500" Y="500">
+				<net X="316" Y="316">
 					<InOut X="10" Y="10" SpatialType="HORIZONTAL" orientation="true" name="A"/>
 					<InOut X="20" Y="10" SpatialType="HORIZONTAL" orientation="false" name="B"/>
 				</net>"""
@@ -609,9 +610,24 @@ class XMLPolishTest : KoinTestBase() {
 
 			editingContextFactory.createContext(stream).use { context ->
 				assertThat(context).isNotNull()
-				assertThat(context.getRailWayNetGrid().cols).isEqualTo(500)
-				assertThat(context.getRailWayNetGrid().rows).isEqualTo(500)
+				assertThat(context.getRailWayNetGrid().cols).isEqualTo(316)
+				assertThat(context.getRailWayNetGrid().rows).isEqualTo(316)
 			}
+		}
+
+		@Test
+		fun `net above the grid cell limit is rejected`() {
+			// 500 x 500 = 250,000 cells, above the reader's limit of 100,000 (Issue #2021).
+			val xml = """<?xml version="1.0"?>
+				<!DOCTYPE net>
+				<net X="500" Y="500">
+					<InOut X="10" Y="10" SpatialType="HORIZONTAL" orientation="true" name="A"/>
+					<InOut X="20" Y="10" SpatialType="HORIZONTAL" orientation="false" name="B"/>
+				</net>"""
+			val stream = ByteArrayInputStream(xml.toByteArray())
+
+			assertFailure { editingContextFactory.createContext(stream) }
+				.isInstanceOf(ContextCreationException::class)
 		}
 	}
 }

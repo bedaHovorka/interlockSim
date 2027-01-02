@@ -112,7 +112,13 @@ class DefaultRailWayNetGrid(
 		cell: Cell
 	): Cell? {
 		if (cells[key] == cell) return cell
-		cells.values.remove(cell)
+		// Remove any earlier position of this same cell, found through the reverse table in
+		// constant time. The old code scanned every value (`cells.values.remove(cell)`), so the
+		// cost of building a grid grew with the square of the cell count (Issue #2001).
+		val previousKeyOfCell: Point? = reverseTable[cell]
+		if (previousKeyOfCell != null) {
+			cells.remove(previousKeyOfCell)
+		}
 		val prev: Cell? = cells.put(key, cell)
 		reverseTable.remove(prev)
 		reverseTable[cell] = key
@@ -135,16 +141,20 @@ class DefaultRailWayNetGrid(
 	 */
 
 	override fun containsKey(point: Point): Boolean {
-		if (cells.containsKey(point)) {
-			requireValidState(reverseTable.containsValue(point)) {
-				"Inconsistent grid state: point $point in cells but not in reverse table"
-			}
-			return true
+		// Constant-time check. The old code scanned the whole reverse table on every call
+		// (`reverseTable.containsValue(point)`), so the cost grew with the cell count (Issue #2001).
+		// The presence test is unchanged (`cells.containsKey`). The forward check stays: a cell at
+		// this point must map back to it. The reverse direction (a stale reverse entry for a point
+		// not in cells) cannot happen, because every removal path clears the reverse entry, so it is
+		// no longer scanned for.
+		if (!cells.containsKey(point)) {
+			return false
 		}
-		requireValidState(!reverseTable.containsValue(point)) {
-			"Inconsistent grid state: point $point in reverse table but not in cells: $point"
+		val cell = cells[point]
+		requireValidState(cell != null && reverseTable[cell] == point) {
+			"Inconsistent grid state: point $point holds a cell that the reverse table does not map back to it"
 		}
-		return false
+		return true
 	}
 
 	/**

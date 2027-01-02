@@ -9,10 +9,12 @@
  */
 package cz.vutbr.fit.interlockSim
 
+import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.isFailure
 import assertk.assertions.isInstanceOf
 import assertk.assertions.isNotNull
+import cz.vutbr.fit.interlockSim.context.ContextCreationException
 import cz.vutbr.fit.interlockSim.context.JvmEditingContextFactory
 import cz.vutbr.fit.interlockSim.testutil.KoinTestBase
 import org.junit.jupiter.api.DisplayName
@@ -664,10 +666,10 @@ class InvalidNetworkTest : KoinTestBase() {
 	inner class BoundaryCaseTests {
 		/**
 		 * Test: Very large grid size
-		 * Rationale: System must handle extreme dimensions
+		 * Rationale: A grid above the cell limit is refused, not built (Issue #2021)
 		 */
 		@Test
-		fun createContext_veryLargeGrid_succeeds() {
+		fun createContext_veryLargeGrid_isRejected() {
 			val largeGridXML = """<?xml version="1.0"?>
 				<!DOCTYPE net>
 				<net X="9999" Y="9999">
@@ -676,9 +678,8 @@ class InvalidNetworkTest : KoinTestBase() {
 				</net>"""
 			val stream = ByteArrayInputStream(largeGridXML.toByteArray())
 
-			editingContextFactory.createContext(stream).use { context ->
-				assertThat(context).isNotNull()
-			}
+			assertFailure { editingContextFactory.createContext(stream) }
+				.isInstanceOf(ContextCreationException::class)
 		}
 
 		/**
@@ -773,7 +774,7 @@ class InvalidNetworkTest : KoinTestBase() {
 				StringBuilder(
 					"""<?xml version="1.0"?>
 				<!DOCTYPE net>
-				<net X="1000" Y="1000">
+				<net X="316" Y="316">
 				"""
 				)
 			for (i in 0 until 100) {
