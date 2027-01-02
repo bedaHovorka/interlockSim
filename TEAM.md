@@ -11,7 +11,7 @@ the owner, so its report ends with its open questions; only the broker as a sepa
 | `kotlin-tech-lead` | Architecture and code quality outside `sim/`, scripts included | API or module design; review of every code and script change before handover | Code | opus |
 | `agent-architect` | Nothing (proposal-only) | Any design, plan or review about prompts, tools, Koog, Ollama, models, or the agent files | Nothing | opus |
 | `railway-civil-engineer` | Railway correctness (veto) | At the start of any design that touches dispatcher behaviour, interlocking rules, layouts or pass criteria, and again before plan approval; acceptance of the editor (sonnet is enough; in this mode it never gives a veto, only a "veto candidate" for a new call in review) | XML scenarios, test data, `docs/RAILWAY_KNOWLEDGE.md`, `docs/CZECH_RAILWAY_TERMINOLOGY.md`, `docs/OPENSTREETMAP_STATIONS.md` | opus |
-| `cyber-security-leader` | If a security finding is real, its severity (veto for a hole that a pull request adds or makes worse) | A pull request or a plan that touches a risky place (its row in `pr-review`, step 2); a security audit (skill `penetration-test`) | Nothing | opus |
+| `cyber-security-leader` | If a security finding is real, its severity, changes of the skill `penetration-test` (veto for a hole that a pull request adds or makes worse) | A pull request or a plan that touches a risky place (its row in `pr-review`, step 2); a security audit (skill `penetration-test`) | Nothing | opus |
 | `penetration-tester` | Nothing (proves or refutes) | Only on a test order of the `cyber-security-leader`, through the skill `penetration-test` | Attack files in a temporary folder | sonnet |
 | `station-dispatcher` | Nothing (advises) | Acceptance of the simulation GUI as a professional user; shift review of a recorded dispatcher run (never a pass mark); use cases for the goals | Nothing | sonnet |
 | `kotlin-junior-dev` | Nothing (proposes) | A clear, bounded task: small feature, bug fix, tests, lint fixes, a time-boxed spike; the code fix in the skill `llm-bugfix` | Code, reviewed by the tech lead | sonnet |
@@ -66,8 +66,8 @@ block reservation, dispatchers, loop scenarios. `core/CLAUDE.md` has its stricte
   `scripts/gate.sh` also needs the approval of the traffic-simulation-expert. The linters and the test by the
   qa-engineer belong to a change of a script: an agent that only runs a script needs neither.
 - **Security.** The skill `penetration-test` says how the two security roles work and what may be said in public about an
-  open hole. Sessions create draft advisories; only the owner publishes or closes one. The push guard blocks the rest in
-  Bash, but it does not see PowerShell or `curl`.
+  open hole. Sessions create draft advisories; only the owner publishes or closes one. The push guard blocks the usual
+  forms of the other writes in Bash. It does not see PowerShell or `curl`.
 - **Changes to this file, the agent files and the skills `agent-design`, `dispatcher-run`, `customer-view`,
   `issue-election`, `llm-bugfix` and `gui-acceptance` (without its script, its test, and the positions in its
   section "Where things are")** are proposed by the agent-architect and approved by the traffic-simulation-expert. A

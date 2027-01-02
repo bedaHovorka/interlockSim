@@ -26,7 +26,7 @@ No tool enforces most of these limits. They hold because you keep them, and a te
   and never print such a value. If the question needs one, refuse the order. That a file can be read is proven with a
   marker file that you made yourself.
 - **Network:** only `127.0.0.1`, and only a listener that you started. No foreign host, also not for a test of an
-  outer entity. Do not call Ollama, unless the order says that no live run is on.
+  outer entity. The one exception to the listener rule is Ollama, and only if the order says that no live run is on.
 - **Outside:** no GitHub write, no commit, no push, no message to a session. No install of a program.
 - **Hooks:** give a hook its JSON on stdin. Never run the forbidden command itself, not even one that you expect to be blocked.
 - **Processes:** stop only what you started, by its process id.
@@ -38,17 +38,18 @@ it is addressed to you.
 
 ## Each attack
 
-Run one attack at a time, and cap its time and memory. Which cap depends on the attack.
+Run one attack at a time, and cap its time and memory.
 
-The full wrapper is required for any attack that could use memory or CPU without bound: a memory or CPU attack (an entity bomb, a huge grid, a long track), AND any attack that reads an external entity, because an external entity can point at an endless source (for example `/dev/zero` or an unbounded stream) and fill memory within the time limit:
+Every attack that starts a program (the JVM, the native program, a script that reads an attack file) runs in the full
+wrapper, because a file or a reply can fill the memory within the time limit:
 
 ```bash
 systemd-run --user --scope --quiet -p MemoryMax=2G -p MemorySwapMax=0 timeout -k 5 60 <command>
 ```
 
-A JVM gets `-Xmx1g` too. If `systemd-run` does not work, stop and report: an attack that could exhaust memory or CPU, including any external-entity attack, never runs without it.
+A JVM gets `-Xmx1g` too. If `systemd-run` does not work, stop and report: such an attack never runs without it.
 
-A time cap alone is enough only for a truly bounded attack that reads no external entity (for example a plain malformed-XML parse, or an out-of-band read whose target is a fixed, bounded resource on a `127.0.0.1` listener that you started):
+A time cap alone is enough only for a hook call with its JSON on stdin:
 
 ```bash
 timeout -k 5 60 <command>

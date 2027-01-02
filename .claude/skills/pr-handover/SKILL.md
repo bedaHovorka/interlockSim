@@ -117,7 +117,8 @@ steps 2 to 4 and 6.
      A red run without a test result is a missing
      result, not a pass.
 
-8. **Hand over.** First do step 9, if it applies to this PR. Write the message for the squash merge into
+8. **Hand over.** First do step 9, if it applies to this PR. The secrecy rule of the skill `penetration-test` covers
+   the commit messages, the PR text and this file. Write the message for the squash merge into
    `~/Desktop/<PR number>.txt`: the title, what changed and why, and the `Closes` lines of the PR text. It has
    no `Co-Authored-By:`, `Claude-Session:` or other trailer lines (owner, 2027-01-01); the commits on the branch keep
    theirs. One file per PR, also in a stack. On a rebase or a new handover of the same PR,

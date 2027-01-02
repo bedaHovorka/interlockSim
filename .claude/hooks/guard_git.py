@@ -43,6 +43,8 @@ It does not see:
   - a program name from a variable, a brace or glob pattern, `$"..."`, a `^` escape or a short name (GIT~1)
   - a gh command word (such as `api`, `pr` or `merge`) that comes from a variable, a command substitution, a
     brace expansion, a glob or a `$'...'` string
+  - a brace expansion in the arguments of gh api that an unquoted `$((...))`, `<(...)` or `${x:- }` cuts before its
+    first comma or behind an earlier `}`, such as `{$((1)),-XPUT,...}` or `{A:b},-XPUT$((0))}`
   - arguments that xargs adds, or an option with a value at the end of a bundle (`sudo -Eu x`)
   - a gh api payload that comes through a pipe or `<` from another file, or is copied from one
   - an advisory path that comes from a variable or a substitution, when the line does not spell out
@@ -58,6 +60,7 @@ On Windows a rooted Git Bash path such as /tmp/x is read against the current dri
 another folder if C:\\tmp\\x exists.
 """
 
+import functools
 import itertools
 import json
 import os
@@ -175,11 +178,18 @@ GH_API_WORDS = (re.compile(r"\bgh\b", re.IGNORECASE), re.compile(r"\bapi\b"))
 QUOTING = re.compile(r"[\\'\"]")
 # The placeholder of a `$'...'` string. It has a `$`, so it counts as a variable.
 ANSI_STRING = "$GUARD_STRING"
-# scan() puts this in front of a `$`, a `{` or a substitution that no quotes protect.
-UNQUOTED = "\x01"
-BRACE_EXPANSION = re.compile(UNQUOTED + r"\{.*(,|\.\.)", re.DOTALL)
-# These give several words even inside double quotes.
-ARRAY_EXPANSION = re.compile(r"\$@|\$\{[^}]*@")
+# scan() writes these in place of a `$`, a `{` or a `}` that no quotes protect; PARAMETER is the `{` of a
+# `${`. A mark is as long as its character, because shlex gets slow on long words.
+DOLLAR, OPENING, CLOSING, PARAMETER = "\x01", "\x02", "\x03", "\x04"
+MARKS = DOLLAR + OPENING + CLOSING + PARAMETER
+MARK = str.maketrans("${}", DOLLAR + OPENING + CLOSING)
+UNMARK = str.maketrans(MARKS, "${}{")
+# A mark in the command itself becomes another control character: it stays a part of its word, as in Bash.
+NO_MARKS = str.maketrans(MARKS, "\x06" * len(MARKS))
+QUOTE_ADVISORY = (
+    "a session may read advisories, but here a variable or a substitution must stand in double quotes, such as "
+    '"repos/<owner>/<repo>/security-advisories/$ID".'
+)
 
 
 class Block(Exception):
@@ -193,10 +203,64 @@ class Word(str):
     braces = False
 
 
+def has_array_expansion(word):
+    """`$@` and `${...@...` give several words even inside double quotes."""
+    # Not a regular expression: `\$\{[^}]*@` starts over at each `${`, which takes quadratic time.
+    return "$@" in word or any("@" in part.partition("${")[2] for part in word.split("}"))
+
+
+def brace_expands(token):
+    """True when Bash can make several words of a brace of this marked token. It reads the token once.
+
+    As in Bash, `${...}` is never expanded, and a `}` that comes before any comma does not end the
+    outermost brace: `{a},b}` gives `a}` and `b`.
+    """
+    commas = []  # for each open brace: has it a comma of its own
+    parameter = 0  # the open braces of a `${...}`
+    sequence = None  # None outside the innermost brace, else: has it a `..`
+    previous = ""
+    for char in token:
+        if char in (OPENING, PARAMETER):
+            if parameter or char == PARAMETER:
+                parameter += 1
+            else:
+                commas.append(False)
+                sequence = False
+        elif char == CLOSING:
+            if parameter:
+                parameter -= 1
+            elif commas:
+                if commas[-1] or sequence:
+                    return True
+                sequence = None
+                if len(commas) > 1:
+                    commas.pop()
+        elif commas and not parameter:
+            if char == ",":
+                commas[-1] = True
+            elif char == previous == "." and sequence is not None:
+                sequence = True
+        previous = char
+    return False
+
+
+def cut_inside_brace(token):
+    """True when a brace or `${` is still open where the token ends, and a `,` or `..` follows a brace.
+    shlex also cuts a word where Bash does not, as in `{a,$((1))}`, so brace_expands() misses the end."""
+    depth = 0
+    for char in token:
+        if char in (OPENING, PARAMETER):
+            depth += 1
+        elif char == CLOSING and depth:
+            depth -= 1
+    tail = token.partition(OPENING)[2]
+    return depth > 0 and ("," in tail or ".." in tail)
+
+
 def read_word(token):
-    word = Word(token.replace(UNQUOTED, ""))
-    word.splits = UNQUOTED + "$" in token or bool(ARRAY_EXPANSION.search(word))
-    word.braces = bool(BRACE_EXPANSION.search(token))
+    word = Word(token.translate(UNMARK))
+    word.splits = DOLLAR in token or has_array_expansion(word)
+    word.braces = brace_expands(token) or cut_inside_brace(token)
     return word
 
 
@@ -410,9 +474,11 @@ def scan(command):
     Return (code, heredoc bodies, substitutions). Comments and heredoc bodies are data, and their quotes
     would break the tokenizer. The code inside `$(...)` and backticks is returned apart, as a dict from
     a numbered placeholder to the code, and the placeholder takes its place. The scan follows quotes:
-    inside single quotes nothing is special. A `$'...'` string becomes one unreadable word. UNQUOTED marks
-    what Bash can still expand into other words.
+    inside single quotes nothing is special. A `$'...'` string becomes one unreadable word. What Bash can
+    still expand into other words is marked: DOLLAR, OPENING and CLOSING stand for an unquoted `$`, `{`
+    and `}`, and PARAMETER for the `{` of an unquoted `${`.
     """
+    command = command.translate(NO_MARKS)
     out = []
     bodies = []
     inner = {}
@@ -436,7 +502,7 @@ def scan(command):
                 text = command[index + 2:end]
             name = SUBSTITUTION + str(next(COUNTER))
             inner[name] = text
-            out.append(name if quote else UNQUOTED + name)
+            out.append(name if quote else name.translate(MARK))
             index = end + 1
             word_start = False
             continue
@@ -494,9 +560,8 @@ def scan(command):
             pending = []
             word_start = True
             continue
-        if char in "${":
-            out.append(UNQUOTED)
-        out.append(char)
+        parameter = char == "{" and out and out[-1] == DOLLAR
+        out.append(PARAMETER if parameter else char.translate(MARK))
         word_start = char in " \t;&|()"
         index += 1
     return "".join(out), bodies, inner
@@ -918,6 +983,12 @@ def publishes(payload):
     return not isinstance(data, dict) or str(data.get("state")).lower() in ("published", "closed")
 
 
+# Cached: each `gh api` call of a line asks, and a search of the whole line each time takes quadratic time.
+@functools.lru_cache(maxsize=1)
+def mentions_advisories(raw):
+    return ADVISORIES in raw
+
+
 def may_name_advisories(positionals, line):
     """True when a path of the call is, or a variable may make it, a security advisory path."""
     if any(ADVISORIES in path_segments(word) or ANSI_STRING in word for word in positionals):
@@ -925,19 +996,26 @@ def may_name_advisories(positionals, line):
     endpoint = positionals[0] if positionals else ""
     return has_variable(endpoint) and (
         # The variable can hold the path, or the rest of a half-written folder name.
-        ADVISORIES in line.raw
+        mentions_advisories(line.raw)
         or any(part.startswith("security-") and has_variable(part) for part in path_segments(endpoint))
     )
 
 
-def check_advisory(args, method, positionals, fields, input_paths, inputs, ambiguous, line):
-    """A session reads advisories and creates drafts; everything else is blocked. `ambiguous` is True when
-    a word can become other words, or is an option that gh api does not have."""
+def quoting_helps(words):
+    """True when double quotes make one word of each word that can split."""
+    splitting = [word for word in words if word_splits(word)]
+    return bool(splitting) and not any(map(has_array_expansion, splitting))
+
+
+def check_advisory(args, method, positionals, fields, input_paths, inputs, words, unknown_option, line):
+    """A session reads advisories and creates drafts; everything else is blocked. `words` are the words of
+    the call as Bash got them, `unknown_option` is True for an option that gh api does not have."""
     unreadable = ANSI_STRING in positionals[0] and not any(ADVISORIES in path_segments(w) for w in positionals)
     rule = UNREADABLE_ENDPOINT if unreadable else ADVISORY_RULE
     # gh takes one positional word, so a second one means that the guard misread the call.
-    if ambiguous or len(positionals) > 1:
-        raise Block(rule)
+    if unknown_option or any(map(word_splits, words)) or len(positionals) > 1:
+        read = method == "GET" and not unknown_option and len(positionals) == 1
+        raise Block(QUOTE_ADVISORY if read and quoting_helps(words) else rule)
     if method == "GET":
         return
     segments = path_segments(positionals[0])
@@ -1013,8 +1091,7 @@ def check_gh_api(args, line):
     method = method or ("POST" if fields or inputs else "GET")
     endpoint = positionals[0] if positionals else ""
     if may_name_advisories(positionals, line):
-        ambiguous = unknown_option or any(map(word_splits, words))
-        check_advisory(args, method, positionals, fields, input_paths, inputs, ambiguous, line)
+        check_advisory(args, method, positionals, fields, input_paths, inputs, words, unknown_option, line)
         return
     path = endpoint.split("?", 1)[0]
     if "graphql" in path:

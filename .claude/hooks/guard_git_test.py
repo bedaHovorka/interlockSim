@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -372,6 +373,101 @@ class GuardTest(unittest.TestCase):
         ):
             self.assert_allowed(command)
 
+    def test_an_unreadable_text_with_gh_and_api_is_blocked(self):
+        # No word of the list is in this path: only "gh" and "api" together block it.
+        self.assert_blocked('''bash -c "gh api -X PATCH repos/o/r/security%2Dadvisories/GHSA-x 'x"''')
+        self.assertIn("could not read a part", self.reason)
+
+    def test_an_unquoted_variable_on_an_advisory_read_says_to_quote_it(self):
+        collection = "repos/{owner}/{repo}/security-advisories"
+        for command in (f"gh api {collection}/$ID", f"gh api {collection}/GHSA-x --jq $Q"):
+            self.assert_blocked(command)
+            self.assertIn("in double quotes", self.reason, command)
+        # Quotes do not help here.
+        for command in (
+            f"gh api -X PATCH {collection}/$ID",
+            f'gh api {collection} "${{A[@]}}"',
+            f"gh api {collection}/GHSA-x $FLAGS",
+            f"gh api {collection}/$ID --unknown-option",
+        ):
+            self.assert_blocked(command)
+            self.assertNotIn("in double quotes", self.reason, command)
+
+    def test_braces_that_bash_does_not_expand_are_allowed(self):
+        for command in (
+            "gh api repos/{owner}/{repo}/compare/develop...HEAD",
+            "gh api repos/{owner}/{repo}/compare/${A}...${B}",
+            "gh api repos/{owner}/{repo}/issues?labels=a,b",
+            "gh api repos/{owner}/{repo}/issues/1/comments -f x=${L:-a,b}",
+            "gh api repos/{owner}/{repo}/x -f x=${L:-{a,b}}",
+            "gh api repos/{owner}/x,y/${B}",
+        ):
+            self.assert_allowed(command)
+
+    def test_braces_that_bash_expands_are_blocked(self):
+        for word in (
+            "{a,b}",
+            "{1..3}",
+            "{{a},b}",
+            "{a},b}",
+            r"\${a,b}",
+            '"$"{a,b}',
+            "x${A}{a,b}",
+            '{a,"{"}',
+            '{a","b}',
+            "{${B},a}",
+            "{a,${B}}",
+            "{a,${L:-\\}}}",
+            "${L:-'{'}{a,b}",
+            '$""{a,b}',
+            "$''{a,b}",
+        ):
+            self.assert_blocked(f"gh api repos/o/r/x -f a={word}")
+            self.assertIn("brace", self.reason, word)
+
+    def test_a_brace_that_is_open_where_the_guard_cuts_the_word_is_blocked(self):
+        # The guard cuts a word at a blank, `(`, `<` or `;`, also inside `$((...))`, `<(...)` and `${...}`,
+        # where Bash does not. So it does not see the closing brace.
+        for words in (
+            "{-XPUT,repos/o/r/pulls/$((1))/merge}",
+            "{-XPUT,repos/o/r/pulls/1/merge,<(true)}",
+            "{-XPUT,repos/o/r/pulls/1/merge${L:- }}",
+            "{-XPUT,repos/o/r/pulls/1/merge${L:-(}}",
+            "{-XPATCH,repos/o/r/pulls/$((1)),-fstate=closed}",
+            "{-XPUT,repos/o/r/pulls/1/merge\\\n}",
+            # Bash does not expand this one. The guard cannot tell it from the others: accepted.
+            "repos/o/r/x -f x={a,b'}'",
+        ):
+            self.assert_blocked(f"gh api {words}")
+
+    def test_a_quoted_dollar_in_front_of_a_brace_is_no_parameter(self):
+        self.assert_blocked('gh api $""{-XPUT,repos/o/r/pulls/1/merge}')
+
+    def test_a_control_character_is_read_as_a_part_of_its_word(self):
+        # The guard marks characters with control characters. One in the command must stay a character
+        # of its word, as in Bash: without it `#` starts a comment, `\` escapes `;` and `$'` opens a string.
+        for mark in "\x01\x02\x03\x04":
+            for command in (
+                f"echo {mark}# ; gh pr merge 1",
+                f"echo \\{mark};gh pr merge 1",
+                f"echo ${mark}'a\\';gh pr merge 1 #'",
+            ):
+                self.assert_blocked(command)
+
+    def test_many_braces_do_not_run_into_the_hook_timeout(self):
+        # Claude Code lets a call through when the hook takes 60 s. The limit is generous for a slow CI
+        # machine: a guard that reads these in linear time needs less than 1 s.
+        for filler in ("{" * 100_000, "${" * 50_000, "{}" * 50_000, "{a}" * 33_000):
+            for tail, expected in (("", 0), ("; gh pr merge 1", 2)):
+                start = time.monotonic()
+                self.assertEqual(expected, self.code(f"echo {filler}{tail}"), filler[:6])
+                self.assertLess(time.monotonic() - start, 20, filler[:6])
+
+    def test_many_api_calls_do_not_run_into_the_hook_timeout(self):
+        start = time.monotonic()
+        self.assert_allowed("gh api $x;" * 80_000)
+        self.assertLess(time.monotonic() - start, 20)
+
     def test_a_bundle_of_short_options_does_not_hide_the_method(self):
         one = "repos/o/r/security-advisories/GHSA-x"
         for option in ("-sXPOST", "-isX POST", "-siX POST", "-isXPOST", "-siX=POST"):
@@ -445,6 +541,16 @@ class GuardTest(unittest.TestCase):
         for command in ("gh pr view 1", "cat docs/api.md", "echo high api"):
             raw = json.dumps({"tool_input": {"command": command}}).encode()
             self.assertEqual(0, self.code_of_wrapper(raw, broken), (command, self.reason))
+
+    def test_the_wrapper_reads_a_long_call_in_time(self):
+        broken = self.path_with_python("exit 1")
+        # Quotes, and line breaks, which are `\\n` in the JSON of the call.
+        for filler in ("''" * 200_000, "\n" * 300_000):
+            command = f"echo {filler}; g'h' api repos/o/r/x"
+            raw = json.dumps({"tool_input": {"command": command}}).encode()
+            start = time.monotonic()
+            self.assertEqual(2, self.code_of_wrapper(raw, broken))
+            self.assertLess(time.monotonic() - start, 20)
 
     def test_pull_requests_stay_drafts(self):
         self.assert_blocked("gh pr create --title t --body b")
@@ -774,6 +880,9 @@ class GuardTest(unittest.TestCase):
 
     def test_a_heredoc_without_an_end_line_hides_no_command(self):
         self.assert_blocked("cat <<EOF\ngit push origin develop")
+        self.assertIn("no end line", self.reason)
+        # No word of the list is in this path: only "gh" and "api" together block it.
+        self.assert_blocked("cat <<EOF\ngh api -X PATCH repos/o/r/security%2Dadvisories/GHSA-x")
         self.assertIn("no end line", self.reason)
         self.assert_blocked('cat <<E"O"F\nx\nEOF\ngit push origin develop')
         self.assert_blocked("x=$(cat <<EOF\nhi\nEOF)\ngit push origin develop")
