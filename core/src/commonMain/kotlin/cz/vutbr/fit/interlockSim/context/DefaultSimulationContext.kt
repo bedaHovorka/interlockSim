@@ -1894,7 +1894,8 @@ open class DefaultSimulationContext(
 	 *
 	 * 1. **End cause** (Issue #1724): the error is the run's one end cause, recorded before [stop]; the stop's own
 	 *    graceful end is not the cause (the first cause wins). A lost write (an earlier cause stays) is deliberately
-	 *    silent here, as [stop]'s own skip is -- the FATAL log of [logErrorStop] already names the error
+	 *    silent here, as [stop]'s own skip is -- the FATAL log of [logErrorStop] already names the error. A run failure
+	 *    is recorded as it is, every other error inside a [SimulationException] ([errorStopFailure], Issue #1988)
 	 * 2. **Error reporting**: [logErrorStop] logs it (the FATAL capture counts it); native prints it to stderr too
 	 * 3. **No JVM exit**: Does not call `System.exit()` - allows JVM to continue running
 	 *
@@ -1935,7 +1936,7 @@ open class DefaultSimulationContext(
 	 * @see InOutWorker Path setup error handling at InOutWorker.kt:71, 99
 	 */
 	override fun errorStop(error: Throwable) {
-		if (simulation != null) runEnd.record(HostRunEnd.ended(SimulationException(error.message.orEmpty(), error, null)))
+		if (simulation != null) runEnd.record(HostRunEnd.ended(errorStopFailure(error)))
 		stop()
 		logErrorStop(error)
 	}
