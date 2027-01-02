@@ -63,7 +63,8 @@ call.
 | Derailer | Node `railway=derail` |
 | Platform | `railway=platform` or `public_transport=platform`. *Not tested*; the script does not ask for it |
 
-The script lists the names of stations and halts, the switches, the tracks and the crossings. The query also asks for
+The script lists the names of stations and halts (of the railway only: not of metro, light rail or tram), the
+switches, the tracks and the crossings. The query also asks for
 signals, stops, buffer stops and derailers: they are in the saved reply, but not in the list: search the saved JSON
 file for their tags. The script also gives no count of line tracks: follow the ways that leave the station box.
 
