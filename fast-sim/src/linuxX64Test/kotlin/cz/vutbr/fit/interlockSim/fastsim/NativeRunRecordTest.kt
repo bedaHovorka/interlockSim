@@ -33,6 +33,9 @@ import kotlin.test.assertTrue
 class NativeRunRecordTest {
 	private companion object {
 		const val END_TIME: Long = 600L
+
+		/** Trains are still on the way here. Since Issue #2011 all 19 journeys of this run are complete at 600 s. */
+		const val CUTOFF_END_TIME: Long = 500L
 	}
 
 	private var previousLogLevel: Level = KotlinLoggingConfiguration.direct.logLevel
@@ -52,7 +55,7 @@ class NativeRunRecordTest {
 
 	@Test
 	fun `a native cervenyUjezd run produces its record and the CLI line shows it`() {
-		NativeExampleRegistry.create(ExampleNames.CERVENY_UJEZD, END_TIME, NativeContextFactory()).use { ctx ->
+		NativeExampleRegistry.create(ExampleNames.CERVENY_UJEZD, CUTOFF_END_TIME, NativeContextFactory()).use { ctx ->
 			ctx.run()
 
 			val record = ctx.getMetricsServices().getRunRecordSource().runRecord()

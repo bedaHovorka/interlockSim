@@ -16,6 +16,8 @@ import assertk.assertions.isCloseTo
 import assertk.assertions.isEqualTo
 import assertk.assertions.isGreaterThanOrEqualTo
 import assertk.assertions.isNotEmpty
+import assertk.assertions.isNotNull
+import assertk.assertions.isNull
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.ports.TrainPerceptionReading
 import cz.vutbr.fit.interlockSim.testutil.trainPerceptionReading
@@ -48,21 +50,21 @@ class ReactiveTrainDeciderTest {
 	}
 
 	@Test
-	fun `STOP signal ahead while moving brakes to a stand`() {
+	fun `STOP signal ahead while moving leaves the approach to the engine`() {
 		val decision =
 			ReactiveTrainDecider.decide(
 				trainPerceptionReading(signalAhead = Signal.STOP, velocity = 15.0, distanceToSignal = 200.0)
 			)
-		assertThat(decision.target).isEqualTo(AccelerationTarget.BRAKE)
-		assertThat(decision.targetSpeedMps).isEqualTo(0.0)
+		assertThat(decision.target).isEqualTo(AccelerationTarget.NO_COMMAND)
+		assertThat(decision.targetSpeedMps).isNull()
 	}
 
 	@Test
-	fun `STOP signal ahead while stopped coasts`() {
+	fun `STOP signal ahead while stopped sends no command`() {
 		val decision =
 			ReactiveTrainDecider.decide(trainPerceptionReading(signalAhead = Signal.STOP, velocity = 0.0))
-		assertThat(decision.target).isEqualTo(AccelerationTarget.COAST)
-		assertThat(decision.targetSpeedMps).isEqualTo(0.0)
+		assertThat(decision.target).isEqualTo(AccelerationTarget.NO_COMMAND)
+		assertThat(decision.targetSpeedMps).isNull()
 	}
 
 	// ── Volno ahead (both aspects allowing) ────────────────────────────────
@@ -111,7 +113,7 @@ class ReactiveTrainDeciderTest {
 			)
 		// Next signal S30 (8.33 m/s) < track limit → brake toward it.
 		assertThat(decision.target).isEqualTo(AccelerationTarget.BRAKE)
-		assertThat(decision.targetSpeedMps).isCloseTo(Signal.S30.allowedSpeed(), delta = 1e-9)
+		assertThat(decision.targetSpeedMps).isNotNull().isCloseTo(Signal.S30.allowedSpeed(), delta = 1e-9)
 	}
 
 	// ── Výstraha (immediate allowing, next STOP) ───────────────────────────
@@ -130,7 +132,7 @@ class ReactiveTrainDeciderTest {
 				)
 			)
 		assertThat(decision.target).isEqualTo(AccelerationTarget.BRAKE)
-		assertThat(decision.targetSpeedMps).isCloseTo(6.0, delta = 1e-9)
+		assertThat(decision.targetSpeedMps).isNotNull().isCloseTo(6.0, delta = 1e-9)
 	}
 
 	@Test
@@ -199,7 +201,7 @@ class ReactiveTrainDeciderTest {
 				)
 			)
 		assertThat(decision.target).isEqualTo(AccelerationTarget.BRAKE)
-		assertThat(decision.targetSpeedMps).isCloseTo(Signal.S30.allowedSpeed(), delta = 1e-9)
+		assertThat(decision.targetSpeedMps).isNotNull().isCloseTo(Signal.S30.allowedSpeed(), delta = 1e-9)
 	}
 
 	@Test
@@ -217,7 +219,7 @@ class ReactiveTrainDeciderTest {
 				)
 			)
 		assertThat(decision.target).isEqualTo(AccelerationTarget.ACCELERATE)
-		assertThat(decision.targetSpeedMps).isCloseTo(6.0, delta = 1e-9)
+		assertThat(decision.targetSpeedMps).isNotNull().isCloseTo(6.0, delta = 1e-9)
 	}
 
 	// ── Near destination (no second signal) ────────────────────────────────
@@ -235,7 +237,7 @@ class ReactiveTrainDeciderTest {
 			)
 		assertThat(decision.target).isEqualTo(AccelerationTarget.ACCELERATE)
 		// S60 = 16.67 m/s < track limit 30 → immediate aspect governs.
-		assertThat(decision.targetSpeedMps).isCloseTo(Signal.S60.allowedSpeed(), delta = 1e-9)
+		assertThat(decision.targetSpeedMps).isNotNull().isCloseTo(Signal.S60.allowedSpeed(), delta = 1e-9)
 	}
 
 	// ── Rationale content (#799) ───────────────────────────────────────────
@@ -247,9 +249,9 @@ class ReactiveTrainDeciderTest {
 	}
 
 	@Test
-	fun `rationale for STOP signal ahead is the brake entry`() {
+	fun `rationale for STOP signal ahead names the engine's approach`() {
 		val decision = ReactiveTrainDecider.decide(trainPerceptionReading(signalAhead = Signal.STOP, velocity = 15.0))
-		assertThat(decision.rationale).containsExactly("STOP signal ahead; brake to a stand")
+		assertThat(decision.rationale).containsExactly("STOP signal ahead; the engine drives the approach")
 	}
 
 	@Test
@@ -284,7 +286,7 @@ class ReactiveTrainDeciderTest {
 	// ── Invariants ─────────────────────────────────────────────────────────
 
 	@Test
-	fun `decision always yields a non-negative target speed and a rationale`() {
+	fun `decision has a non-negative target speed unless STOP is ahead and always a rationale`() {
 		val aspects = listOf(null, Signal.STOP, Signal.S30, Signal.S60, Signal.FREE)
 		for (immediate in aspects) {
 			for (next in aspects) {
@@ -292,7 +294,11 @@ class ReactiveTrainDeciderTest {
 					ReactiveTrainDecider.decide(
 						trainPerceptionReading(signalAhead = immediate, nextSignalAhead = next, velocity = 13.0)
 					)
-				assertThat(decision.targetSpeedMps).isGreaterThanOrEqualTo(0.0)
+				if (immediate == Signal.STOP) {
+					assertThat(decision.targetSpeedMps).isNull()
+				} else {
+					assertThat(decision.targetSpeedMps).isNotNull().isGreaterThanOrEqualTo(0.0)
+				}
 				assertThat(decision.rationale).isNotEmpty()
 			}
 		}

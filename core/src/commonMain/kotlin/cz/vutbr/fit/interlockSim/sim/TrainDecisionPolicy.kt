@@ -45,8 +45,8 @@ import cz.vutbr.fit.interlockSim.ports.TrainPerceptionReading
  *
  * ## Contract
  *
- * - [decide] must produce a valid [TrainAccelerationDecision] (non-negative target speed,
- *   non-empty rationale) for every [TrainPerceptionReading].
+ * - [decide] must produce a valid [TrainAccelerationDecision] (non-negative target speed, or none for
+ *   [AccelerationTarget.NO_COMMAND], and a non-empty rationale) for every [TrainPerceptionReading].
  * - [decide] must **not** mutate simulation state or retain the reading beyond the call.
  * - [acceptDirective] may update internal state (e.g. a hold flag); it must be idempotent
  *   for identical consecutive directives and must never throw.

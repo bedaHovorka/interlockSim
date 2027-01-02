@@ -53,11 +53,12 @@ class SynchronousRunPersistenceTest : KoinTestBase() {
 	/** Builds [exampleName] as `Main.runExample` does, with the run id and runs root a sweep child gets. */
 	private fun sweepChild(
 		exampleName: String,
-		root: Path
+		root: Path,
+		endTime: String = END_TIME
 	): DefaultSimulationContext {
 		val factory = checkNotNull(get<ExampleRegistry>().examples[exampleName])
 		val context =
-			factory(get<SimulationContextFactory>(), arrayOf("example", exampleName, END_TIME)) as DefaultSimulationContext
+			factory(get<SimulationContextFactory>(), arrayOf("example", exampleName, endTime)) as DefaultSimulationContext
 		context.scope.declare(DispatcherRunConfig(runId = RUN_ID, runsRoot = root.toString()))
 		context.scope.declare<RunSnapshotStore>(DefaultRunSnapshotStore(root))
 		return context
@@ -102,7 +103,7 @@ class SynchronousRunPersistenceTest : KoinTestBase() {
 	fun cervenyUjezdSynchronousRunIsPersisted(
 		@TempDir root: Path
 	) {
-		val context = sweepChild(ExampleNames.CERVENY_UJEZD_SYNC, root)
+		val context = sweepChild(ExampleNames.CERVENY_UJEZD_SYNC, root, CUTOFF_END_TIME)
 		context.use {
 			it.run()
 			assertPersistedFromTheRecord(
@@ -151,6 +152,9 @@ class SynchronousRunPersistenceTest : KoinTestBase() {
 
 	private companion object {
 		const val END_TIME = "600"
+
+		/** Trains are still on the way here. Since Issue #2011 all 19 journeys of this run are complete at 600 s. */
+		const val CUTOFF_END_TIME = "500"
 		const val RUN_ID = "sweep-ex-cervenyUjezd_r01"
 	}
 }

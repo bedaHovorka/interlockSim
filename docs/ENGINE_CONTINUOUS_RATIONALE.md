@@ -107,7 +107,7 @@ file.
 Every wait inside an engine leg is a kDisco `waitUntilCrossing`, not a
 `waitUntil` poll: the approach phase since #1014, and the `accelerateTo`
 arm, the resume at the aspect's cap and the brake to the stop line since
-#760. Each guard is non-positive exactly when the old poll's predicate held
+#760, and the new run-up after a signal returns to STOP since #2011. Each guard is non-positive exactly when the old poll's predicate held
 (`-1.0` while the leg is cancelled, the leg's speed margin, and either the
 braking-room margin or a discrete aspect term), so kDisco root-finds the
 exit inside the integration step instead of noticing it at the step's end.
@@ -116,7 +116,10 @@ stand, and the engine then sets that to exactly `v == 0.0`. At a stand the
 exit can be up to half a step late: `derivatives()` holds `v` at 0 past the
 stand, so the guard is flat zero there and the first bisection probe past it
 ends the wait. The state there equals the state at the stand. `terminate()` reactivates the engine, which ends a crossing wait
-outright; a `waitUntil` re-parked there.
+outright; a `waitUntil` re-parked there. Since #2011 each wait tests its
+guard again at the wake-up and parks again if the cause is gone, because two
+events at one simulation time can clear a signal and return it to STOP before
+the engine gets its turn.
 
 The `Continuous` constraints above are unchanged: `derivatives()` still owns
 the kinematics, and `start()`/`stop()` still gate the integrator per phase.

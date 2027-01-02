@@ -15,6 +15,8 @@ import assertk.assertions.containsExactly
 import assertk.assertions.isEqualTo
 import assertk.assertions.isGreaterThanOrEqualTo
 import assertk.assertions.isNotEmpty
+import assertk.assertions.isNotNull
+import assertk.assertions.isNull
 import cz.vutbr.fit.interlockSim.lang.vocab.Aspect
 import cz.vutbr.fit.interlockSim.objects.cells.Signal
 import cz.vutbr.fit.interlockSim.ports.TrainPerceptionReading
@@ -42,8 +44,17 @@ class AlgorithmicTrainDecisionPolicyTest {
 	}
 
 	@Test
-	fun `without directives STOP signal brakes to a stand`() {
+	fun `without directives STOP signal sends no command`() {
 		val policy = AlgorithmicTrainDecisionPolicy()
+		val decision = policy.decide(reading(signalAhead = Signal.STOP, velocity = 15.0))
+		assertThat(decision.target).isEqualTo(AccelerationTarget.NO_COMMAND)
+		assertThat(decision.targetSpeedMps).isNull()
+	}
+
+	@Test
+	fun `a hold with STOP ahead still brakes to a stand`() {
+		val policy = AlgorithmicTrainDecisionPolicy()
+		policy.acceptDirective(TrainDirective.HoldImmediately)
 		val decision = policy.decide(reading(signalAhead = Signal.STOP, velocity = 15.0))
 		assertThat(decision.target).isEqualTo(AccelerationTarget.BRAKE)
 		assertThat(decision.targetSpeedMps).isEqualTo(0.0)
@@ -202,7 +213,7 @@ class AlgorithmicTrainDecisionPolicyTest {
 	// ── Invariants ─────────────────────────────────────────────────────
 
 	@Test
-	fun `decision always yields non-negative target speed and non-empty rationale`() {
+	fun `decision has a non-negative target speed unless STOP is ahead and always a rationale`() {
 		val aspects = listOf(null, Signal.STOP, Signal.S30, Signal.S60, Signal.FREE)
 		val directives =
 			listOf(
@@ -216,7 +227,12 @@ class AlgorithmicTrainDecisionPolicyTest {
 			if (directiveToApply != null) policy.acceptDirective(directiveToApply)
 			for (signal in aspects) {
 				val decision = policy.decide(reading(signalAhead = signal, velocity = 10.0))
-				assertThat(decision.targetSpeedMps).isGreaterThanOrEqualTo(0.0)
+				if (decision.target == AccelerationTarget.NO_COMMAND) {
+					assertThat(signal).isEqualTo(Signal.STOP)
+					assertThat(decision.targetSpeedMps).isNull()
+				} else {
+					assertThat(decision.targetSpeedMps).isNotNull().isGreaterThanOrEqualTo(0.0)
+				}
 				assertThat(decision.rationale).isNotEmpty()
 			}
 		}

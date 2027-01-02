@@ -1594,7 +1594,7 @@ class Train :
 					thisSignal.allowedSpeed()
 				)
 			if (nextSignal.isAllowing()) {
-				engine.accelerateTo(minOf(nextSignal.allowedSpeed(), min))
+				engine.accelerateTo(minOf(nextSignal.allowedSpeed(), min), legSpeed = min)
 			} else {
 				engine.onWarning(min)
 			}

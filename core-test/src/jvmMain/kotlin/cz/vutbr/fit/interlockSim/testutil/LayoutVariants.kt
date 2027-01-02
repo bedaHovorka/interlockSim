@@ -12,8 +12,8 @@ package cz.vutbr.fit.interlockSim.testutil
 import cz.vutbr.fit.interlockSim.BuiltinNetworks
 import java.io.File
 
-/** Layouts of the file start tests (Issue #1955), as XML text: the bundled networks and small variants of `vyhybna.xml`. */
-internal object LayoutVariants {
+/** Layouts of the file start tests (Issue #1955) and of long-block runs (Issue #2011), as XML text: the bundled networks and small variants of `vyhybna.xml`. */
+object LayoutVariants {
 	private const val FIXTURES = "cz/vutbr/fit/interlockSim/xml/fixtures/"
 	private const val SHIFT = 20
 	private const val K1 = """fromX="16" fromY="8" toX="25" toY="8" fromSegment="F" toSegment="A" length="100.0""""

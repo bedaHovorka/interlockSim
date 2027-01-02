@@ -72,7 +72,7 @@ class ReactiveTrainActuatorTest {
 	@Test
 	fun `applyDecision COAST with zero speed calls setTargetSpeed with 0`() {
 		val actuator = RecordingActuator()
-		val decision = TrainAccelerationDecision(AccelerationTarget.COAST, 0.0, listOf("Holding stop at STOP signal"))
+		val decision = TrainAccelerationDecision(AccelerationTarget.COAST, 0.0, listOf("Dispatcher hold; standing"))
 
 		ReactiveTrainActuator.applyDecision(decision, actuator)
 
@@ -84,7 +84,7 @@ class ReactiveTrainActuatorTest {
 	@Test
 	fun `applyDecision BRAKE with zero targetSpeed calls setTargetSpeed with 0`() {
 		val actuator = RecordingActuator()
-		val decision = TrainAccelerationDecision(AccelerationTarget.BRAKE, 0.0, listOf("STOP signal ahead"))
+		val decision = TrainAccelerationDecision(AccelerationTarget.BRAKE, 0.0, listOf("Dispatcher hold"))
 
 		ReactiveTrainActuator.applyDecision(decision, actuator)
 
@@ -102,10 +102,23 @@ class ReactiveTrainActuatorTest {
 		assertEquals(listOf(6.0), actuator.speedHistory)
 	}
 
-	// ── applyDecision: exactly one setTargetSpeed call per invocation ─────────
+	// ── applyDecision: number of setTargetSpeed calls per invocation ──────────
 
 	@Test
-	fun `applyDecision always produces exactly one setTargetSpeed call`() {
+	fun `applyDecision NO_COMMAND sends nothing`() {
+		val actuator = RecordingActuator()
+
+		ReactiveTrainActuator.applyDecision(
+			TrainAccelerationDecision(AccelerationTarget.NO_COMMAND, null, listOf("STOP signal ahead")),
+			actuator
+		)
+
+		assertEquals(emptyList<Double>(), actuator.speedHistory)
+		assertEquals(emptyList<Double>(), actuator.dwellHistory)
+	}
+
+	@Test
+	fun `applyDecision with a target speed produces exactly one setTargetSpeed call`() {
 		val actuator = RecordingActuator()
 		ReactiveTrainActuator.applyDecision(
 			TrainAccelerationDecision(AccelerationTarget.ACCELERATE, 15.0, listOf("run")),
@@ -188,6 +201,16 @@ class ReactiveTrainActuatorTest {
 	fun `TrainAccelerationDecision rejects negative targetSpeedMps`() {
 		assertFailsWith<IllegalArgumentException> {
 			TrainAccelerationDecision(AccelerationTarget.BRAKE, -1.0, listOf("invalid"))
+		}
+	}
+
+	@Test
+	fun `TrainAccelerationDecision has no target speed for NO_COMMAND and only then`() {
+		assertFailsWith<IllegalArgumentException> {
+			TrainAccelerationDecision(AccelerationTarget.NO_COMMAND, 0.0, listOf("invalid"))
+		}
+		assertFailsWith<IllegalArgumentException> {
+			TrainAccelerationDecision(AccelerationTarget.BRAKE, null, listOf("invalid"))
 		}
 	}
 }

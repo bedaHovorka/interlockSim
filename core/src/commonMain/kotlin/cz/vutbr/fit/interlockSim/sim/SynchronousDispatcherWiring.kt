@@ -76,7 +76,8 @@ private val logger = KotlinLogging.logger {}
  * 1. The train's first-person [cz.vutbr.fit.interlockSim.ports.TrainPerceptionReading]
  *    is read live from the sim thread (after any signal changes from the dispatcher).
  * 2. [TrainDecisionPolicy.decide] computes the [TrainAccelerationDecision], then
- *    [cz.vutbr.fit.interlockSim.ports.TrainActuatorPort.setTargetSpeed] applies it for that train.
+ *    [cz.vutbr.fit.interlockSim.ports.TrainActuatorPort.setTargetSpeed] applies it for that train. With STOP
+ *    ahead the default policy decides no speed, and the engine keeps its own approach (Issue #2011).
  *
  * Applying the reactive policy AFTER dispatcher decisions ensures the perception
  * reflects the most up-to-date signal aspects for this tick.  Trains with no cleared
@@ -274,7 +275,9 @@ fun ShuntingLoop.armCommandExecution(
  *
  * Called on the kDisco sim thread from [wireSynchronousDispatcher]'s
  * [ControlStepListener], after all dispatcher decisions have been applied for this
- * tick (so signal aspects are current).  Trains with no cleared path are silently
+ * tick (so signal aspects are current).  A decision without a target speed
+ * ([AccelerationTarget.NO_COMMAND], STOP ahead) sends nothing, so the engine keeps the approach it is
+ * driving (Issue #2011).  Trains with no cleared path are silently
  * skipped by [Train.setTargetSpeed]'s internal safety gate.
  *
  * @since Issue #565 (SP4.3 — Goal 10 single reactive train end-to-end)
@@ -291,7 +294,7 @@ internal fun applyTrainDecisions(
 			return@forEach
 		}
 		val decision = trainDecisionPolicy.decide(reading)
-		DefaultTrainActuatorPort(train).setTargetSpeed(decision.targetSpeedMps)
+		decision.targetSpeedMps?.let { DefaultTrainActuatorPort(train).setTargetSpeed(it) }
 	}
 }
 
